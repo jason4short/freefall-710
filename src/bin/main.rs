@@ -14,9 +14,11 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{Async, uart, gpio};
+use esp_hal::{Async, gpio, spi, time, uart};
 
 use log::info;
+use freefall_800_fw::lcd;
+
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -67,7 +69,8 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         channel_values[i] = u16::from_be_bytes([adc_data[2 * i + 1], adc_data[2 * i + 2]]);
     }
 
-    // Figure out which button is pressed
+    // Figure out which button is pressed, by mapping the values into buckets by switch.
+    // See [button_multipexing_calc.ods] for derivation of the thresholds.
     let button_state = match channel_values[0] {
         3951.. => ButtonState::None,
         3432..3951 => ButtonState::Timer,
@@ -149,6 +152,16 @@ async fn main(spawner: Spawner) -> ! {
         .with_clock_source(uart::ClockSource::Apb)
     ).unwrap().with_rx(peripherals.GPIO32).into_async();
 
+    let mut disp_spi = spi::master::Spi::new(peripherals.SPI3, spi::master::Config::default()
+        .with_frequency(time::Rate::from_mhz(1))
+        .with_mode(spi::Mode::_3) // Drive on fallint edge, sample on rising edge, clock idle high
+        .with_write_bit_order(spi::BitOrder::MsbFirst)
+    ).unwrap()
+    .with_mosi(peripherals.GPIO23)
+    .with_sck(peripherals.GPIO22)
+    .with_cs(peripherals.GPIO21)
+    .into_async();
+
     let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
     let buzzer = gpio::Output::new(peripherals.GPIO16, gpio::Level::Low, gpio::OutputConfig::default()
         .with_drive_mode(gpio::DriveMode::PushPull)
@@ -159,18 +172,55 @@ async fn main(spawner: Spawner) -> ! {
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
 
-    let backlight = gpio::Output::new(peripherals.GPIO13, gpio::Level::High, gpio::OutputConfig::default()
+    let backlight = gpio::Output::new(peripherals.GPIO13, gpio::Level::Low, gpio::OutputConfig::default()
         .with_drive_mode(gpio::DriveMode::PushPull)
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
 
+    Timer::after(Duration::from_millis(1000)).await;
+
+    lcd::init_lcd(&mut disp_spi);
+    let mut display_state = lcd::DisplayState::new();
+    display_state.update_display(&mut disp_spi);
+
     // TODO: Spawn some tasks
     _ = spawner.spawn(adc_rx_task(uart1));
 
+    let mut loop_cnt = 0;
+
     loop {
         let cur_data = ADC_DATA.lock(|adc_data| adc_data.borrow().clone());
-        info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
-        Timer::after(Duration::from_millis(250)).await;
+        //info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
+        info!("loop count: {}", loop_cnt);
+
+        display_state = lcd::DisplayState::new();
+        display_state.set_characters_time(loop_cnt, (loop_cnt % 60), true, true);
+        display_state.set_meat_probe(loop_cnt as u8 % 4, true);
+        if (loop_cnt % 8) == 0 {
+            display_state.set_heat(true, false);
+        }
+        if (loop_cnt % 8) == 1 {
+            display_state.set_heat(false, true);
+        }
+        if (loop_cnt % 8) == 2 {
+            display_state.set_smoke(true);
+        }
+        if (loop_cnt % 8) == 3 {
+            display_state.set_bluetooth(true);
+        }
+        if (loop_cnt % 8) == 4 {
+            display_state.set_reload(true);
+        }
+        if (loop_cnt % 8) == 5 {
+            display_state.set_time(true);
+        }
+        if (loop_cnt % 8) == 6 {
+            display_state.set_temp(true);
+        }
+        display_state.update_display(&mut disp_spi);
+        loop_cnt += 1;
+
+        Timer::after(Duration::from_millis(300)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples
