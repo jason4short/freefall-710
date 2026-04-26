@@ -10,18 +10,16 @@
 use core::cell::RefCell;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::ledc::timer::TimerIFace;
-use esp_hal::ledc::channel::ChannelIFace;
-use esp_hal::{Async, gpio, ledc, peripherals, spi, time, uart};
+use esp_hal::{Async, gpio, spi, time, uart};
 
 use log::info;
 use freefall_800_fw::lcd;
 use freefall_800_fw::buzzer;
+use freefall_800_fw::encoder;
 
 
 #[panic_handler]
@@ -173,8 +171,6 @@ async fn main(spawner: Spawner) -> ! {
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
 
-    // Configure LED PWM controller for driving the buzzer
-
     // Configure door switch input
     let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
 
@@ -183,6 +179,11 @@ async fn main(spawner: Spawner) -> ! {
         .with_drive_mode(gpio::DriveMode::PushPull)
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
+
+    // Configure encoder knob
+    encoder::init(peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into());
+    //encoder::configure_int(0, 1000, 50);
+    encoder::configure_time(esp_hal::time::Duration::from_minutes(0), esp_hal::time::Duration::from_hours(100), esp_hal::time::Duration::from_minutes(0));
 
     lcd::init_lcd(&mut disp_spi);
     let mut display_state = lcd::DisplayState::new();
@@ -202,8 +203,13 @@ async fn main(spawner: Spawner) -> ! {
         //info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
         info!("loop count: {}", loop_cnt);
 
+        if let ButtonState::Enter = cur_data.button_state {
+            encoder::configure_int(0, 1000, 0);
+        }
+
         display_state = lcd::DisplayState::new();
-        display_state.set_characters_time(loop_cnt, loop_cnt % 60, true, true);
+        let enc_val = encoder::get_value_time().unwrap();
+        display_state.set_characters_time(enc_val.as_hours() as u8, (enc_val.as_minutes() % 60) as u8, false, true);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
         display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {
@@ -225,7 +231,6 @@ async fn main(spawner: Spawner) -> ! {
             display_state.set_temp(true);
         }
         display_state.update_display(&mut disp_spi);
-        loop_cnt += 1;
 
         //buzzer.set((loop_cnt % 2) == 1);
         //buzzer.beep_once(Duration::from_millis(50)).await;
@@ -235,8 +240,9 @@ async fn main(spawner: Spawner) -> ! {
         } else if loop_cnt == 21 {
             buzzer::set_state(false);
         }
+        loop_cnt += 1;
 
-        Timer::after(Duration::from_millis(1000)).await;
+        Timer::after(Duration::from_millis(250)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples

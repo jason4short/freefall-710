@@ -2,3 +2,4 @@
 
 pub mod lcd;
 pub mod buzzer;
+pub mod encoder;
