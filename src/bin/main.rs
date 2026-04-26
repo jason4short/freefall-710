@@ -10,14 +10,18 @@
 use core::cell::RefCell;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
+use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{Async, gpio, spi, time, uart};
+use esp_hal::ledc::timer::TimerIFace;
+use esp_hal::ledc::channel::ChannelIFace;
+use esp_hal::{Async, gpio, ledc, peripherals, spi, time, uart};
 
 use log::info;
 use freefall_800_fw::lcd;
+use freefall_800_fw::buzzer;
 
 
 #[panic_handler]
@@ -142,7 +146,8 @@ async fn main(spawner: Spawner) -> ! {
         esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
 
-    let uart1 = uart::UartRx::new(peripherals.UART1, uart::Config::default()
+    // Configure ADC UART
+    let adc_uart = uart::UartRx::new(peripherals.UART1, uart::Config::default()
         .with_baudrate(9600)
         .with_baudrate_tolerance(uart::BaudrateTolerance::Closest)
         .with_data_bits(uart::DataBits::_8)
@@ -152,6 +157,7 @@ async fn main(spawner: Spawner) -> ! {
         .with_clock_source(uart::ClockSource::Apb)
     ).unwrap().with_rx(peripherals.GPIO32).into_async();
 
+    // Configure display peripherals
     let mut disp_spi = spi::master::Spi::new(peripherals.SPI3, spi::master::Config::default()
         .with_frequency(time::Rate::from_mhz(1))
         .with_mode(spi::Mode::_3) // Drive on fallint edge, sample on rising edge, clock idle high
@@ -162,31 +168,34 @@ async fn main(spawner: Spawner) -> ! {
     .with_cs(peripherals.GPIO21)
     .into_async();
 
-    let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
-    let buzzer = gpio::Output::new(peripherals.GPIO16, gpio::Level::Low, gpio::OutputConfig::default()
+    let mut backlight: gpio::Output<'_> = gpio::Output::new(peripherals.GPIO13, gpio::Level::High, gpio::OutputConfig::default()
         .with_drive_mode(gpio::DriveMode::PushPull)
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
+
+    // Configure LED PWM controller for driving the buzzer
+
+    // Configure door switch input
+    let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
+
+    // Configure fan driver
     let fan = gpio::Output::new(peripherals.GPIO17, gpio::Level::Low, gpio::OutputConfig::default()
         .with_drive_mode(gpio::DriveMode::PushPull)
         .with_drive_strength(gpio::DriveStrength::_10mA)
     );
 
-    let backlight = gpio::Output::new(peripherals.GPIO13, gpio::Level::Low, gpio::OutputConfig::default()
-        .with_drive_mode(gpio::DriveMode::PushPull)
-        .with_drive_strength(gpio::DriveStrength::_10mA)
-    );
-
-    Timer::after(Duration::from_millis(1000)).await;
-
     lcd::init_lcd(&mut disp_spi);
     let mut display_state = lcd::DisplayState::new();
     display_state.update_display(&mut disp_spi);
+    backlight.set_low(); // Turn on backlight
 
     // TODO: Spawn some tasks
-    _ = spawner.spawn(adc_rx_task(uart1));
+    _ = spawner.spawn(adc_rx_task(adc_uart));
+    _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
 
     let mut loop_cnt = 0;
+
+    buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
 
     loop {
         let cur_data = ADC_DATA.lock(|adc_data| adc_data.borrow().clone());
@@ -194,16 +203,14 @@ async fn main(spawner: Spawner) -> ! {
         info!("loop count: {}", loop_cnt);
 
         display_state = lcd::DisplayState::new();
-        display_state.set_characters_time(loop_cnt, (loop_cnt % 60), true, true);
+        display_state.set_characters_time(loop_cnt, loop_cnt % 60, true, true);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
+        display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {
             display_state.set_heat(true, false);
         }
         if (loop_cnt % 8) == 1 {
             display_state.set_heat(false, true);
-        }
-        if (loop_cnt % 8) == 2 {
-            display_state.set_smoke(true);
         }
         if (loop_cnt % 8) == 3 {
             display_state.set_bluetooth(true);
@@ -220,7 +227,16 @@ async fn main(spawner: Spawner) -> ! {
         display_state.update_display(&mut disp_spi);
         loop_cnt += 1;
 
-        Timer::after(Duration::from_millis(300)).await;
+        //buzzer.set((loop_cnt % 2) == 1);
+        //buzzer.beep_once(Duration::from_millis(50)).await;
+
+        if loop_cnt == 20 {
+            buzzer::set_state(true);
+        } else if loop_cnt == 21 {
+            buzzer::set_state(false);
+        }
+
+        Timer::after(Duration::from_millis(1000)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples
