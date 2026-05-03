@@ -131,7 +131,7 @@ impl DisplayState {
     }
 
     pub fn set_characters_time(&mut self, hours: u8, minutes: u8, leading_zero: bool, colon: bool) {
-        self.colon = true;
+        self.colon = colon;
 
         if (hours > 99) || (minutes > 99) {
             self.characters = ['X', 'X', 'X', 'X'];

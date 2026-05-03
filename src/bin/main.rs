@@ -18,12 +18,13 @@ use esp_hal::mcpwm::timer::PwmWorkingMode;
 use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{Async, gpio, spi, time, uart, mcpwm};
+use esp_hal::{Async, gpio, spi, time, uart};
 
 use log::info;
 use freefall_800_fw::lcd;
 use freefall_800_fw::buzzer;
 use freefall_800_fw::encoder;
+use freefall_800_fw::thermistor;
 use freefall_800_fw::thermocouple;
 
 
@@ -185,7 +186,7 @@ async fn main(spawner: Spawner) -> ! {
     fan_mcpwm.operator0.set_timer(&fan_mcpwm.timer0);
     let mut  fan = fan_mcpwm.operator0.with_pin_a(peripherals.GPIO17, PwmPinConfig::UP_ACTIVE_HIGH);
     fan_mcpwm.timer0.start(fan_clock_cfg.timer_clock_with_frequency(99, PwmWorkingMode::Increase, Rate::from_khz(1)).unwrap());
-    fan.set_timestamp(0);
+    fan.set_timestamp(0); // Initialize fan to disabled
 
     // Configure encoder knob
     encoder::init(peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into());
@@ -198,7 +199,7 @@ async fn main(spawner: Spawner) -> ! {
     backlight.set_low(); // Turn on backlight
 
     // Configure thermocouple peripheral
-    let mut thermo = thermocouple::Thermocouple::new(
+    let thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
         peripherals.GPIO27.into(),
         peripherals.GPIO4.into()
@@ -211,23 +212,26 @@ async fn main(spawner: Spawner) -> ! {
 
     let mut loop_cnt = 0;
 
-    buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
+    //buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
 
     loop {
         let cur_data = ADC_DATA.lock(|adc_data| adc_data.borrow().clone());
         //info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
-        info!("loop count: {}", loop_cnt);
+        //info!("loop count: {}", loop_cnt);
+        let board_temp_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[4], thermistor::ThermistorType::BoardNTC));
+        let mp3_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[3], thermistor::ThermistorType::MeatProbe));
+        info!("NTC val: {}", mp3_f);
 
         if let ButtonState::Enter = cur_data.button_state {
             encoder::configure_int(0, 1000, 0);
         }
 
         let cur_thrmo_value= thermocouple::get_value();
-        info!("Thermo: {:?}", cur_thrmo_value);
+        //info!("Thermo: {:?}", cur_thrmo_value);
 
         display_state = lcd::DisplayState::new();
         let enc_val = encoder::get_value_time().unwrap();
-        display_state.set_characters_time(enc_val.as_minutes() as u8, (enc_val.as_minutes() % 60) as u8, false, true);
+        display_state.set_characters_number(mp3_f as u16, true);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
         display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {
@@ -250,17 +254,9 @@ async fn main(spawner: Spawner) -> ! {
         }
         display_state.update_display(&mut disp_spi);
 
-        //buzzer.set((loop_cnt % 2) == 1);
-        //buzzer.beep_once(Duration::from_millis(50)).await;
-
-        if loop_cnt == 20 {
-            buzzer::set_state(true);
-        } else if loop_cnt == 21 {
-            buzzer::set_state(false);
-        }
         loop_cnt += 1;
 
-        Timer::after(Duration::from_millis(250)).await;
+        Timer::after(Duration::from_millis(500)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples
