@@ -193,19 +193,18 @@ async fn main(spawner: Spawner) -> ! {
     backlight.set_low(); // Turn on backlight
 
     // Configure thermocouple SPI
-    let mut thermo = thermocouple::Termocouple::new(peripherals.SPI2, peripherals.GPIO27.into(), peripherals.GPIO4.into());
-    //let mut thermo_sda = gpio::Input::new(peripherals.GPIO4, gpio::InputConfig::default()
-    //    .with_pull(gpio::Pull::Up)
-    //);
-
+    let mut thermo = thermocouple::Thermocouple::new(
+        peripherals.SPI2.into(),
+        peripherals.GPIO27.into(),
+        peripherals.GPIO4.into()
+    );
 
     // TODO: Spawn some tasks
     _ = spawner.spawn(adc_rx_task(adc_uart));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
+    _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
 
     let mut loop_cnt = 0;
-
-    thermo.run().await;
 
     buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
 
@@ -217,6 +216,9 @@ async fn main(spawner: Spawner) -> ! {
         if let ButtonState::Enter = cur_data.button_state {
             encoder::configure_int(0, 1000, 0);
         }
+
+        let cur_thrmo_value= thermocouple::get_value();
+        info!("Thermo: {:?}", cur_thrmo_value);
 
         display_state = lcd::DisplayState::new();
         let enc_val = encoder::get_value_time().unwrap();
