@@ -82,7 +82,7 @@ impl<'d> Thermocouple<'d> {
         self.spi.flush_async().await.unwrap();
         while self.regs.cmd().read().usr().bit_is_set() {}
         let value_unsigned = ((u32::from_be(self.regs.w(0).read().bits()) >> 6) & (0x7ffffff)) >> 2;
-        let result = if value_unsigned == 0xffffff {
+        let result = if value_unsigned == 0x7fffff {
             None
         } else if (value_unsigned>>23) == 0 {
             Some(value_unsigned as i32)

@@ -13,9 +13,12 @@ use embassy_time::{Duration, Timer};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
+use esp_hal::mcpwm::operator::PwmPinConfig;
+use esp_hal::mcpwm::timer::PwmWorkingMode;
+use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{Async, gpio, spi, time, uart};
+use esp_hal::{Async, gpio, spi, time, uart, mcpwm};
 
 use log::info;
 use freefall_800_fw::lcd;
@@ -177,10 +180,12 @@ async fn main(spawner: Spawner) -> ! {
     let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
 
     // Configure fan driver
-    let fan = gpio::Output::new(peripherals.GPIO17, gpio::Level::Low, gpio::OutputConfig::default()
-        .with_drive_mode(gpio::DriveMode::PushPull)
-        .with_drive_strength(gpio::DriveStrength::_10mA)
-    );
+    let fan_clock_cfg = PeripheralClockConfig::with_frequency(Rate::from_mhz(1)).unwrap();
+    let mut fan_mcpwm = McPwm::new(peripherals.MCPWM0, fan_clock_cfg);
+    fan_mcpwm.operator0.set_timer(&fan_mcpwm.timer0);
+    let mut  fan = fan_mcpwm.operator0.with_pin_a(peripherals.GPIO17, PwmPinConfig::UP_ACTIVE_HIGH);
+    fan_mcpwm.timer0.start(fan_clock_cfg.timer_clock_with_frequency(99, PwmWorkingMode::Increase, Rate::from_khz(1)).unwrap());
+    fan.set_timestamp(0);
 
     // Configure encoder knob
     encoder::init(peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into());
@@ -192,14 +197,14 @@ async fn main(spawner: Spawner) -> ! {
     display_state.update_display(&mut disp_spi);
     backlight.set_low(); // Turn on backlight
 
-    // Configure thermocouple SPI
+    // Configure thermocouple peripheral
     let mut thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
         peripherals.GPIO27.into(),
         peripherals.GPIO4.into()
     );
 
-    // TODO: Spawn some tasks
+    // Spawn tasks
     _ = spawner.spawn(adc_rx_task(adc_uart));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
