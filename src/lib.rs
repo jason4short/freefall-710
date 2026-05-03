@@ -3,3 +3,4 @@
 pub mod lcd;
 pub mod buzzer;
 pub mod encoder;
+pub mod thermocouple;

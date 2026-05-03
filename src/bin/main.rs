@@ -13,6 +13,7 @@ use embassy_time::{Duration, Timer};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
+use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{Async, gpio, spi, time, uart};
 
@@ -20,6 +21,7 @@ use log::info;
 use freefall_800_fw::lcd;
 use freefall_800_fw::buzzer;
 use freefall_800_fw::encoder;
+use freefall_800_fw::thermocouple;
 
 
 #[panic_handler]
@@ -182,19 +184,28 @@ async fn main(spawner: Spawner) -> ! {
 
     // Configure encoder knob
     encoder::init(peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into());
-    //encoder::configure_int(0, 1000, 50);
     encoder::configure_time(esp_hal::time::Duration::from_minutes(0), esp_hal::time::Duration::from_hours(100), esp_hal::time::Duration::from_minutes(0));
 
+    // Configure display
     lcd::init_lcd(&mut disp_spi);
     let mut display_state = lcd::DisplayState::new();
     display_state.update_display(&mut disp_spi);
     backlight.set_low(); // Turn on backlight
+
+    // Configure thermocouple SPI
+    let mut thermo = thermocouple::Termocouple::new(peripherals.SPI2, peripherals.GPIO27.into(), peripherals.GPIO4.into());
+    //let mut thermo_sda = gpio::Input::new(peripherals.GPIO4, gpio::InputConfig::default()
+    //    .with_pull(gpio::Pull::Up)
+    //);
+
 
     // TODO: Spawn some tasks
     _ = spawner.spawn(adc_rx_task(adc_uart));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
 
     let mut loop_cnt = 0;
+
+    thermo.run().await;
 
     buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
 
