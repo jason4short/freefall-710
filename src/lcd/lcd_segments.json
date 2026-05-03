@@ -1156,12 +1156,14 @@
     },
     "CH3_0": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F"
         ]
     },
     "CH3_1": {
@@ -1172,19 +1174,25 @@
     },
     "CH3_2": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_G2",
-            "CH3_L"
+            "CH3_E",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_3": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
+            "CH3_G1",
             "CH3_G2"
         ]
     },
@@ -1192,31 +1200,39 @@
         "segments": [
             "CH3_B",
             "CH3_C",
-            "CH3_G2",
-            "CH3_I"
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_5": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_G2",
-            "CH3_I"
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_6": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_7": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C"
@@ -1224,40 +1240,48 @@
     },
     "CH3_8": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_9": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
-            "CH3_D2",
-            "CH3_G2",
-            "CH3_I"
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_A": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_B": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
             "CH3_G2",
             "CH3_I",
@@ -1266,17 +1290,21 @@
     },
     "CH3_C": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F"
         ]
     },
     "CH3_D": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
             "CH3_I",
             "CH3_L"
@@ -1284,41 +1312,52 @@
     },
     "CH3_E": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1"
         ]
     },
     "CH3_F": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1"
         ]
     },
     "CH3_G": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
+            "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L",
-            "CH3_M"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G2"
         ]
     },
     "CH3_H": {
         "segments": [
             "CH3_B",
             "CH3_C",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_I": {
         "segments": [
+            "CH3_A1",
+            "CH3_A2",
+            "CH3_D1",
+            "CH3_D2",
             "CH3_I",
             "CH3_L"
         ]
@@ -1327,93 +1366,111 @@
         "segments": [
             "CH3_B",
             "CH3_C",
-            "CH3_D2"
+            "CH3_D1",
+            "CH3_D2",
+            "CH3_E"
         ]
     },
     "CH3_K": {
         "segments": [
-            "CH3_I",
-            "CH3_J",
-            "CH3_L",
-            "CH3_M"
+            "CH3_C",
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2",
+            "CH3_J"
         ]
     },
     "CH3_L": {
         "segments": [
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F"
         ]
     },
     "CH3_M": {
         "segments": [
-            "CH3_A2",
             "CH3_B",
             "CH3_C",
-            "CH3_I",
-            "CH3_J",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_H",
+            "CH3_J"
         ]
     },
     "CH3_N": {
         "segments": [
             "CH3_B",
             "CH3_C",
-            "CH3_I",
-            "CH3_L",
+            "CH3_E",
+            "CH3_F",
+            "CH3_H",
             "CH3_M"
         ]
     },
     "CH3_O": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F"
         ]
     },
     "CH3_P": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
-            "CH3_G2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "CH3_Q": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L",
+            "CH3_E",
+            "CH3_F",
             "CH3_M"
         ]
     },
     "CH3_R": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_B",
+            "CH3_E",
+            "CH3_F",
+            "CH3_G1",
             "CH3_G2",
-            "CH3_I",
-            "CH3_L",
             "CH3_M"
         ]
     },
     "CH3_S": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
+            "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_M"
+            "CH3_G2",
+            "CH3_H"
         ]
     },
     "CH3_T": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
             "CH3_I",
             "CH3_L"
@@ -1423,49 +1480,55 @@
         "segments": [
             "CH3_B",
             "CH3_C",
+            "CH3_D1",
             "CH3_D2",
-            "CH3_I",
-            "CH3_L"
+            "CH3_E",
+            "CH3_F"
         ]
     },
     "CH3_V": {
         "segments": [
-            "CH3_B",
-            "CH3_C",
-            "CH3_I",
-            "CH3_M"
+            "CH3_E",
+            "CH3_F",
+            "CH3_J",
+            "CH3_K"
         ]
     },
     "CH3_W": {
         "segments": [
             "CH3_B",
             "CH3_C",
-            "CH3_D2",
-            "CH3_I",
+            "CH3_E",
+            "CH3_F",
+            "CH3_K",
             "CH3_M"
         ]
     },
     "CH3_X": {
         "segments": [
-            "CH3_I",
+            "CH3_H",
             "CH3_J",
-            "CH3_L",
+            "CH3_K",
             "CH3_M"
         ]
     },
     "CH3_Y": {
         "segments": [
             "CH3_B",
-            "CH3_I",
+            "CH3_F",
+            "CH3_G1",
+            "CH3_G2",
             "CH3_L"
         ]
     },
     "CH3_Z": {
         "segments": [
+            "CH3_A1",
             "CH3_A2",
+            "CH3_D1",
             "CH3_D2",
             "CH3_J",
-            "CH3_L"
+            "CH3_K"
         ]
     },
     "CH3_DEG": {

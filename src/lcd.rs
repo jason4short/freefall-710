@@ -31,14 +31,14 @@ impl DisplayState {
         }
     }
 
-    fn or_byte_vec(a: &mut [u8; 9], b: &[u8; 9]) {
-        for i in 0..9 {
+    fn or_byte_vec(a: &mut [u8; 10], b: &[u8; 10]) {
+        for i in 0..10 {
             a[i] |= b[i];
         }
     }
 
-    pub fn to_byte_vec(&self) -> [u8; 9] {
-        let mut bytes = [0u8; 9];
+    pub fn to_byte_vec(&self) -> [u8; 10] {
+        let mut bytes = [0u8; 10];
 
         for (i, &ch) in self.characters.iter().enumerate() {
             if ch != ' ' {
@@ -131,7 +131,7 @@ impl DisplayState {
     }
 
     pub fn set_characters_time(&mut self, hours: u8, minutes: u8, leading_zero: bool, colon: bool) {
-        self.colon = colon;
+        self.colon = true;
 
         if (hours > 99) || (minutes > 99) {
             self.characters = ['X', 'X', 'X', 'X'];
@@ -188,7 +188,7 @@ impl DisplayState {
     pub fn update_display(&mut self, spi: &mut spi::master::Spi<'_, Async>) {
         let mut display_data  = [0u8; 32];
         display_data[0] = 0xA0;
-        display_data[18..27].copy_from_slice(&self.to_byte_vec());
+        display_data[17..27].copy_from_slice(&self.to_byte_vec());
         spi.write(&display_data).unwrap();
 
     }

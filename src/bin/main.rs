@@ -227,7 +227,7 @@ async fn main(spawner: Spawner) -> ! {
 
         display_state = lcd::DisplayState::new();
         let enc_val = encoder::get_value_time().unwrap();
-        display_state.set_characters_time(enc_val.as_hours() as u8, (enc_val.as_minutes() % 60) as u8, false, true);
+        display_state.set_characters_time(enc_val.as_minutes() as u8, (enc_val.as_minutes() % 60) as u8, false, true);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
         display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {
