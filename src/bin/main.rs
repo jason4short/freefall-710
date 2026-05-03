@@ -218,20 +218,21 @@ async fn main(spawner: Spawner) -> ! {
         let cur_data = ADC_DATA.lock(|adc_data| adc_data.borrow().clone());
         //info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
         //info!("loop count: {}", loop_cnt);
+        let board_temp = thermistor::adc_to_degrees_c(cur_data.channels[4], thermistor::ThermistorType::BoardNTC);
         let board_temp_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[4], thermistor::ThermistorType::BoardNTC));
         let mp3_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[3], thermistor::ThermistorType::MeatProbe));
-        info!("NTC val: {}", mp3_f);
+        info!("NTC val: {}", board_temp_f);
 
         if let ButtonState::Enter = cur_data.button_state {
             encoder::configure_int(0, 1000, 0);
         }
 
-        let cur_thrmo_value= thermocouple::get_value();
-        //info!("Thermo: {:?}", cur_thrmo_value);
+        let cur_thrmo_value= thermocouple::get_degrees_c(board_temp);
+        info!("Thermo: {:?}", cur_thrmo_value);
 
         display_state = lcd::DisplayState::new();
         let enc_val = encoder::get_value_time().unwrap();
-        display_state.set_characters_number(mp3_f as u16, true);
+        display_state.set_characters_number(cur_thrmo_value.unwrap_or(10000.0) as u16, true);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
         display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {

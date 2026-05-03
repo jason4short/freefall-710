@@ -141,8 +141,12 @@ impl<'d> Thermocouple<'d> {
     }
 }
 
-pub fn get_value() -> Option<i32> {
+pub fn get_raw_value() -> Option<i32> {
     THERMOCOUPLE_VALUE.lock(|value| value.borrow().clone())
+}
+
+pub fn get_degrees_c(cold_temp: f32) -> Option<f32> {
+    get_raw_value().map(|v| ((v as f32) * 0.0025) + cold_temp)
 }
 
 #[embassy_executor::task]
