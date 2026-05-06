@@ -7,24 +7,21 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use core::cell::RefCell;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::mcpwm::operator::PwmPinConfig;
 use esp_hal::mcpwm::timer::PwmWorkingMode;
 use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{Async, gpio, spi, time, uart};
+use esp_hal::{gpio, spi, time};
 
 use log::info;
+use freefall_800_fw::{adc, ui_state};
 use freefall_800_fw::lcd;
 use freefall_800_fw::buzzer;
-use freefall_800_fw::encoder;
-use freefall_800_fw::thermistor;
+use freefall_800_fw::encoder::{self, Encoder, DirectionMode, EdgeMode};
 use freefall_800_fw::thermocouple;
 
 
@@ -38,92 +35,6 @@ extern crate alloc;
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
-
-static ADC_DATA: Mutex<CriticalSectionRawMutex, RefCell<ADCData>> = Mutex::new(RefCell::new(ADCData {
-    button_state: ButtonState::None,
-    channels: [0u16; 5]
-}));
-
-#[derive(Debug, Clone, Copy)]
-enum ButtonState {
-    None,
-    Timer,
-    Up,
-    Temp,
-    Enter,
-    Down
-}
-
-#[derive(Debug, Clone)]
-struct ADCData {
-    button_state: ButtonState,
-    channels: [u16; 5],
-}
-
-fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
-    if adc_data[0] != 0xe1 {
-        return None; // Invalid header byte
-    }
-
-    // Calculate checksum
-    let checksum : u8 = adc_data[..15].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
-    if checksum != adc_data[15] {
-        return None; // Invalid checksum
-    }
-
-    // Get the raw ADC channel values
-    let mut channel_values: [u16; 6] = [0u16; 6];
-    for i in 0..6 {
-        channel_values[i] = u16::from_be_bytes([adc_data[2 * i + 1], adc_data[2 * i + 2]]);
-    }
-
-    // Figure out which button is pressed, by mapping the values into buckets by switch.
-    // See [button_multipexing_calc.ods] for derivation of the thresholds.
-    let button_state = match channel_values[0] {
-        3951.. => ButtonState::None,
-        3432..3951 => ButtonState::Timer,
-        2355..3432 => ButtonState::Up,
-        1292..2355 => ButtonState::Temp,
-        594..1292 => ButtonState::Enter,
-        0..594 => ButtonState::Down,
-    };
-
-    Some(ADCData { button_state, channels: channel_values[1..6].try_into().unwrap() })
-}
-
-#[embassy_executor::task]
-async fn adc_rx_task(mut adc_uart: uart::UartRx<'static, Async>) {
-    let mut local_adc_data = [0u8; 16];
-    let mut buf_pos: usize = 0;
-
-    loop {
-        let mut buf = [0u8; 1];
-        match embassy_time::with_timeout(Duration::from_millis(10), adc_uart.read_async(&mut buf)).await {
-            Ok(adc_rslt) => match adc_rslt{
-                Ok(_) => {
-                    if buf_pos < local_adc_data.len() {
-                        local_adc_data[buf_pos] = buf[0];
-                        buf_pos = buf_pos + 1;
-
-                        if buf_pos == local_adc_data.len() {
-                            if let Some(parsed_data) = parse_adc_data(&local_adc_data) {
-                                ADC_DATA.lock(|adc_data| {
-                                    let mut dat = adc_data.borrow_mut();
-                                    *dat = parsed_data;
-                                });
-                            }
-                        }
-                    }
-                },
-                Err(_) => { }// RX error, just ignore it and wait for the next iteration
-            },
-            Err(_) => {
-                // Timeout error, clear buffer position
-                buf_pos = 0;
-            }
-        }
-    }
-}
 
 #[allow(
     clippy::large_stack_frames,
@@ -149,17 +60,6 @@ async fn main(spawner: Spawner) -> ! {
     let (mut _wifi_controller, _interfaces) =
         esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
-
-    // Configure ADC UART
-    let adc_uart = uart::UartRx::new(peripherals.UART1, uart::Config::default()
-        .with_baudrate(9600)
-        .with_baudrate_tolerance(uart::BaudrateTolerance::Closest)
-        .with_data_bits(uart::DataBits::_8)
-        .with_parity(uart::Parity::None)
-        .with_stop_bits(uart::StopBits::_1)
-        .with_hw_flow_ctrl(uart::HwFlowControl { cts: uart::CtsConfig::Disabled, rts: uart::RtsConfig::Disabled })
-        .with_clock_source(uart::ClockSource::Apb)
-    ).unwrap().with_rx(peripherals.GPIO32).into_async();
 
     // Configure display peripherals
     let mut disp_spi = spi::master::Spi::new(peripherals.SPI3, spi::master::Config::default()
@@ -189,8 +89,12 @@ async fn main(spawner: Spawner) -> ! {
     fan.set_timestamp(0); // Initialize fan to disabled
 
     // Configure encoder knob
-    encoder::init(peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into());
-    encoder::configure_time(esp_hal::time::Duration::from_minutes(0), esp_hal::time::Duration::from_hours(100), esp_hal::time::Duration::from_minutes(0));
+    let encoder = Encoder::new(
+        peripherals.GPIO18.into(),
+        peripherals.GPIO5.into(),
+        EdgeMode::RisingEdge,
+        DirectionMode::IncHighDecLow
+    );
 
     // Configure display
     lcd::init_lcd(&mut disp_spi);
@@ -206,33 +110,19 @@ async fn main(spawner: Spawner) -> ! {
     );
 
     // Spawn tasks
-    _ = spawner.spawn(adc_rx_task(adc_uart));
+    _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()));
+    _ = spawner.spawn(encoder::encoder_task(encoder));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
+    _ = spawner.spawn(ui_state::ui_task());
 
     let mut loop_cnt = 0;
 
-    //buzzer::beep_continuous(Duration::from_millis(50), Duration::from_millis(950));
-
     loop {
-        let cur_data = ADC_DATA.lock(|adc_data| adc_data.borrow().clone());
-        //info!("ADC data: button: {:?}, channels: {:?}", cur_data.button_state, cur_data.channels);
-        //info!("loop count: {}", loop_cnt);
-        let board_temp = thermistor::adc_to_degrees_c(cur_data.channels[4], thermistor::ThermistorType::BoardNTC);
-        let board_temp_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[4], thermistor::ThermistorType::BoardNTC));
-        let mp3_f = thermistor::degrees_c_to_f(thermistor::adc_to_degrees_c(cur_data.channels[3], thermistor::ThermistorType::MeatProbe));
-        info!("NTC val: {}", board_temp_f);
-
-        if let ButtonState::Enter = cur_data.button_state {
-            encoder::configure_int(0, 1000, 0);
-        }
-
-        let cur_thrmo_value= thermocouple::get_degrees_c(board_temp);
-        info!("Thermo: {:?}", cur_thrmo_value);
+        info!("loop count: {}", loop_cnt);
 
         display_state = lcd::DisplayState::new();
-        let enc_val = encoder::get_value_time().unwrap();
-        display_state.set_characters_number(cur_thrmo_value.unwrap_or(10000.0) as u16, true);
+        display_state.set_characters_number(0, false);
         display_state.set_meat_probe(loop_cnt as u8 % 4, true);
         display_state.set_smoke(door_switch.is_high());
         if (loop_cnt % 8) == 0 {
