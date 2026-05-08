@@ -3,7 +3,7 @@ use embassy_futures::select::{select, select3, Either, Either3};
 use embassy_time::Timer;
 use esp_hal::time::Duration as HalDuration;
 
-use crate::{adc::{self, Button, ButtonEventType}, device_state::{DeviceState}, encoder::{self, EncoderEventType}};
+use crate::{adc::{self, Button, ButtonEventType}, device_state::DeviceState, encoder::{self, EncoderEventType}, lcd};
 
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,6 +109,57 @@ impl <'a> UIState<'a> {
             encoder_subscriber: encoder::ENCODER_CHANNEL.dyn_subscriber().unwrap()
         }
     }
+
+    pub fn to_display_state(&self) -> lcd::DisplayState {
+        let mut disp = lcd::DisplayState::new();
+
+        if self.power_state == UIPowerState::On {
+            disp.backlight = true;
+
+            match self.on_state {
+                UIOnState::Idle => match self.idle_state {
+                    UIIdleState::Temp => {
+                        disp.set_temp(lcd::SegmentState::On);
+                        disp.set_characters_number(self.device_state.current_temp, false, [false; 4]);
+                        disp.characters[3] = ('°', lcd::SegmentState::On);
+
+                    },
+                    UIIdleState::Timer => {
+                        disp.set_time(lcd::SegmentState::On);
+                        let time_remaining = self.device_state.timer_duration.unwrap() - self.device_state.timer_elapsed.unwrap();
+                        disp.set_characters_time(time_remaining.as_hours() as u8, time_remaining.as_minutes() as u8, false, lcd::SegmentState::On, [false; 4]);
+                    },
+                    UIIdleState::MPTemp(probe) => {
+                        disp.set_meat_probe(probe - 1, lcd::SegmentState::On);
+                        disp.set_characters_number(self.device_state.meat_probe_temp[probe as usize - 1].unwrap_or(9999), false, [false; 4]);
+                        disp.characters[3] = ('°', lcd::SegmentState::On);
+                    }
+                },
+                UIOnState::SetTemp => {
+                    disp.set_temp(lcd::SegmentState::Blink);
+                    let mut blink_char = [false; 4];
+                    blink_char[self.selected_char as usize] = true;
+                    disp.set_characters_number(self.set_temp_cur, false, blink_char);
+                    disp.characters[3] = ('°', lcd::SegmentState::On);
+                },
+                UIOnState::SetTimer => {
+                    disp.set_time(lcd::SegmentState::Blink);
+                    let mut blink_char = [false; 4];
+                    blink_char[self.selected_char as usize] = true;
+                    disp.set_characters_time(self.set_timer_cur.as_hours() as u8, self.set_timer_cur.as_minutes() as u8, false, lcd::SegmentState::Blink, blink_char);
+                },
+                UIOnState::SetMPTemp(probe) => {
+                    disp.set_meat_probe(probe - 1, lcd::SegmentState::Blink);
+                    let mut blink_char = [false; 4];
+                    blink_char[self.selected_char as usize] = true;
+                    disp.set_characters_number(self.set_mp_cur[probe as usize - 1], false, blink_char);
+                    disp.characters[3] = ('°', lcd::SegmentState::On);
+                }
+            }
+        }
+
+        disp
+    }
 }
 
 #[embassy_executor::task]
@@ -131,6 +182,8 @@ async fn ui_power_state_off<'a>(mut state: UIState<'a>) -> UIState<'a> {
             state.on_state = UIOnState::Idle;
             state.idle_state = UIIdleState::Temp;
         }
+
+        lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
     state   
 }
@@ -181,6 +234,8 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
             }
         }
+
+        lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
     state   
 }
@@ -220,6 +275,8 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 }
             }
         }
+
+        lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
     state   
 }
@@ -249,6 +306,8 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 ).min(800).max(0) as u16;
             }
         }
+
+        lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
     state   
 }
@@ -283,6 +342,8 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
                 ).min(800).max(0) as u16;
             }
         }
+
+        lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
     state   
 }

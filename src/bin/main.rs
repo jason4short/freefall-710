@@ -15,9 +15,10 @@ use esp_hal::mcpwm::timer::PwmWorkingMode;
 use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::{gpio, spi, time};
+use esp_hal::gpio;
 
 use log::info;
+
 use freefall_800_fw::{adc, ui_state};
 use freefall_800_fw::lcd;
 use freefall_800_fw::buzzer;
@@ -62,19 +63,12 @@ async fn main(spawner: Spawner) -> ! {
             .expect("Failed to initialize Wi-Fi controller");
 
     // Configure display peripherals
-    let mut disp_spi = spi::master::Spi::new(peripherals.SPI3, spi::master::Config::default()
-        .with_frequency(time::Rate::from_mhz(1))
-        .with_mode(spi::Mode::_3) // Drive on fallint edge, sample on rising edge, clock idle high
-        .with_write_bit_order(spi::BitOrder::MsbFirst)
-    ).unwrap()
-    .with_mosi(peripherals.GPIO23)
-    .with_sck(peripherals.GPIO22)
-    .with_cs(peripherals.GPIO21)
-    .into_async();
-
-    let mut backlight: gpio::Output<'_> = gpio::Output::new(peripherals.GPIO13, gpio::Level::High, gpio::OutputConfig::default()
-        .with_drive_mode(gpio::DriveMode::PushPull)
-        .with_drive_strength(gpio::DriveStrength::_10mA)
+    let lcd_display = lcd::LcdDisplay::new(
+        peripherals.SPI3.into(),
+        peripherals.GPIO22.into(),
+        peripherals.GPIO23.into(),
+        peripherals.GPIO21.into(),
+        peripherals.GPIO13.into()
     );
 
     // Configure door switch input
@@ -96,12 +90,6 @@ async fn main(spawner: Spawner) -> ! {
         DirectionMode::IncHighDecLow
     );
 
-    // Configure display
-    lcd::init_lcd(&mut disp_spi);
-    let mut display_state = lcd::DisplayState::new();
-    display_state.update_display(&mut disp_spi);
-    backlight.set_low(); // Turn on backlight
-
     // Configure thermocouple peripheral
     let thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
@@ -114,36 +102,13 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(encoder::encoder_task(encoder));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
+    _ = spawner.spawn(lcd::lcd_display_task(lcd_display));
     _ = spawner.spawn(ui_state::ui_task());
 
     let mut loop_cnt = 0;
 
     loop {
         info!("loop count: {}", loop_cnt);
-
-        display_state = lcd::DisplayState::new();
-        display_state.set_characters_number(0, false);
-        display_state.set_meat_probe(loop_cnt as u8 % 4, true);
-        display_state.set_smoke(door_switch.is_high());
-        if (loop_cnt % 8) == 0 {
-            display_state.set_heat(true, false);
-        }
-        if (loop_cnt % 8) == 1 {
-            display_state.set_heat(false, true);
-        }
-        if (loop_cnt % 8) == 3 {
-            display_state.set_bluetooth(true);
-        }
-        if (loop_cnt % 8) == 4 {
-            display_state.set_reload(true);
-        }
-        if (loop_cnt % 8) == 5 {
-            display_state.set_time(true);
-        }
-        if (loop_cnt % 8) == 6 {
-            display_state.set_temp(true);
-        }
-        display_state.update_display(&mut disp_spi);
 
         loop_cnt += 1;
 
