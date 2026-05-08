@@ -19,12 +19,15 @@ use esp_hal::gpio;
 
 use log::info;
 
-use freefall_800_fw::{adc, ui_state};
-use freefall_800_fw::lcd;
-use freefall_800_fw::buzzer;
-use freefall_800_fw::encoder::{self, Encoder, DirectionMode, EdgeMode};
-use freefall_800_fw::thermocouple;
-
+use freefall_800_fw::{
+    adc,
+    lcd,
+    buzzer,
+    encoder,
+    thermocouple,
+    device_state,
+    ui_state,
+};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -83,11 +86,11 @@ async fn main(spawner: Spawner) -> ! {
     fan.set_timestamp(0); // Initialize fan to disabled
 
     // Configure encoder knob
-    let encoder = Encoder::new(
+    let encoder = encoder::Encoder::new(
         peripherals.GPIO18.into(),
         peripherals.GPIO5.into(),
-        EdgeMode::RisingEdge,
-        DirectionMode::IncHighDecLow
+        encoder::EdgeMode::RisingEdge,
+        encoder::DirectionMode::IncHighDecLow
     );
 
     // Configure thermocouple peripheral
@@ -104,6 +107,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
     _ = spawner.spawn(lcd::lcd_display_task(lcd_display));
     _ = spawner.spawn(ui_state::ui_task());
+    _ = spawner.spawn(device_state::device_state_task());
 
     let mut loop_cnt = 0;
 

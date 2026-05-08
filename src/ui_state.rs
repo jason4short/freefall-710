@@ -120,7 +120,7 @@ impl <'a> UIState<'a> {
                 UIOnState::Idle => match self.idle_state {
                     UIIdleState::Temp => {
                         disp.set_temp(lcd::SegmentState::On);
-                        disp.set_characters_number(self.device_state.current_temp, false, [false; 4]);
+                        disp.set_characters_number(self.device_state.current_temp as u16, false, [false; 4]);
                         disp.characters[3] = ('°', lcd::SegmentState::On);
 
                     },
@@ -131,7 +131,7 @@ impl <'a> UIState<'a> {
                     },
                     UIIdleState::MPTemp(probe) => {
                         disp.set_meat_probe(probe - 1, lcd::SegmentState::On);
-                        disp.set_characters_number(self.device_state.meat_probe_temp[probe as usize - 1].unwrap_or(9999), false, [false; 4]);
+                        disp.set_characters_number(self.device_state.meat_probe_temp[probe as usize - 1].unwrap_or(9999.0) as u16, false, [false; 4]);
                         disp.characters[3] = ('°', lcd::SegmentState::On);
                     }
                 },
@@ -221,10 +221,10 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     };
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Temp) {
                     state.on_state = UIOnState::SetTemp;
-                    state.set_temp_cur = state.device_state.current_temp;
+                    state.set_temp_cur = state.device_state.current_temp as u16;
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::MeatProbe) {
                     state.on_state = UIOnState::SetMPTemp(1);
-                    state.set_mp_cur[0] = state.device_state.meat_probe_temp[0].unwrap();
+                    state.set_mp_cur[0] = state.device_state.meat_probe_temp[0].unwrap() as u16;
                 }
             },
             Either3::Second(encoder_event) => {
@@ -329,7 +329,7 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
                         state.on_state = UIOnState::Idle;
                     } else {
                         state.on_state = UIOnState::SetMPTemp(probe + 1);
-                        state.set_mp_cur[probe as usize] = state.device_state.meat_probe_temp[probe as usize].unwrap();
+                        state.set_mp_cur[probe as usize] = state.device_state.meat_probe_temp[probe as usize].unwrap() as u16;
                     }
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Connect) {
                     state.selected_char = (state.selected_char + 1) % 3;

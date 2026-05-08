@@ -8,11 +8,12 @@ use esp_hal::{
     Async,
 };
 use esp32::spi2::RegisterBlock;
-use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use core::cell::RefCell;
 
-static THERMOCOUPLE_VALUE: Mutex<CriticalSectionRawMutex, RefCell<Option<i32>>> = Mutex::new(RefCell::new(None));
+use crate::adc;
+pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
+
 
 pub struct Thermocouple<'d> {
     spi: Spi<'d, Async>,
@@ -139,14 +140,10 @@ impl<'d> Thermocouple<'d> {
 
         result
     }
-}
 
-pub fn get_raw_value() -> Option<i32> {
-    THERMOCOUPLE_VALUE.lock(|value| value.borrow().clone())
-}
-
-pub fn get_degrees_c(cold_temp: f32) -> Option<f32> {
-    get_raw_value().map(|v| ((v as f32) * 0.0025) + cold_temp)
+    fn value_to_degrees_c(value: i32, cold_temp: f32) -> f32 {
+        ((value as f32) * 0.0025) + cold_temp
+    }
 }
 
 #[embassy_executor::task]
@@ -154,9 +151,9 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     let mut is_first = true;
     loop {
         let result = thermo.read_sample(is_first).await;
-        THERMOCOUPLE_VALUE.lock(|value| {
-            value.replace(result);
-        });
+        THERMOCOUPLE_VALUE.signal(result.map(|val|
+            Thermocouple::value_to_degrees_c(val, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()))
+        ));
         is_first = false;
     }
 }
