@@ -2,7 +2,7 @@ use core::cell::RefCell;
 use embassy_time::Duration;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
-use embassy_sync::pubsub::PubSubChannel;
+use embassy_sync::channel::Channel;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Instant;
 use esp_hal::{gpio::AnyPin, uart, uart::AnyUart};
@@ -31,7 +31,7 @@ pub struct ButtonEvent {
     pub event_type: ButtonEventType
 }
 
-pub static BUTTON_CHANNEL : PubSubChannel<CriticalSectionRawMutex, ButtonEvent, 4, 1, 1> = PubSubChannel::new();
+pub static BUTTON_CHANNEL : Channel<CriticalSectionRawMutex, ButtonEvent, 4> = Channel::new();
 pub static BOARD_TEMP : Mutex<CriticalSectionRawMutex, RefCell<f32>> = Mutex::new(RefCell::new(75.0));
 pub static MEAT_PROBE_TEMPS : Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
 
@@ -115,7 +115,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
     let mut last_button_change = Instant::now();
     let mut button_timeout = false;
 
-    let button_pub_channel = BUTTON_CHANNEL.publisher().unwrap();
+    let button_sender = BUTTON_CHANNEL.sender();
 
     let mut adc_uart = uart::UartRx::new(uart_periph, uart::Config::default()
         .with_baudrate(9600)
@@ -152,12 +152,12 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                             button,
                                             event_type: if timeout { ButtonEventType::Hold } else { ButtonEventType::Up }
                                         };
-                                        button_pub_channel.publish(event).await;
+                                        button_sender.send(event).await;
                                     }
                                 }
 
                                 if let Some(button) = Option::<Button>::from(parsed_data.button_state) {
-                                    button_pub_channel.publish(ButtonEvent { button, event_type: ButtonEventType::Down }).await;
+                                    button_sender.send(ButtonEvent { button, event_type: ButtonEventType::Down }).await;
                                 }
 
                                 if prev_button_state != parsed_data.button_state {

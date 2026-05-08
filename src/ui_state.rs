@@ -1,4 +1,4 @@
-use embassy_sync::pubsub::DynSubscriber;
+use embassy_sync::channel::DynamicReceiver;
 use embassy_futures::select::{select, select3, Either, Either3};
 use embassy_time::Timer;
 use esp_hal::time::Duration as HalDuration;
@@ -90,8 +90,8 @@ pub struct UIState<'a> {
     pub set_timer_cur: HalDuration,
     pub set_mp_cur: [u16; 4],
     pub selected_char: u8,
-    pub button_subscriber: DynSubscriber<'a, adc::ButtonEvent>,
-    pub encoder_subscriber: DynSubscriber<'a, encoder::EncoderEvent>
+    pub button_subscriber: DynamicReceiver<'a, adc::ButtonEvent>,
+    pub encoder_subscriber: DynamicReceiver<'a, encoder::EncoderEvent>
 }
 
 impl <'a> UIState<'a> {
@@ -105,8 +105,8 @@ impl <'a> UIState<'a> {
             set_timer_cur: HalDuration::from_secs(0),
             set_mp_cur: [0; 4],
             selected_char: 0,
-            button_subscriber: adc::BUTTON_CHANNEL.dyn_subscriber().unwrap(),
-            encoder_subscriber: encoder::ENCODER_CHANNEL.dyn_subscriber().unwrap()
+            button_subscriber: adc::BUTTON_CHANNEL.dyn_receiver(),
+            encoder_subscriber: encoder::ENCODER_CHANNEL.dyn_receiver()
         }
     }
 
@@ -176,7 +176,7 @@ pub async fn ui_task() {
 
 async fn ui_power_state_off<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while state.power_state == UIPowerState::Off {
-        let button_event = state.button_subscriber.next_message_pure().await;
+        let button_event = state.button_subscriber.receive().await;
         if (button_event.event_type == ButtonEventType::Hold) && (button_event.button == Button::Enter) {
             state.power_state = UIPowerState::On;
             state.on_state = UIOnState::Idle;
@@ -203,8 +203,8 @@ async fn ui_power_state_on<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while (state.power_state == UIPowerState::On) && (state.on_state == UIOnState::Idle) {
         let event = select3(
-            state.button_subscriber.next_message_pure(),
-            state.encoder_subscriber.next_message_pure(),
+            state.button_subscriber.receive(),
+            state.encoder_subscriber.receive(),
             Timer::after_secs(10)
         ).await;
 
@@ -243,8 +243,8 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while (state.power_state == UIPowerState::On) && (state.on_state == UIOnState::SetTimer) {
         let event = select(
-            state.button_subscriber.next_message_pure(),
-            state.encoder_subscriber.next_message_pure(),
+            state.button_subscriber.receive(),
+            state.encoder_subscriber.receive(),
         ).await;
 
         match event {
@@ -284,8 +284,8 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while (state.power_state == UIPowerState::On) && (state.on_state == UIOnState::SetTimer) {
         let event = select(
-            state.button_subscriber.next_message_pure(),
-            state.encoder_subscriber.next_message_pure(),
+            state.button_subscriber.receive(),
+            state.encoder_subscriber.receive(),
         ).await;
 
         match event {
@@ -315,8 +315,8 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UIState<'a> {
     while (state.power_state == UIPowerState::On) && (state.on_state == UIOnState::SetTimer) {
         let event = select(
-            state.button_subscriber.next_message_pure(),
-            state.encoder_subscriber.next_message_pure(),
+            state.button_subscriber.receive(),
+            state.encoder_subscriber.receive(),
         ).await;
 
         match event {

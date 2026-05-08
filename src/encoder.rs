@@ -1,4 +1,4 @@
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, pubsub::PubSubChannel};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Pull};
 
 #[derive(Clone)]
@@ -12,7 +12,7 @@ pub struct EncoderEvent {
     pub event_type: EncoderEventType
 }
 
-pub static ENCODER_CHANNEL : PubSubChannel<CriticalSectionRawMutex, EncoderEvent, 4, 1, 1> = PubSubChannel::new();
+pub static ENCODER_CHANNEL : Channel<CriticalSectionRawMutex, EncoderEvent, 4> = Channel::new();
 
 pub enum EdgeMode {
     RisingEdge,
@@ -46,7 +46,7 @@ impl <'a> Encoder<'a> {
 
 #[embassy_executor::task]
 pub async fn encoder_task (mut enc: Encoder<'static>) {
-    let pub_channel = ENCODER_CHANNEL.publisher().unwrap();
+    let sender = ENCODER_CHANNEL.sender();
     loop {
         enc.edge.wait_for(match enc.edge_mode {
             EdgeMode::RisingEdge => esp_hal::gpio::Event::RisingEdge,
@@ -54,7 +54,7 @@ pub async fn encoder_task (mut enc: Encoder<'static>) {
             EdgeMode::Both => esp_hal::gpio::Event::AnyEdge
         }).await;
 
-        pub_channel.publish(EncoderEvent {
+        sender.send(EncoderEvent {
             event_type: if enc.dir.is_high() ^ (enc.dir_mode == DirectionMode::IncHighDecLow) {
                 EncoderEventType::Up
             } else {
