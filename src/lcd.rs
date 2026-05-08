@@ -6,6 +6,9 @@ use esp_hal::time::Rate;
 use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
 mod lcd_segments;
 
 pub static DISPLAY_STATE : Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
@@ -301,7 +304,7 @@ pub async fn lcd_display_task(mut display: LcdDisplay<'static>) {
     let mut state = DisplayState::new();
 
     loop {
-        let new_state = embassy_time::with_deadline(last_blink_time + Duration::from_secs(1), DISPLAY_STATE.wait()).await;
+        let new_state = embassy_time::with_deadline(last_blink_time + Duration::from_millis(500), DISPLAY_STATE.wait()).await;
         match new_state {
             Ok(new_state) => { state = new_state; },
             Err(_) => {

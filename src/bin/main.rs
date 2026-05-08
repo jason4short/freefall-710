@@ -18,6 +18,7 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal::gpio;
 
 use log::info;
+use log::error;
 
 use freefall_800_fw::{
     adc,
@@ -30,7 +31,8 @@ use freefall_800_fw::{
 };
 
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    error!("Panic: {:?}", info);
     loop {}
 }
 
@@ -87,10 +89,7 @@ async fn main(spawner: Spawner) -> ! {
 
     // Configure encoder knob
     let encoder = encoder::Encoder::new(
-        peripherals.GPIO18.into(),
-        peripherals.GPIO5.into(),
-        encoder::EdgeMode::RisingEdge,
-        encoder::DirectionMode::IncHighDecLow
+        peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into()
     );
 
     // Configure thermocouple peripheral
@@ -100,9 +99,9 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.GPIO4.into()
     );
 
-    // Spawn tasks
+    // Spawn tasks and enable interrupts
+    encoder.enable_interrupt();
     _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()));
-    _ = spawner.spawn(encoder::encoder_task(encoder));
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
     _ = spawner.spawn(lcd::lcd_display_task(lcd_display));

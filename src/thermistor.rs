@@ -1,5 +1,8 @@
 use libm::logf;
 
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
 pub enum ThermistorType {
     BoardNTC,
     MeatProbe

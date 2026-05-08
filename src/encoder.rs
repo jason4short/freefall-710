@@ -1,65 +1,117 @@
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use esp_hal::gpio::{AnyPin, Input, InputConfig, Pull};
+use core::cell::RefCell;
 
-#[derive(Clone)]
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::{Channel, Sender};
+use embassy_time::Instant;
+use esp_hal::gpio::AnyPin;
+use esp_hal::pcnt::{Pcnt, channel as pcnt_channel};
+use esp_hal::ram;
+
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
+#[derive(Clone, Debug)]
 pub enum EncoderEventType {
     Up,
     Down
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum EncoderSpeed {
+    Slow,
+    Medium,
+    Fast,
+}
+
+#[derive(Clone, Debug)]
 pub struct EncoderEvent {
-    pub event_type: EncoderEventType
+    pub event_type: EncoderEventType,
+    pub speed: EncoderSpeed
 }
 
 pub static ENCODER_CHANNEL : Channel<CriticalSectionRawMutex, EncoderEvent, 4> = Channel::new();
 
-pub enum EdgeMode {
-    RisingEdge,
-    FallingEdge,
-    Both
-}
-
-#[derive(PartialEq)]
-pub enum DirectionMode {
-    IncHighDecLow,
-    IncLowDecHigh,
-}
-
 pub struct Encoder<'a> {
-    dir: Input<'a>,
-    edge: Input<'a>,
-    edge_mode: EdgeMode,
-    dir_mode: DirectionMode
+    pcnt: Pcnt<'a>,
+    last_count: Instant,
+    sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 4>
 }
+
+static ENCODER_PERIPH: Mutex<CriticalSectionRawMutex, RefCell<Option<Encoder>>> = Mutex::new(RefCell::new(None));
 
 impl <'a> Encoder<'a> {
-    pub fn new(dir_pin: AnyPin<'a>, edge_pin: AnyPin<'a>, edge_mode: EdgeMode, dir_mode: DirectionMode) -> Self {
+    pub fn new(pcnt_peripheral: esp_hal::peripherals::PCNT<'a>, pin_a: AnyPin, pin_b: AnyPin) -> Self {
+        // Initialize Pulse Counter (PCNT) unit with limits and filter settings
+        let pcnt = Pcnt::new(pcnt_peripheral);
+
+        // Configure counter range
+        pcnt.unit0.set_low_limit(None).unwrap();
+        pcnt.unit0.set_high_limit(None).unwrap();
+        pcnt.unit0.set_threshold0(Some(-2));
+        pcnt.unit0.set_threshold1(Some(2));
+        pcnt.unit0.set_filter(Some(1023)).unwrap();
+
+        // Set up channel 0 to use input pins
+        pcnt.unit0.channel0.set_ctrl_signal(pin_a);
+        pcnt.unit0.channel0.set_edge_signal(pin_b);
+        pcnt.unit0.channel0.set_ctrl_mode(pcnt_channel::CtrlMode::Reverse, pcnt_channel::CtrlMode::Keep);
+        pcnt.unit0.channel0.set_input_mode(pcnt_channel::EdgeMode::Increment, pcnt_channel::EdgeMode::Decrement);
+
         Encoder {
-            dir: Input::new(dir_pin, InputConfig::default().with_pull(Pull::Up)),
-            edge: Input::new(edge_pin, InputConfig::default().with_pull(Pull::Up)),
-            edge_mode,
-            dir_mode
+            pcnt,
+            last_count: Instant::now(),
+            sender: ENCODER_CHANNEL.sender()
         }
     }
 }
 
-#[embassy_executor::task]
-pub async fn encoder_task (mut enc: Encoder<'static>) {
-    let sender = ENCODER_CHANNEL.sender();
-    loop {
-        enc.edge.wait_for(match enc.edge_mode {
-            EdgeMode::RisingEdge => esp_hal::gpio::Event::RisingEdge,
-            EdgeMode::FallingEdge => esp_hal::gpio::Event::FallingEdge,
-            EdgeMode::Both => esp_hal::gpio::Event::AnyEdge
-        }).await;
+impl Encoder<'static> {
+    pub fn enable_interrupt(mut self) {
+        // Clear counter and enable interrupt
+        self.pcnt.set_interrupt_handler(interrupt_handler);
+        self.pcnt.unit0.resume();
+        self.pcnt.unit0.clear();
+        self.pcnt.unit0.reset_interrupt();
 
-        sender.send(EncoderEvent {
-            event_type: if enc.dir.is_high() ^ (enc.dir_mode == DirectionMode::IncHighDecLow) {
-                EncoderEventType::Up
-            } else {
-                EncoderEventType::Down
-            }
-        }).await;
+        ENCODER_PERIPH.lock(|periph| {
+            periph.replace(Some(self));
+            periph.borrow().as_ref().unwrap().pcnt.unit0.listen();
+        });
+
     }
+
+    pub fn disable_interrupt() -> Option<Self> {
+        ENCODER_PERIPH.lock(|periph| periph.replace_with(|_| None))
+    }
+}
+
+#[esp_hal::handler]
+#[ram]
+fn interrupt_handler() {
+    ENCODER_PERIPH.lock(|unit| {
+        if let Some(periph) = unit.borrow_mut().as_mut() {
+            if periph.pcnt.unit0.interrupt_is_set() {
+                let events = periph.pcnt.unit0.events();
+                if events.threshold0 | events.threshold1 {
+                    let speed = match (Instant::now() - periph.last_count).as_millis() {
+                        0..50 => EncoderSpeed::Fast,
+                        50..200 => EncoderSpeed::Medium,
+                        200.. => EncoderSpeed::Slow
+                    };
+
+                    if periph.pcnt.unit0.value() == 2 {
+                        _ = periph.sender.try_send(EncoderEvent { event_type: EncoderEventType::Up, speed });
+                        periph.last_count = Instant::now();
+                        periph.pcnt.unit0.clear();
+                    } else if periph.pcnt.unit0.value() == -2 {
+                        _ = periph.sender.try_send(EncoderEvent { event_type: EncoderEventType::Down, speed});
+                        periph.last_count = Instant::now();
+                        periph.pcnt.unit0.clear();
+                    }
+                }
+                periph.pcnt.unit0.reset_interrupt();
+            }
+        }
+    });
 }

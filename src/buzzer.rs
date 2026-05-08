@@ -6,6 +6,9 @@ use esp_hal::ledc::channel::ChannelIFace;
 use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
 enum BuzzerCommand {
     Idle,
     On,

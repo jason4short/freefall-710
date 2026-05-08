@@ -7,6 +7,9 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Instant;
 use esp_hal::{gpio::AnyPin, uart, uart::AnyUart};
 
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
 use crate::thermistor;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,7 +59,7 @@ impl From<ButtonState> for Option<Button> {
             ButtonState::Connect => Some(Button::Connect)
         }
     }
-} 
+}
 
 #[derive(Debug, Clone)]
 struct ADCData {
@@ -97,8 +100,8 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     let board_temp = thermistor::adc_to_degrees_c(channel_values[5], thermistor::ThermistorType::BoardNTC);
     let mut meat_probe_temp: [Option<f32>; 4] = [None; 4];
     for (idx, val) in channel_values[1..5].iter().enumerate() {
-        meat_probe_temp[idx-1] = match val {
-            0xfffe..=0xffff => None,
+        meat_probe_temp[idx] = match val {
+            0xff0..=0xfff => None,
             v => Some(thermistor::adc_to_degrees_c(*v, thermistor::ThermistorType::MeatProbe))
         }
     }
@@ -138,7 +141,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
 
                         if buf_pos == adc_mesg_raw.len() {
                             if let Some(parsed_data) = parse_adc_data(&adc_mesg_raw) {
-                                // Generage button update events
+                                // Generate button update events
                                 let timeout = if !button_timeout && ((Instant::now() - last_button_change) > Duration::from_secs(3)) {
                                     button_timeout = true;
                                     true
@@ -146,7 +149,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     false
                                 };
 
-                                if timeout || (prev_button_state != parsed_data.button_state) {
+                                if timeout || ((prev_button_state != parsed_data.button_state) && !button_timeout) {
                                     if let Some(button) = Option::<Button>::from(prev_button_state) {
                                         let event = ButtonEvent {
                                             button,
@@ -156,19 +159,20 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     }
                                 }
 
-                                if let Some(button) = Option::<Button>::from(parsed_data.button_state) {
-                                    button_sender.send(ButtonEvent { button, event_type: ButtonEventType::Down }).await;
-                                }
+                                if  prev_button_state != parsed_data.button_state {
+                                    if let Some(button) = Option::<Button>::from(parsed_data.button_state) {
+                                        button_sender.send(ButtonEvent { button, event_type: ButtonEventType::Down }).await;
+                                    }
 
-                                if prev_button_state != parsed_data.button_state {
                                     prev_button_state = parsed_data.button_state;
                                     last_button_change = Instant::now();
+                                    button_timeout = false;
                                 }
 
                                 // Update board NTC temperature
                                 BOARD_TEMP.lock(|temp| temp.replace(parsed_data.board_temp));
 
-                                // Send new meat probe temperatues
+                                // Send new meat probe temperatures
                                 MEAT_PROBE_TEMPS.signal(parsed_data.meat_probe_temp);
                             }
                         }
