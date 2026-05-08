@@ -12,6 +12,11 @@ pub fn degrees_c_to_f(c: f32) -> f32 {
     ((c * 9.0) / 5.0) + 32.0
 }
 
+pub fn degrees_f_to_c(f: f32) -> f32 {
+    ((f - 32.0) * 5.0) / 9.0
+
+}
+
 pub fn adc_to_degrees_c(adc_val: u16, therm_type: ThermistorType) -> f32 {
     match therm_type {
         ThermistorType::BoardNTC => {
