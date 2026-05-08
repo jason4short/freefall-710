@@ -4,6 +4,7 @@ pub mod adc;
 pub mod lcd;
 pub mod buzzer;
 pub mod encoder;
+pub mod lid_switch;
 pub mod thermistor;
 pub mod thermocouple;
 

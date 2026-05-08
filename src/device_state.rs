@@ -1,11 +1,11 @@
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either4, select4};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
 use esp_hal::time::{Duration, Instant};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
-use crate::{adc, thermistor, thermocouple, ui_state};
+use crate::{adc, lid_switch::{self, LidState}, thermistor, thermocouple, ui_state};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 1> = Watch::new();
 
@@ -15,6 +15,7 @@ pub struct DeviceState {
     pub set_temp: f32,
     pub timer: Option<(Duration, Instant)>,
     pub meat_probe_set_temp: [Option<f32>; 4],
+    pub lid_state: LidState,
 
     pub current_temp: Option<f32>,
     pub meat_probe_temp: [Option<f32>; 4],
@@ -28,6 +29,7 @@ impl DeviceState {
             set_temp: thermistor::degrees_f_to_c(250.0),
             timer: None,
             meat_probe_set_temp: [None; 4],
+            lid_state: LidState::Closed,
             current_temp: None,
             meat_probe_temp: [None; 4],
             fan_speed: 0
@@ -42,17 +44,18 @@ pub async fn device_state_task() {
     let mut state = DeviceState::idle();
 
     loop {
-        let event = select3(
+        let event = select4(
             thermocouple::THERMOCOUPLE_VALUE.wait(),
             adc::MEAT_PROBE_TEMPS.wait(),
+            lid_switch::LID_STATE_SIGNAL.wait(),
             ui_state_update.receive()
         ).await;
 
         match event {
-            Either3::First(temp) => {
+            Either4::First(temp) => {
                 state.current_temp = temp;
             },
-            Either3::Second(probe_temps) => {
+            Either4::Second(probe_temps) => {
                 for (probe, temp) in probe_temps.iter().enumerate() {
                     state.meat_probe_temp[probe] = *temp;
                     if temp.is_none() {
@@ -60,7 +63,10 @@ pub async fn device_state_task() {
                     }
                 }
             },
-            Either3::Third(update) => match update {
+            Either4::Third(lid_state) => {
+                state.lid_state = lid_state;
+            },
+            Either4::Fourth(update) => match update {
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                 },

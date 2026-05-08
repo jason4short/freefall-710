@@ -15,7 +15,6 @@ use esp_hal::mcpwm::timer::PwmWorkingMode;
 use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::gpio;
 
 use log::info;
 use log::error;
@@ -25,6 +24,7 @@ use freefall_800_fw::{
     lcd,
     buzzer,
     encoder,
+    lid_switch,
     thermocouple,
     device_state,
     ui_state,
@@ -77,7 +77,7 @@ async fn main(spawner: Spawner) -> ! {
     );
 
     // Configure door switch input
-    let door_switch = gpio::Input::new(peripherals.GPIO25, gpio::InputConfig::default().with_pull(gpio::Pull::None));
+    let lid_sw = lid_switch::LidSwitch::new(peripherals.GPIO25.into());
 
     // Configure fan driver
     let fan_clock_cfg = PeripheralClockConfig::with_frequency(Rate::from_mhz(1)).unwrap();
@@ -105,6 +105,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
     _ = spawner.spawn(lcd::lcd_display_task(lcd_display));
+    _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw));
     _ = spawner.spawn(ui_state::ui_task());
     _ = spawner.spawn(device_state::device_state_task());
 

@@ -11,6 +11,8 @@ use esp_hal::time::{
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
+use crate::buzzer;
+use crate::lid_switch::LidState;
 use crate::thermistor::degrees_c_to_f;
 use crate::{adc::{self, Button, ButtonEventType}, device_state::{self, DeviceState}, encoder::{self, EncoderEventType, EncoderSpeed}, lcd, thermistor};
 
@@ -135,6 +137,10 @@ impl <'a> UIState<'a> {
 
         if self.power_state == UIPowerState::On {
             disp.backlight = true;
+
+            if self.device_state.lid_state == LidState::Open {
+                disp.set_smoke(lcd::SegmentState::On);
+            }
 
             match self.on_state {
                 UIOnState::Idle => match self.idle_state {
@@ -282,6 +288,10 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 idle_change_time = Instant::now();
             },
             Either4::Third(new_state) => {
+                if new_state.lid_state != state.device_state.lid_state {
+                    buzzer::beep_once(Duration::from_millis(50));
+                }
+
                 state.device_state = new_state;
                 if let UIIdleState::MPTemp(probe) = state.idle_state {
                     if state.device_state.meat_probe_temp[probe as usize].is_none() {
