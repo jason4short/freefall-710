@@ -10,10 +10,6 @@
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
-use esp_hal::mcpwm::operator::PwmPinConfig;
-use esp_hal::mcpwm::timer::PwmWorkingMode;
-use esp_hal::mcpwm::{McPwm, PeripheralClockConfig};
-use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 
 use log::info;
@@ -24,6 +20,7 @@ use freefall_800_fw::{
     lcd,
     buzzer,
     encoder,
+    fan,
     lid_switch,
     thermocouple,
     device_state,
@@ -82,13 +79,8 @@ async fn main(spawner: Spawner) -> ! {
     // Configure door switch input
     let lid_sw = lid_switch::LidSwitch::new(peripherals.GPIO25.into());
 
-    // Configure fan driver
-    let fan_clock_cfg = PeripheralClockConfig::with_frequency(Rate::from_mhz(1)).unwrap();
-    let mut fan_mcpwm = McPwm::new(peripherals.MCPWM0, fan_clock_cfg);
-    fan_mcpwm.operator0.set_timer(&fan_mcpwm.timer0);
-    let mut  fan = fan_mcpwm.operator0.with_pin_a(peripherals.GPIO17, PwmPinConfig::UP_ACTIVE_HIGH);
-    fan_mcpwm.timer0.start(fan_clock_cfg.timer_clock_with_frequency(99, PwmWorkingMode::Increase, Rate::from_khz(1)).unwrap());
-    fan.set_timestamp(0); // Initialize fan to disabled
+    // Configure fan controller
+    let fan_ctrl = fan::FanController::new(peripherals.MCPWM0, peripherals.GPIO17.into());
 
     // Configure encoder knob
     let encoder = encoder::Encoder::new(
@@ -109,6 +101,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
     _ = spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
     _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
+    _ = spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
     _ = spawner.spawn(ui_state::ui_task().unwrap());
     _ = spawner.spawn(device_state::device_state_task().unwrap());
 

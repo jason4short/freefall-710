@@ -1,0 +1,82 @@
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Instant, Timer};
+
+use esp_hal::gpio::AnyPin;
+use esp_hal::mcpwm::operator::PwmPin;
+use esp_hal::mcpwm::{McPwm, PeripheralClockConfig, operator::PwmPinConfig, timer::PwmWorkingMode};
+use esp_hal::peripherals::MCPWM0;
+use esp_hal::time::Rate as HalRate;
+
+use crate::device_state;
+
+pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
+
+pub struct FanController<'a> {
+    fan_pwm_pin: PwmPin<'a, MCPWM0<'a>, 0, true>
+}
+
+impl <'a> FanController<'a> {
+    pub fn new(peripheral: MCPWM0<'a>, pwm_pin: AnyPin<'a>) -> Self {
+        let fan_clock_cfg = PeripheralClockConfig::with_frequency(HalRate::from_mhz(1)).unwrap();
+        let mut fan_mcpwm = McPwm::new(peripheral, fan_clock_cfg);
+        fan_mcpwm.operator0.set_timer(&fan_mcpwm.timer0);
+        let mut  fan = fan_mcpwm.operator0.with_pin_a(pwm_pin, PwmPinConfig::UP_ACTIVE_HIGH);
+        fan_mcpwm.timer0.start(fan_clock_cfg.timer_clock_with_frequency(99, PwmWorkingMode::Increase, HalRate::from_khz(1)).unwrap());
+        fan.set_timestamp(0); // Initialize fan to disabled
+
+        Self { fan_pwm_pin: fan }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
+    const PERIOD : Duration = Duration::from_millis(1000);
+    const INTEGRAL_LIMIT: f32 = 100.0;
+    const GAIN_P: f32 = 5.0;
+    const GAIN_I: f32 = 0.5;
+    const GAIN_D: f32 = 1.0;
+
+    let mut device_state_receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
+    let mut device_state = device_state_receiver.get().await;
+    while let None = device_state.set_temp {
+        device_state = device_state_receiver.changed().await;
+    }
+    let mut prev_temp = device_state.current_temp.unwrap();
+    let mut error_accum = 0.0;
+
+    let mut prev_iter_start = Instant::now();
+    let mut iter_start = Instant::now() + PERIOD;
+
+    loop {
+        // Wait for next iteration
+        Timer::at(iter_start).await;
+
+        if let Some(new_device_state) = device_state_receiver.try_changed() {
+            if (new_device_state.set_temp.is_none() && device_state.set_temp.is_some()) ||
+               (new_device_state.current_temp.is_none() && device_state.current_temp.is_some()) {
+                // Shut off fan if was previously on
+                fan_controller.fan_pwm_pin.set_timestamp(0);
+                FAN_DUT_STATE_UPDATE.signal(0);
+            }
+             device_state = new_device_state;
+        }
+
+        if let (Some(set_temp), Some(current_temp)) = (device_state.set_temp, device_state.current_temp) {
+            let error = set_temp - current_temp;
+            let prev_error = set_temp - prev_temp;
+            error_accum = (error_accum + error).clamp(-INTEGRAL_LIMIT, INTEGRAL_LIMIT);
+
+            let pid_result = GAIN_P * error + GAIN_I * error_accum + GAIN_D * ((error - prev_error) / ((iter_start - prev_iter_start).as_millis() as f32 / 1000.0));
+            let fan_speed = pid_result.max(0.0).min(100.0) as u8;
+
+            fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
+            FAN_DUT_STATE_UPDATE.signal(fan_speed);
+
+            prev_temp = current_temp;
+        }
+
+        prev_iter_start = iter_start;
+        iter_start += PERIOD;
+    }
+}
