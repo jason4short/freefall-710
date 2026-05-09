@@ -58,14 +58,16 @@ async fn main(spawner: Spawner) -> ! {
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 98768);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0);
+    let sw_interrupt =
+        esp_hal::interrupt::software::SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
+    esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
     info!("Embassy initialized!");
 
-    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
     let (mut _wifi_controller, _interfaces) =
-        esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
+        esp_radio::wifi::new(peripherals.WIFI, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
+
 
     // Configure display peripherals
     let lcd_display = lcd::LcdDisplay::new(
@@ -101,13 +103,13 @@ async fn main(spawner: Spawner) -> ! {
 
     // Spawn tasks and enable interrupts
     encoder.enable_interrupt();
-    _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()));
-    _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()));
-    _ = spawner.spawn(thermocouple::thermocouple_task(thermo));
-    _ = spawner.spawn(lcd::lcd_display_task(lcd_display));
-    _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw));
-    _ = spawner.spawn(ui_state::ui_task());
-    _ = spawner.spawn(device_state::device_state_task());
+    _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+    _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
+    _ = spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
+    _ = spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
+    _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
+    _ = spawner.spawn(ui_state::ui_task().unwrap());
+    _ = spawner.spawn(device_state::device_state_task().unwrap());
 
     let mut loop_cnt = 0;
 

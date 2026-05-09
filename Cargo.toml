@@ -9,10 +9,10 @@ name = "freefall_800_fw"
 path = "./src/bin/main.rs"
 
 [dependencies]
-esp32 = { version = "0.39" }
-esp-hal = { version = "~1.0", features = ["esp32", "log-04", "unstable"] }
+esp32 = { version = "0.40.2" }
+esp-hal = { version = "~1.1.0", features = ["esp32", "log-04", "unstable"] }
 
-esp-rtos = { version = "0.2.0", features = [
+esp-rtos = { version = "0.3.0", features = [
   "embassy",
   "esp-alloc",
   "esp-radio",
@@ -20,10 +20,10 @@ esp-rtos = { version = "0.2.0", features = [
   "log-04",
 ] }
 
-esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32", "log-04"] }
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32", "log-04"] }
 log                    = "0.4.27"
 
-embassy-net = { version = "0.7.1", features = [
+embassy-net = { version = "0.9.1", features = [
   "dhcpv4",
   "log",
   "medium-ethernet",
@@ -32,22 +32,21 @@ embassy-net = { version = "0.7.1", features = [
 ] }
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
-esp-alloc = "0.9.0"
-esp-println = { version = "0.16.1", features = ["esp32", "log-04"] }
+esp-alloc = "0.10.0"
+esp-println = { version = "0.17.0", features = ["esp32", "log-04"] }
 # for more networking protocol support see https://crates.io/crates/edge-net
-embassy-executor = { version = "0.9.1", features = ["log"] }
+embassy-executor = { version = "0.10.0", features = ["log"] }
 embassy-time = { version = "0.5.0", features = ["log"] }
 embassy-sync = { version = "0.8.0", features = ["log"] }
 embassy-futures = { version = "0.1.1" }
-esp-radio = { version = "0.17.0", features = [
+esp-radio = { version = "0.18.0", features = [
   "esp-alloc",
   "esp32",
   "log-04",
-  "smoltcp",
   "unstable",
   "wifi",
 ] }
-smoltcp = { version = "0.12.0", default-features = false, features = [
+smoltcp = { version = "0.13.0", default-features = false, features = [
   "log",
   "medium-ethernet",
   "multicast",
