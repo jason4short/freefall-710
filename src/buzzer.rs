@@ -65,9 +65,6 @@ pub async fn buzzer_task(ledc_peripheral: esp_hal::peripherals::LEDC<'static>, p
                 while !BUZZ_CMD.signaled() {
                     let _ = channel.set_duty(50);
                     Timer::after(period_on).await;
-                    if BUZZ_CMD.signaled() {
-                        break;
-                    }
                     let _ = channel.set_duty(0);
                     Timer::after(period_off).await;
                 }

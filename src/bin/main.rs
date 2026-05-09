@@ -51,6 +51,7 @@ async fn main(spawner: Spawner) -> ! {
     // generator version: 1.2.0
 
     esp_println::logger::init_logger_from_env();
+    esp_println::println!("Starting Freefall 800 firmware...");
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
@@ -114,11 +115,9 @@ async fn main(spawner: Spawner) -> ! {
     let mut loop_cnt = 0;
 
     loop {
-        info!("loop count: {}", loop_cnt);
-
-        loop_cnt += 1;
-
         Timer::after(Duration::from_millis(500)).await;
+        info!("loop count: {}", loop_cnt);
+        loop_cnt += 1;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples

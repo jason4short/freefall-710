@@ -17,7 +17,8 @@ pub static DISPLAY_STATE : Signal<CriticalSectionRawMutex, DisplayState> = Signa
 pub enum SegmentState {
     Off,
     On,
-    Blink
+    Blink,
+    BlinkFast
 }
 
 pub struct DisplayState {
@@ -35,10 +36,11 @@ pub struct DisplayState {
 }
 
 impl SegmentState {
-    fn is_on(&self, blink_on: bool) -> bool {
+    fn is_on(&self, blink_on: bool, blink_fast_on: bool) -> bool {
         match self {
             SegmentState::On => true,
             SegmentState::Blink => blink_on,
+            SegmentState::BlinkFast => blink_fast_on,
             SegmentState::Off => false
         }
     }
@@ -67,11 +69,11 @@ impl DisplayState {
         }
     }
 
-    fn to_byte_vec(&self, blink_on: bool) -> [u8; 10] {
+    fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; 10] {
         let mut bytes = [0u8; 10];
 
         for (i, &(ch, state)) in self.characters.iter().enumerate() {
-            if state.is_on(blink_on) {
+            if state.is_on(blink_on, blink_fast_on) {
                 let char_index = match ch {
                     '0'..='9' => (ch as usize - '0' as usize) + match i  {
                         0 => lcd_segments::Character::CH0_0,
@@ -100,40 +102,40 @@ impl DisplayState {
             }
         }
 
-        if self.colon.is_on(blink_on) {
+        if self.colon.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::COL as usize]);
         }
 
-        if self.heat_top.is_on(blink_on) {
+        if self.heat_top.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::HT1 as usize]);
         }
 
-        if self.smoke.is_on(blink_on) {
+        if self.smoke.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::SMK as usize]);
         }
 
-        if self.heat_bottom.is_on(blink_on) {
+        if self.heat_bottom.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::HT2 as usize]);
         }
 
-        if self.bluetooth.is_on(blink_on) {
+        if self.bluetooth.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::BT as usize]);
         }
 
-        if self.reload.is_on(blink_on) {
+        if self.reload.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::RLD as usize]);
         }
 
-        if self.time.is_on(blink_on) {
+        if self.time.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::TIME as usize]);
         }
 
-        if self.temp.is_on(blink_on) {
+        if self.temp.is_on(blink_on, blink_fast_on) {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::TEMP as usize]);
         }
 
         for (i, &en) in self.meat_probe.iter().enumerate() {
-            if en.is_on(blink_on) {
+            if en.is_on(blink_on, blink_fast_on) {
                 Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::MP1 as usize + i]);
             }
         }
@@ -275,7 +277,7 @@ impl <'a> LcdDisplay<'a> {
         let _ = self.disp_spi.write(&lcd_on);
     }
 
-    pub async fn update_display(&mut self, state: &DisplayState, blink_on: bool) {
+    pub async fn update_display(&mut self, state: &DisplayState, blink_on: bool, blink_fast_on: bool) {
         // Turn off backlight before updating display
         if !state.backlight {
             self.backlight.set_high();
@@ -284,7 +286,7 @@ impl <'a> LcdDisplay<'a> {
         // Update display
         let mut display_data  = [0u8; 32];
         display_data[0] = 0xA0;
-        display_data[17..27].copy_from_slice(&state.to_byte_vec(blink_on));
+        display_data[17..27].copy_from_slice(&state.to_byte_vec(blink_on, blink_fast_on));
         self.disp_spi.transfer_in_place_async(&mut display_data).await.unwrap();
         self.disp_spi.flush_async().await.unwrap();
 
@@ -300,18 +302,18 @@ impl <'a> LcdDisplay<'a> {
 pub async fn lcd_display_task(mut display: LcdDisplay<'static>) {
     display.init_lcd();
     let mut last_blink_time = Instant::now();
-    let mut blink_on = true;
+    let mut blink_cnt = 0u8;
     let mut state = DisplayState::new();
 
     loop {
-        let new_state = embassy_time::with_deadline(last_blink_time + Duration::from_millis(500), DISPLAY_STATE.wait()).await;
+        let new_state = embassy_time::with_deadline(last_blink_time + Duration::from_millis(250), DISPLAY_STATE.wait()).await;
         match new_state {
             Ok(new_state) => { state = new_state; },
             Err(_) => {
-                blink_on = !blink_on;
+                blink_cnt = (blink_cnt + 1) % 4;
                 last_blink_time = Instant::now();
             }
         };
-        display.update_display(&state, blink_on).await;
+        display.update_display(&state, blink_cnt >= 2, (blink_cnt & 1) == 1).await;
     }
 }
