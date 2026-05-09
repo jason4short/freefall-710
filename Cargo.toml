@@ -26,9 +26,7 @@ log                    = "0.4.29"
 embassy-net = { version = "0.9.1", features = [
   "dhcpv4",
   "log",
-  "medium-ethernet",
   "tcp",
-  "udp",
 ] }
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
@@ -48,16 +46,9 @@ esp-radio = { version = "0.18.0", features = [
 ] }
 smoltcp = { version = "0.13.0", default-features = false, features = [
   "log",
-  "medium-ethernet",
-  "multicast",
   "proto-dhcpv4",
-  "proto-dns",
   "proto-ipv4",
-  "socket-dns",
-  "socket-icmp",
-  "socket-raw",
   "socket-tcp",
-  "socket-udp",
 ] }
 
 critical-section = "1.2.0"

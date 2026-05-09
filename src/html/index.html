@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <title>Freefall 800</title>
+  <style>
+    :root {
+      --bg:      #0d1117;
+      --surface: #161b22;
+      --border:  #30363d;
+      --accent:  #58a6ff;
+      --green:   #3fb950;
+      --text:    #c9d1d9;
+      --muted:   #8b949e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Courier New', monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+    header { text-align: center; margin-bottom: 2rem; }
+    header h1 {
+      font-size: 1.8rem;
+      color: var(--accent);
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    header h2 {
+        padding-top:1em;
+    }
+    header p { color: var(--muted); font-size: .85rem; margin-top: .4rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+      width: 100%;
+      max-width: 900px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+    }
+    .card-label {
+      font-size: .7rem;
+      text-transform: uppercase;
+      letter-spacing: .12em;
+      color: var(--muted);
+      margin-bottom: .5rem;
+    }
+    .card-value { font-size: 2.2rem; font-weight: 700; color: var(--green); }
+    .card-unit  { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
+    .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .4rem; }
+    footer {
+      margin-top: 2.5rem;
+      font-size: .75rem;
+      color: var(--muted);
+      text-align: center;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      background: var(--green);
+      border-radius: 50%;
+      margin-right: .4rem;
+      animation: pulse 1.4s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .3; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
+    <p><span class="dot"></span>Live &mdash; refreshes every 5&nbsp;s</p>
+  </header>
+
+  <header><h2>Status</h2></header>
+  <div class="grid">
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Temperature</div>
+      <div class="card-value">{{TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Grill temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x23F0; Timer</div>
+      <div class="card-value">{{TIMER}}</div>
+      <div class="card-sub">Cook timer</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x2668;&#xFE0F; Fan</div>
+      <div class="card-value">{{FAN}}<span class="card-unit">%</span></div>
+      <div class="card-sub">Blower fan speed</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
+      <div class="card-value">{{PROBE0_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 1 temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
+      <div class="card-value">{{PROBE1_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 2 temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
+      <div class="card-value">{{PROBE2_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 3 temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
+      <div class="card-value">{{PROBE3_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 4 temperature</div>
+    </div>
+
+  </div>
+
+  <header><h2>Set Point</h2></header>
+  <div class="grid">
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Set Temp</div>
+      <div class="card-value">{{SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Grill target temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x23F0; Timer</div>
+      <div class="card-value">{{SET_TIMER}}</div>
+      <div class="card-sub">Cook timer</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
+      <div class="card-value">{{PROBE0_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 1 target temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
+      <div class="card-value">{{PROBE1_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 2 target temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
+      <div class="card-value">{{PROBE2_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 3 target temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
+      <div class="card-value">{{PROBE3_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-sub">Probe 4 target temperature</div>
+    </div>
+
+  </div>
+
+
+  <footer>
+    Built with Embassy &amp; esp-rs &mdash; ESP32 embedded Rust
+  </footer>
+</body>
+</html>

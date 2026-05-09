@@ -8,6 +8,9 @@ use esp_hal::mcpwm::{McPwm, PeripheralClockConfig, operator::PwmPinConfig, timer
 use esp_hal::peripherals::MCPWM0;
 use esp_hal::time::Rate as HalRate;
 
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
+
 use crate::device_state;
 
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();

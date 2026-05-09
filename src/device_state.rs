@@ -7,7 +7,7 @@ use log::info;
 
 use crate::{adc, lid_switch, thermocouple, fan, ui_state};
 
-pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
+pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
 
 #[derive(Clone, Copy)]
 pub struct DeviceState {

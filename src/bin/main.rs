@@ -8,8 +8,10 @@
 #![deny(clippy::large_stack_frames)]
 
 use embassy_executor::Spawner;
+use embassy_net::{Stack, StackResources};
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
+use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
 
 use log::info;
@@ -25,6 +27,7 @@ use freefall_800_fw::{
     thermocouple,
     device_state,
     ui_state,
+    server,
 };
 
 #[panic_handler]
@@ -48,12 +51,12 @@ async fn main(spawner: Spawner) -> ! {
     // generator version: 1.2.0
 
     esp_println::logger::init_logger_from_env();
-    esp_println::println!("Starting Freefall 800 firmware...");
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 98768);
+    esp_alloc::heap_allocator!(size: 36 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_interrupt =
@@ -62,9 +65,21 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Embassy initialized!");
 
-    let (mut _wifi_controller, _interfaces) =
+    // Configure network stack
+    let (wifi_controller, interfaces) =
         esp_radio::wifi::new(peripherals.WIFI, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
+    let wifi_device = interfaces.station;
+    let rng  = Rng::new();
+    let seed = (rng.random() as u64) << 32 | rng.random() as u64;
+
+    let (net_stack, runner) = embassy_net::new(
+        wifi_device,
+        embassy_net::Config::dhcpv4(Default::default()),
+        server::RESOURCES.init(StackResources::<{server::MAX_CONNECTIONS}>::new()),
+        seed,
+    );
+    let net_stack: &'static Stack = server::STACK.init(net_stack);
 
 
     // Configure display peripherals
@@ -105,13 +120,13 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(ui_state::ui_task().unwrap());
     _ = spawner.spawn(device_state::device_state_task().unwrap());
 
-    let mut loop_cnt = 0;
+    // Spawn network stack processes
+    _ = spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
+    _ = spawner.spawn(server::l3_network_task(net_stack).unwrap());
+    _ = spawner.spawn(server::l4_network_task(runner).unwrap());
+    _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
 
     loop {
-        Timer::after(Duration::from_millis(500)).await;
-        info!("loop count: {}", loop_cnt);
-        loop_cnt += 1;
+        Timer::after(Duration::from_millis(1000)).await;
     }
-
-    // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.0.0/examples
 }

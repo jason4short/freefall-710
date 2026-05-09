@@ -58,7 +58,7 @@ impl<'d> Thermocouple<'d> {
         }
     }
 
-    /// Protocol loop — never returns.
+    /// Protocol loop never returns.
     pub async fn read_sample(&mut self, is_first: bool) -> Option<i32> {
         // Wait for negedge on sda to start sample
         let mut sda = Input::new(self.sda_pin.reborrow(), InputConfig::default().with_pull(Pull::Up));
