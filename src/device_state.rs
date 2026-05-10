@@ -1,11 +1,11 @@
-use embassy_futures::select::{Either5, select5};
+use embassy_futures::select::{Either6, select6};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
 use esp_hal::time::{Duration, Instant};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
-use crate::{adc, lid_switch, thermocouple, fan, ui_state};
+use crate::{adc, lid_switch, thermocouple, fan, ui_state, server};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
 
@@ -41,22 +41,24 @@ impl DeviceState {
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
     let ui_state_update = ui_state::UI_DEVICE_STATE_UPDATE.receiver();
+    let server_state_update = server::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
 
     loop {
-        let event = select5(
+        let event = select6(
             thermocouple::THERMOCOUPLE_VALUE.wait(),
             adc::MEAT_PROBE_TEMPS.wait(),
             lid_switch::LID_STATE_SIGNAL.wait(),
             fan::FAN_DUT_STATE_UPDATE.wait(),
             ui_state_update.receive(),
+            server_state_update.receive(),
         ).await;
 
         match event {
-            Either5::First(temp) => {
+            Either6::First(temp) => {
                 state.current_temp = temp;
             },
-            Either5::Second(probe_temps) => {
+            Either6::Second(probe_temps) => {
                 for (probe, temp) in probe_temps.iter().enumerate() {
                     state.meat_probe_temp[probe] = *temp;
                     if temp.is_none() {
@@ -64,13 +66,13 @@ pub async fn device_state_task() {
                     }
                 }
             },
-            Either5::Third(lid_state) => {
+            Either6::Third(lid_state) => {
                 state.lid_state = lid_state;
             },
-            Either5::Fourth(fan_speed) => {
+            Either6::Fourth(fan_speed) => {
                 state.fan_speed = fan_speed;
             },
-            Either5::Fifth(update) => match update {
+            Either6::Fifth(update) => match update {
                 ui_state::UIDeviceStateUpdate::Power(on) => {
                     state.power_on = on;
                     state.set_temp = None;
@@ -84,6 +86,23 @@ pub async fn device_state_task() {
                     state.timer = dur.map(|d| (d, Instant::now()));
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
+                    state.meat_probe_set_temp[probe as usize] = temp
+                },
+            },
+            Either6::Sixth(update) => match update {
+                server::ServerDeviceStateUpdate::Power(on) => {
+                    state.power_on = on;
+                    state.set_temp = None;
+                    state.timer = None;
+                    state.meat_probe_set_temp = [None; 4];
+                },
+                server::ServerDeviceStateUpdate::SetTemp(temp) => {
+                    state.set_temp = temp;
+                },
+                server::ServerDeviceStateUpdate::SetTime(dur) => {
+                    state.timer = dur.map(|d| (d, Instant::now()));
+                },
+                server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.meat_probe_set_temp[probe as usize] = temp
                 },
             }

@@ -64,29 +64,25 @@
     let statusData = null;
     let configData = null;
 
-    function formatTemp(celsius) {
-      if (celsius === null || celsius === undefined) {
+    function formatTemp(temp, unit) {
+      if (temp === null || temp === undefined) {
+        return '--';
+      } else if (unit === 'C') {
+        return `${temp.toFixed(1)}`;
+      } else if (unit === 'F') {
+        return `${(((temp * 9) / 5) + 32).toFixed(1)}`;
+      } else {
         return 'N/A';
       }
-      return celsius.toFixed(1);
     }
 
-    function formatTimer(durationMs, elapsedMs) {
-      if (!durationMs) {
+    function formatTimer(duration_s) {
+      if (duration_s === null || duration_s === undefined) {
         return '--:--';
       }
-      const remainingMs = Math.max(0, durationMs - elapsedMs);
-      const totalSeconds = Math.floor(remainingMs / 1000);
-      const hours = Math.floor(totalSeconds / 3600);
-      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const hours = Math.floor(duration_s / 3600);
+      const minutes = Math.floor((duration_s % 3600) / 60);
       return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-    }
-
-    function formatSetTimer(timerValue) {
-      if (!timerValue) {
-        return '--:--';
-      }
-      return `${String(timerValue.hours).padStart(2, '0')}:${String(timerValue.minutes).padStart(2, '0')}`;
     }
 
     async function updateStatus() {
@@ -94,28 +90,29 @@
         const response = await fetch('/api/status');
         statusData = await response.json();
 
-        document.getElementById('temp').textContent = formatTemp(statusData.current_temp);
-        document.getElementById('timer').textContent = formatTimer(statusData.timer_duration_ms, statusData.timer_elapsed_ms);
-        document.getElementById('fan').textContent = statusData.fan_speed;
+        document.getElementById('temp').textContent = formatTemp(statusData.current_temp_c, "F");
+        document.getElementById('timer').textContent = formatTimer(statusData.timer_remaining_s);
+        document.getElementById('fan').textContent = statusData.fan_speed_pct;
+        document.getElementById('lid').textContent = statusData.lid_open ? "Open" : "Closed";
 
         for (let i = 0; i < 4; i++) {
-          document.getElementById(`probe${i}`).textContent = formatTemp(statusData.meat_probe_temp[i]);
+          document.getElementById(`probe${i}`).textContent = formatTemp(statusData.probe_temp_c[i], "F");
         }
       } catch (e) {
         console.error('Failed to fetch status:', e);
       }
     }
 
-    async function updateConfig() {
+    async function updateControl() {
       try {
-        const response = await fetch('/api/config');
+        const response = await fetch('/api/control');
         configData = await response.json();
 
-        document.getElementById('setTemp').textContent = formatTemp(configData.set_temp);
-        document.getElementById('setTimer').textContent = formatSetTimer(configData.set_timer);
+        document.getElementById('setTemp').textContent = formatTemp(configData.set_temp_c, "F");
+        document.getElementById('setTimer').textContent = formatTimer(configData.timer_duration_s);
 
         for (let i = 0; i < 4; i++) {
-          document.getElementById(`setProbe${i}`).textContent = formatTemp(configData.meat_probe_set_temp[i]);
+          document.getElementById(`setProbe${i}`).textContent = formatTemp(configData.probe_set_temp_c[i], "F");
         }
       } catch (e) {
         console.error('Failed to fetch config:', e);
@@ -124,9 +121,9 @@
 
     async function init() {
       await updateStatus();
-      await updateConfig();
+      await updateControl();
       setInterval(updateStatus, 5000);
-      setInterval(updateConfig, 30000);
+      setInterval(updateControl, 5000);
     }
     window.addEventListener('load', init);
   </script>
@@ -148,12 +145,6 @@
       <div class="card-label">&#x23F0; Timer</div>
       <div class="card-value"><span id="timer">--:--</span></div>
       <div class="card-sub">Cook timer</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x2668;&#xFE0F; Fan</div>
-      <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
-      <div class="card-sub">Blower fan speed</div>
     </div>
 
     <div class="card">
@@ -180,9 +171,23 @@
       <div class="card-sub">Probe 4 temperature</div>
     </div>
 
+    <div class="card">
+      <div class="card-label">&#x2668;&#xFE0F; Fan</div>
+      <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
+      <div class="card-sub">Blower fan speed</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F9F0; Lid</div>
+      <div class="card-value"><span id="lid">Closed</span></div>
+      <div class="card-sub">Lid state</div>
+    </div>
+
+
+
   </div>
 
-  <header><h2>Configuration</h2></header>
+  <header><h2>Controls</h2></header>
   <div class="grid">
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Set Temp</div>

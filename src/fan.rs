@@ -67,7 +67,8 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
              device_state = new_device_state;
         }
 
-        if let (Some(set_temp), Some(current_temp)) = (device_state.set_temp, device_state.current_temp) {
+        if let (Some(set_temp), Some(current_temp)) = (device_state.set_temp, device_state.current_temp) &&
+           (device_state.lid_state == LidState::Closed) {
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;
             error_accum = (error_accum + error).clamp(-INTEGRAL_LIMIT, INTEGRAL_LIMIT);

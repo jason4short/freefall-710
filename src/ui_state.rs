@@ -229,14 +229,30 @@ pub async fn ui_task() {
 
 async fn ui_power_state_off<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while state.power_state == UIPowerState::Off {
-        let button_event = state.button_subscriber.receive().await;
-        info!("Got button event: {:?}", button_event);
-        if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
-            state.power_state = UIPowerState::On;
-            state.on_state = UIOnState::Idle;
-            state.idle_state = UIIdleState::Temp;
-            state.device_state_update_sender.send(UIDeviceStateUpdate::Power(true)).await;
-        }
+        let event = select(
+            state.button_subscriber.receive(),
+            state.device_state_receiver.changed()
+        ).await;
+        match event {
+            Either::First(button_event) => {
+                if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                    state.power_state = UIPowerState::On;
+                    state.on_state = UIOnState::Idle;
+                    state.idle_state = UIIdleState::Temp;
+                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(true)).await;
+                }
+            },
+            Either::Second(new_state) => {
+                if new_state.power_on {
+                    state.power_state = UIPowerState::On;
+                    state.on_state = UIOnState::Idle;
+                    state.idle_state = UIIdleState::Temp;
+                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(true)).await;
+                }
+
+                state.device_state = new_state;
+             }
+        };
 
         lcd::DISPLAY_STATE.signal(state.to_display_state());
     }
@@ -351,6 +367,13 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     if state.device_state.meat_probe_temp[probe as usize].is_none() {
                         state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
                     }
+                }
+
+                if !new_state.power_on {
+                    state.power_state = UIPowerState::Off;
+                    state.timer_alarm_active = false;
+                    state.probe_alarm_active = [false; 4];
+                    buzzer::set_state(false);
                 }
             },
             Either4::Fourth(()) => {
