@@ -12,6 +12,7 @@ use esp_hal::time::Rate as HalRate;
 use log::info;
 
 use crate::device_state;
+use crate::lid_switch::LidState;
 
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
@@ -57,7 +58,8 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
 
         if let Some(new_device_state) = device_state_receiver.try_changed() {
             if (new_device_state.set_temp.is_none() && device_state.set_temp.is_some()) ||
-               (new_device_state.current_temp.is_none() && device_state.current_temp.is_some()) {
+               (new_device_state.current_temp.is_none() && device_state.current_temp.is_some()) ||
+               (new_device_state.lid_state == LidState::Open && device_state.lid_state == LidState::Closed) {
                 // Shut off fan if was previously on
                 fan_controller.fan_pwm_pin.set_timestamp(0);
                 FAN_DUT_STATE_UPDATE.signal(0);

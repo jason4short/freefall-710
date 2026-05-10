@@ -1,6 +1,5 @@
 extern crate alloc;
-use alloc::string::String;
-use embassy_net::{IpListenEndpoint, Runner, Stack, StackResources, tcp::TcpSocket};
+use embassy_net::{Runner, Stack, StackResources,tcp::TcpSocket};
 use embassy_time::{Duration, Timer};
 use esp_radio::wifi::{
     Config as WifiConfig, Interface, WifiController, sta::StationConfig
@@ -9,19 +8,103 @@ use esp_hal::time::{
     Instant as HalInstant,
     Duration as HalDuration
 };
-use embedded_io_async::Write;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 use static_cell::StaticCell;
+use serde::Serialize;
+use picoserve::routing::{get, get_service};
 
 use crate::{device_state::{self, DeviceState}, thermistor::degrees_c_to_f};
 
 pub const WIFI_SSID:     &str = env!("DEFAULT_SSID");
 pub const WIFI_PASSWORD: &str = env!("DEFAULT_PASSWORD");
 pub const MAX_CONNECTIONS: usize = 4;
-const RX_BUF: usize = 1536;
-const TX_BUF: usize = 4096;
+
+#[derive(Clone, Serialize)]
+pub struct StatusResponse {
+    pub current_temp: Option<f32>,
+    pub fan_speed: u8,
+    pub timer_duration_ms: Option<u64>,
+    pub timer_elapsed_ms: u64,
+    pub meat_probe_temp: [Option<f32>; 4],
+}
+
+#[derive(Clone, Serialize)]
+pub struct ConfigResponse {
+    pub set_temp: Option<f32>,
+    pub set_timer: Option<TimerValue>,
+    pub meat_probe_set_temp: [Option<f32>; 4],
+}
+
+#[derive(Clone, Serialize)]
+pub struct TimerValue {
+    pub hours: u64,
+    pub minutes: u64,
+}
+
+fn build_status_response(state: &DeviceState) -> StatusResponse {
+    let (timer_duration_ms, timer_elapsed_ms) = if let Some((dur, start)) = state.timer {
+        let elapsed = HalInstant::now() - start;
+        (
+            Some(dur.as_millis() as u64),
+            elapsed.as_millis() as u64
+        )
+    } else {
+        (None, 0)
+    };
+
+    StatusResponse {
+        current_temp: state.current_temp.map(degrees_c_to_f),
+        fan_speed: state.fan_speed,
+        timer_duration_ms,
+        timer_elapsed_ms,
+        meat_probe_temp: [
+            state.meat_probe_temp[0].map(degrees_c_to_f),
+            state.meat_probe_temp[1].map(degrees_c_to_f),
+            state.meat_probe_temp[2].map(degrees_c_to_f),
+            state.meat_probe_temp[3].map(degrees_c_to_f),
+        ],
+    }
+}
+
+fn build_config_response(state: &DeviceState) -> ConfigResponse {
+    let set_timer = if let Some((dur, _)) = state.timer {
+        let hrs = dur.as_hours();
+        let mins = (dur - HalDuration::from_hours(hrs)).as_minutes();
+        Some(TimerValue {
+            hours: hrs,
+            minutes: mins,
+        })
+    } else {
+        None
+    };
+
+    ConfigResponse {
+        set_temp: state.set_temp.map(degrees_c_to_f),
+        set_timer,
+        meat_probe_set_temp: [
+            state.meat_probe_set_temp[0].map(degrees_c_to_f),
+            state.meat_probe_set_temp[1].map(degrees_c_to_f),
+            state.meat_probe_set_temp[2].map(degrees_c_to_f),
+            state.meat_probe_set_temp[3].map(degrees_c_to_f),
+        ],
+    }
+}
+
+async fn handle_status() -> impl picoserve::response::IntoResponse {
+    let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
+    let state = receiver.try_get().unwrap_or(DeviceState::idle());
+
+    picoserve::response::Json(build_status_response(&state))
+}
+
+async fn handle_config() -> impl picoserve::response::IntoResponse {
+    let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
+    let state = receiver.try_get().unwrap_or(DeviceState::idle());
+
+    picoserve::response::Json(build_config_response(&state))
+}
 
 #[embassy_executor::task]
 pub async fn l2_network_task(mut controller: WifiController<'static>) {
@@ -79,147 +162,49 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
     runner.run().await
 }
 
-const HTML_TEMPLATE: &str = include_str!("html/index.html");
+static CONFIG: picoserve::Config = picoserve::Config::const_default().keep_connection_alive();
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
-    let mut rx_buf  = [0u8; RX_BUF];
-    let mut tx_buf  = [0u8; TX_BUF];
-    let mut req_buf = [0u8; 1024];
-    let mut state_reciever = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
+    let app = picoserve::Router::new()
+        .route("/", get_service(picoserve::response::File::with_content_type_and_headers(
+                picoserve::response::File::MIME_HTML,
+                include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz")),
+                &[("Content-Encoding", "gzip")],
+            )))
+        .route("/api/status", get(handle_status))
+        .route("/api/config", get(handle_config));
+
+    let mut rx_buf  = [0u8; 1536];
+    let mut tx_buf  = [0u8; 4096];
+    let mut http_buf = [0u8; 2048];
 
     loop {
         let mut socket = TcpSocket::new(*net_stack, &mut rx_buf, &mut tx_buf);
         socket.set_timeout(Some(Duration::from_secs(10)));
 
         info!("[http] waiting for connection");
-        if let Err(e) = socket
-            .accept(IpListenEndpoint { addr: None, port: 80 })
-            .await
-        {
-            info!("[http] accept error: {:?}", e);
-            continue;
-        }
-        info!("[http] connection from {:?}", socket.remote_endpoint());
+        match socket.accept(80).await {
+            Ok(()) => {
+                info!("[http] connection from {:?}", socket.remote_endpoint());
 
-        handle_request(&mut socket, &mut req_buf, &state_reciever.try_get().unwrap_or(DeviceState::idle())).await;
-
-        socket.close();
-        Timer::after(Duration::from_millis(10)).await;
-    }
-}
-
-async fn handle_request(socket:  &mut TcpSocket<'_>, req_buf: &mut [u8], state: &DeviceState) {
-    // Read until we see the end of HTTP headers
-    let mut total = 0usize;
-    loop {
-        match socket.read(&mut req_buf[total..]).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => {
-                total += n;
-                if req_buf[..total].windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-                if total == req_buf.len() {
-                    break;
+                if let Err(e) = picoserve::Server::custom(
+                    &app,
+                    picoserve::time::EmbassyTimer,
+                    &CONFIG,
+                    &mut http_buf,
+                )
+                .serve(socket)
+                .await
+                {
+                    info!("[http] serve error: {:?}", e);
                 }
             }
+            Err(e) => {
+                info!("[http] accept error: {:?}", e);
+            }
         }
+
+        Timer::after(Duration::from_millis(10)).await;
     }
-
-    let request = core::str::from_utf8(&req_buf[..total]).unwrap_or("");
-    let path    = request
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .unwrap_or("/");
-
-    match path {
-        "/" | "/index.html" => {
-            let body        = build_html(state);
-            let header      = alloc::format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = socket.write_all(header.as_bytes()).await;
-            let _ = socket.write_all(body.as_bytes()).await;
-        }
-        "/favicon.ico" => {
-            let _ = socket
-                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-                .await;
-        }
-        _ => {
-            let body   = "<h1>404 Not Found</h1>";
-            let header = alloc::format!(
-                "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = socket.write_all(header.as_bytes()).await;
-            let _ = socket.write_all(body.as_bytes()).await;
-        }
-    }
-}
-
-fn build_html(state: &DeviceState) -> String {
-    let temp = if let Some(cur_temp) = state.current_temp { &alloc::format!("{:02.2}", degrees_c_to_f(cur_temp)) } else { "N/A" };
-    let timer = if let Some((dur, start)) = state.timer {
-        let time_elapsed = HalInstant::now() - start;
-        if time_elapsed < dur {
-            let time_remaining = dur - time_elapsed;
-            &alloc::format!("{:02}:{:02}",
-                time_remaining.as_hours(),
-                (time_remaining - HalDuration::from_hours(time_remaining.as_hours())).as_minutes()
-            )
-        } else { "00:00" }
-    } else { "--:--" };
-    let fan = if state.fan_speed > 0 { &alloc::format!("{}%", state.fan_speed) } else { "Off" };
-    let probe_temp = [
-        if let Some(cur_temp) = state.meat_probe_temp[0] { &alloc::format!("{:02.2}", degrees_c_to_f(cur_temp)) } else { "--" },
-        if let Some(cur_temp) = state.meat_probe_temp[1] { &alloc::format!("{:02.2}", degrees_c_to_f(cur_temp)) } else { "--" },
-        if let Some(cur_temp) = state.meat_probe_temp[2] { &alloc::format!("{:02.2}", degrees_c_to_f(cur_temp)) } else { "--" },
-        if let Some(cur_temp) = state.meat_probe_temp[3] { &alloc::format!("{:02.2}", degrees_c_to_f(cur_temp)) } else { "--" },
-    ];
-    let set_temp = if let Some(set_temp) = state.set_temp { &alloc::format!("{:02.2}", degrees_c_to_f(set_temp)) } else { "--" };
-    let set_timer = if let Some((dur, _)) = state.timer {
-        &alloc::format!("{:02}:{:02}",
-            dur.as_hours(),
-            (dur - HalDuration::from_hours(dur.as_hours())).as_minutes()
-        )
-    } else { "--:--" };
-    let probe_set_temp = [
-        if let Some(set_temp) = state.meat_probe_set_temp[0] { &alloc::format!("{:02.2}", degrees_c_to_f(set_temp)) } else { "--" },
-        if let Some(set_temp) = state.meat_probe_set_temp[1] { &alloc::format!("{:02.2}", degrees_c_to_f(set_temp)) } else { "--" },
-        if let Some(set_temp) = state.meat_probe_set_temp[2] { &alloc::format!("{:02.2}", degrees_c_to_f(set_temp)) } else { "--" },
-        if let Some(set_temp) = state.meat_probe_set_temp[3] { &alloc::format!("{:02.2}", degrees_c_to_f(set_temp)) } else { "--" },
-    ];
-
-    let mut cursor = 0;
-    let mut output = String::with_capacity(HTML_TEMPLATE.len() + 512);
-    let template = HTML_TEMPLATE;
-
-    // A small helper to append parts of the template and the new value
-    let mut push_replacement = |tag: &str, value: &str| {
-        if let Some(pos) = template[cursor..].find(tag) {
-            output.push_str(&template[cursor..cursor + pos]);
-            output.push_str(value);
-            cursor += pos + tag.len();
-        }
-    };
-
-    push_replacement("{{TEMP}}", temp);
-    push_replacement("{{TIMER}}", timer);
-    push_replacement("{{FAN}}", fan);
-    push_replacement("{{PROBE0_TEMP}}", probe_temp[0]);
-    push_replacement("{{PROBE1_TEMP}}", probe_temp[1]);
-    push_replacement("{{PROBE2_TEMP}}", probe_temp[2]);
-    push_replacement("{{PROBE3_TEMP}}", probe_temp[3]);
-    push_replacement("{{SET_TEMP}}", set_temp);
-    push_replacement("{{SET_TIMER}}", set_timer);
-    push_replacement("{{PROBE0_SET_TEMP}}", probe_set_temp[0]);
-    push_replacement("{{PROBE1_SET_TEMP}}", probe_set_temp[1]);
-    push_replacement("{{PROBE2_SET_TEMP}}", probe_set_temp[2]);
-    push_replacement("{{PROBE3_SET_TEMP}}", probe_set_temp[3]);
-    output.push_str(&template[cursor..]);
-    output
 }

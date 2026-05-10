@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="5">
   <title>Freefall 800</title>
   <style>
     :root {
@@ -60,121 +59,167 @@
     .card-value { font-size: 2.2rem; font-weight: 700; color: var(--green); }
     .card-unit  { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
     .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .4rem; }
-    footer {
-      margin-top: 2.5rem;
-      font-size: .75rem;
-      color: var(--muted);
-      text-align: center;
-    }
-    .dot {
-      display: inline-block;
-      width: 8px; height: 8px;
-      background: var(--green);
-      border-radius: 50%;
-      margin-right: .4rem;
-      animation: pulse 1.4s infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50%       { opacity: .3; }
-    }
   </style>
+  <script>
+    let statusData = null;
+    let configData = null;
+
+    function formatTemp(celsius) {
+      if (celsius === null || celsius === undefined) {
+        return 'N/A';
+      }
+      return celsius.toFixed(1);
+    }
+
+    function formatTimer(durationMs, elapsedMs) {
+      if (!durationMs) {
+        return '--:--';
+      }
+      const remainingMs = Math.max(0, durationMs - elapsedMs);
+      const totalSeconds = Math.floor(remainingMs / 1000);
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    }
+
+    function formatSetTimer(timerValue) {
+      if (!timerValue) {
+        return '--:--';
+      }
+      return `${String(timerValue.hours).padStart(2, '0')}:${String(timerValue.minutes).padStart(2, '0')}`;
+    }
+
+    async function updateStatus() {
+      try {
+        const response = await fetch('/api/status');
+        statusData = await response.json();
+
+        document.getElementById('temp').textContent = formatTemp(statusData.current_temp);
+        document.getElementById('timer').textContent = formatTimer(statusData.timer_duration_ms, statusData.timer_elapsed_ms);
+        document.getElementById('fan').textContent = statusData.fan_speed;
+
+        for (let i = 0; i < 4; i++) {
+          document.getElementById(`probe${i}`).textContent = formatTemp(statusData.meat_probe_temp[i]);
+        }
+      } catch (e) {
+        console.error('Failed to fetch status:', e);
+      }
+    }
+
+    async function updateConfig() {
+      try {
+        const response = await fetch('/api/config');
+        configData = await response.json();
+
+        document.getElementById('setTemp').textContent = formatTemp(configData.set_temp);
+        document.getElementById('setTimer').textContent = formatSetTimer(configData.set_timer);
+
+        for (let i = 0; i < 4; i++) {
+          document.getElementById(`setProbe${i}`).textContent = formatTemp(configData.meat_probe_set_temp[i]);
+        }
+      } catch (e) {
+        console.error('Failed to fetch config:', e);
+      }
+    }
+
+    async function init() {
+      await updateStatus();
+      await updateConfig();
+      setInterval(updateStatus, 5000);
+      setInterval(updateConfig, 30000);
+    }
+    window.addEventListener('load', init);
+  </script>
 </head>
 <body>
   <header>
     <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
-    <p><span class="dot"></span>Live &mdash; refreshes every 5&nbsp;s</p>
   </header>
 
   <header><h2>Status</h2></header>
   <div class="grid">
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Temperature</div>
-      <div class="card-value">{{TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="temp">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Grill temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x23F0; Timer</div>
-      <div class="card-value">{{TIMER}}</div>
+      <div class="card-value"><span id="timer">--:--</span></div>
       <div class="card-sub">Cook timer</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x2668;&#xFE0F; Fan</div>
-      <div class="card-value">{{FAN}}<span class="card-unit">%</span></div>
+      <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div class="card-value">{{PROBE0_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="probe0">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 1 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
-      <div class="card-value">{{PROBE1_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="probe1">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 2 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
-      <div class="card-value">{{PROBE2_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="probe2">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 3 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
-      <div class="card-value">{{PROBE3_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="probe3">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 4 temperature</div>
     </div>
 
   </div>
 
-  <header><h2>Set Point</h2></header>
+  <header><h2>Configuration</h2></header>
   <div class="grid">
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Set Temp</div>
-      <div class="card-value">{{SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="setTemp">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Grill target temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x23F0; Timer</div>
-      <div class="card-value">{{SET_TIMER}}</div>
+      <div class="card-value"><span id="setTimer">--:--</span></div>
       <div class="card-sub">Cook timer</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div class="card-value">{{PROBE0_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="setProbe0">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 1 target temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
-      <div class="card-value">{{PROBE1_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="setProbe1">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 2 target temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
-      <div class="card-value">{{PROBE2_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="setProbe2">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 3 target temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
-      <div class="card-value">{{PROBE3_SET_TEMP}}<span class="card-unit">&deg;F</span></div>
+      <div class="card-value"><span id="setProbe3">N/A</span><span class="card-unit">&deg;F</span></div>
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
 
   </div>
-
-
-  <footer>
-    Built with Embassy &amp; esp-rs &mdash; ESP32 embedded Rust
-  </footer>
 </body>
 </html>

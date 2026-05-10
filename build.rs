@@ -1,5 +1,15 @@
+use minify_html::{Cfg, minify};
+use std::env;
+use std::fs;
+use std::path::Path;
+use flate2::write::GzEncoder;
+use std::io::Write;
+
 fn main() {
     linker_be_nice();
+
+    minify_html(Path::new("src/html/index.html"), "index.min.html.gz");
+
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
 }
@@ -67,4 +77,23 @@ fn linker_be_nice() {
         "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
+}
+
+fn minify_html(path: &Path, out_file_name: &str) {
+    println!("cargo:rerun-if-changed={}", path.display());
+    let out_dir = env::var("OUT_DIR").unwrap();
+    let dest_path = Path::new(&out_dir).join(out_file_name);
+
+    let source_html = fs::read(&path).expect("Failed to read source HTML");
+
+    let mut cfg = Cfg::new();
+    cfg.minify_css = true;
+    cfg.minify_js = true;
+    cfg.enable_possibly_noncompliant();
+    let minified_html = minify(&source_html, &cfg);
+
+    let file = fs::File::create(&dest_path).expect("Failed to create output file");
+    let mut encoder = GzEncoder::new(file, flate2::Compression::best());
+    encoder.write_all(&minified_html).expect("Failed to write gzipped data");
+    encoder.finish().expect("Failed to finish gzip compression");
 }
