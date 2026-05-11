@@ -8,9 +8,11 @@
     :root {
       --bg:      #0d1117;
       --surface: #161b22;
+      --surface-alarm: #591c0a;
       --border:  #30363d;
       --accent:  #58a6ff;
       --green:   #3fb950;
+      --red:     #b93f3f;
       --text:    #c9d1d9;
       --muted:   #8b949e;
     }
@@ -57,12 +59,13 @@
       margin-bottom: .5rem;
     }
     .card-value { font-size: 2.2rem; font-weight: 700; color: var(--green); }
+    .card-value .alarm { color: var(--red); }
     .card-unit  { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
     .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .4rem; }
   </style>
   <script>
     let statusData = null;
-    let configData = null;
+    let controlData = null;
 
     function formatTemp(temp, unit) {
       if (temp === null || temp === undefined) {
@@ -85,18 +88,31 @@
       return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
     }
 
-    async function updateStatus() {
+    async function updateState() {
       try {
-        const response = await fetch('/api/status');
-        statusData = await response.json();
+        statusData = await fetch('/api/status').then(response => response.json());
+        controlData = await fetch('/api/control').then(response => response.json());
+
+        document.getElementById('power').textContent = statusData.power_on ? "ON" : "OFF";
+        document.getElementById('power').classList.toggle('alarm', !statusData.power_on);
+
+        document.getElementById('lid').textContent = statusData.lid_open ? "Open" : "Closed";
+        document.getElementById('lid').classList.toggle('alarm', statusData.lid_open);
 
         document.getElementById('temp').textContent = formatTemp(statusData.current_temp_c, "F");
         document.getElementById('timer').textContent = formatTimer(statusData.timer_remaining_s);
+        document.getElementById('timer').classList.toggle('alarm', statusData.timer_remaining_s == 0);
         document.getElementById('fan').textContent = statusData.fan_speed_pct;
-        document.getElementById('lid').textContent = statusData.lid_open ? "Open" : "Closed";
-
         for (let i = 0; i < 4; i++) {
           document.getElementById(`probe${i}`).textContent = formatTemp(statusData.probe_temp_c[i], "F");
+          document.getElementById(`probe${i}`).classList.toggle('alarm', statusData.probe_temp_c[i] !== null && controlData.probe_set_temp_c[i] !== null && statusData.probe_temp_c[i] >= controlData.probe_set_temp_c[i]);
+        }
+        document.getElementById('setTemp').textContent = formatTemp(controlData.set_temp_c, "F");
+        document.getElementById('setTimer').textContent = formatTimer(controlData.timer_duration_s);
+        document.getElementById('setTimer').classList.toggle('alarm', statusData.timer_remaining_s == 0);
+        for (let i = 0; i < 4; i++) {
+          document.getElementById(`setProbe${i}`).textContent = formatTemp(controlData.probe_set_temp_c[i], "F");
+          document.getElementById(`setProbe${i}`).classList.toggle('alarm', statusData.probe_temp_c[i] !== null && controlData.probe_set_temp_c[i] !== null && statusData.probe_temp_c[i] >= controlData.probe_set_temp_c[i]);
         }
       } catch (e) {
         console.error('Failed to fetch status:', e);
@@ -105,25 +121,15 @@
 
     async function updateControl() {
       try {
-        const response = await fetch('/api/control');
-        configData = await response.json();
 
-        document.getElementById('setTemp').textContent = formatTemp(configData.set_temp_c, "F");
-        document.getElementById('setTimer').textContent = formatTimer(configData.timer_duration_s);
-
-        for (let i = 0; i < 4; i++) {
-          document.getElementById(`setProbe${i}`).textContent = formatTemp(configData.probe_set_temp_c[i], "F");
-        }
       } catch (e) {
-        console.error('Failed to fetch config:', e);
+        console.error('Failed to fetch state:', e);
       }
     }
 
     async function init() {
-      await updateStatus();
-      await updateControl();
-      setInterval(updateStatus, 5000);
-      setInterval(updateControl, 5000);
+      await updateState();
+      setInterval(updateState, 5000);
     }
     window.addEventListener('load', init);
   </script>
@@ -135,6 +141,19 @@
 
   <header><h2>Status</h2></header>
   <div class="grid">
+
+    <div class="card">
+      <div class="card-label">&#128268;&#xFE0F; Power</div>
+      <div class="card-value"><span id="power" class="alarm">OFF</span></div>
+      <div class="card-sub">Lid state</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F9F0; Lid</div>
+      <div class="card-value"><span id="lid">Closed</span></div>
+      <div class="card-sub">Lid state</div>
+    </div>
+
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Temperature</div>
       <div class="card-value"><span id="temp">N/A</span><span class="card-unit">&deg;F</span></div>
@@ -176,14 +195,6 @@
       <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F9F0; Lid</div>
-      <div class="card-value"><span id="lid">Closed</span></div>
-      <div class="card-sub">Lid state</div>
-    </div>
-
-
 
   </div>
 

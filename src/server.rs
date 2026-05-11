@@ -254,13 +254,14 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
 }
 
 static CONFIG: picoserve::Config = picoserve::Config::const_default();
+static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
     let app = picoserve::Router::new()
         .route("/", get_service(picoserve::response::File::with_content_type_and_headers(
                 picoserve::response::File::MIME_HTML,
-                include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz")),
+                INDEX_HTML,
                 &[("Content-Encoding", "gzip"), ("Access-Control-Allow-Origin", "*")],
             )))
         .route("/api/status", get(handle_status))
@@ -270,7 +271,7 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
     );
 
     let mut rx_buf  = [0u8; 1536];
-    let mut tx_buf  = [0u8; 4096];
+    let mut tx_buf  = [0u8; 1536];
     let mut http_buf = [0u8; 2048];
 
     loop {
