@@ -25,7 +25,7 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 2rem 1rem;
+      padding: 2rem 1rem 5rem 1rem;
     }
     header { text-align: center; margin-bottom: 2rem; }
     header h1 {
@@ -245,75 +245,64 @@
       color: var(--muted);
       font-size: .8rem;
     }
-    .toggle-switch {
-      position: relative;
-      display: inline-block;
-      width: 60px;
-      height: 34px;
-    }
-    .toggle-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-    .toggle-slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0;
+    .global-status-bar {
+      position: fixed;
+      bottom: 0;
       left: 0;
       right: 0;
-      bottom: 0;
-      background-color: var(--border);
-      transition: .4s;
-      border-radius: 34px;
-    }
-    .toggle-slider:before {
-      position: absolute;
-      content: "";
-      height: 26px;
-      width: 26px;
-      left: 4px;
-      bottom: 4px;
-      background-color: white;
-      transition: .4s;
-      border-radius: 50%;
-    }
-    input:checked + .toggle-slider {
-      background-color: var(--accent);
-    }
-    input:checked + .toggle-slider:before {
-      transform: translateX(26px);
-    }
-
-    .control-actions {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 0.5rem;
+      text-align: center;
+      font-size: .9rem;
+      z-index: 1000;
+      min-height: 1.5rem;
       display: flex;
-      flex-wrap: wrap;
-      gap: .75rem;
-      margin-top: 1rem;
+      align-items: center;
+      justify-content: center;
     }
-    .control-actions button {
-      background: var(--accent);
-      border: none;
-      border-radius: 6px;
-      color: white;
-      cursor: pointer;
-      font-size: .95rem;
-      padding: .75rem 1rem;
+    .global-status-bar.hidden {
+      display: none;
     }
-    .control-panel {
-      grid-column: 1 / -1;
+    .global-status-bar.success {
+      color: var(--green);
     }
-    .control-panel .secondary {
-      color: var(--muted);
-      margin-top: .75rem;
-      font-size: .8rem;
-      line-height: 1.4;
+    .global-status-bar.error {
+      color: var(--red);
+    }
+    input.modified {
+      background: rgba(88, 166, 255, 0.12);
+      border-color: var(--accent);
     }
   </style>
   <script>
     let statusData = null;
     let controlData = null;
     const apiBase = 'http://grill.lan/api';
+    const INPUT_TIMEOUT_MS = 30000; // 30 seconds
+    const inputModificationTimes = {}; // Track when each input was last modified
+
+    function markInputModified(inputId) {
+      inputModificationTimes[inputId] = Date.now();
+      const input = document.getElementById(inputId);
+      if (input) {
+        input.classList.add('modified');
+      }
+    }
+
+    function isInputRecentlyModified(inputId) {
+      const lastMod = inputModificationTimes[inputId];
+      if (!lastMod) return false;
+      return (Date.now() - lastMod) < INPUT_TIMEOUT_MS;
+    }
+
+    function clearInputModified(inputId) {
+      delete inputModificationTimes[inputId];
+      const input = document.getElementById(inputId);
+      if (input) {
+        input.classList.remove('modified');
+      }
+    }
 
     function formatTemp(temp, unit) {
       if (temp === null || temp === undefined) {
@@ -357,27 +346,46 @@
         return;
       }
       document.getElementById('powerToggle').checked = !!statusData?.power_on;
-      document.getElementById('setTempInput').value = controlData.set_temp_c != null && Number.isFinite(controlData.set_temp_c) ? formatTemp(controlData.set_temp_c, 'F') : '';
+      
+      if (!isInputRecentlyModified('setTempInput')) {
+        document.getElementById('setTempInput').value = controlData.set_temp_c != null && Number.isFinite(controlData.set_temp_c) ? formatTemp(controlData.set_temp_c, 'F') : '';
+        document.getElementById('setTempInput').classList.remove('modified');
+      }
+      
       const totalMinutes = controlData.timer_duration_s != null && Number.isFinite(controlData.timer_duration_s) ? Math.round(controlData.timer_duration_s / 60) : null;
       if (totalMinutes !== null) {
         const hours = Math.floor(totalMinutes / 60);
         const minutes = totalMinutes % 60;
-        document.getElementById('timerHours').value = hours;
-        document.getElementById('timerMinutes').value = minutes;
+        if (!isInputRecentlyModified('timerHours')) {
+          document.getElementById('timerHours').value = hours;
+          document.getElementById('timerHours').classList.remove('modified');
+        }
+        if (!isInputRecentlyModified('timerMinutes')) {
+          document.getElementById('timerMinutes').value = minutes;
+          document.getElementById('timerMinutes').classList.remove('modified');
+        }
       } else {
-        document.getElementById('timerHours').value = '';
-        document.getElementById('timerMinutes').value = '';
+        if (!isInputRecentlyModified('timerHours')) {
+          document.getElementById('timerHours').value = '';
+          document.getElementById('timerHours').classList.remove('modified');
+        }
+        if (!isInputRecentlyModified('timerMinutes')) {
+          document.getElementById('timerMinutes').value = '';
+          document.getElementById('timerMinutes').classList.remove('modified');
+        }
       }
+      
       for (let i = 0; i < 4; i++) {
         const probeValue = controlData.probe_set_temp_c[i];
-        document.getElementById(`probe${i}Input`).value = probeValue != null && Number.isFinite(probeValue) ? formatTemp(probeValue, 'F') : '';
+        const inputId = `probe${i}Input`;
+        const inputEl = document.getElementById(inputId);
+        if (!isInputRecentlyModified(inputId)) {
+          inputEl.value = probeValue != null && Number.isFinite(probeValue) ? formatTemp(probeValue, 'F') : '';
+          inputEl.classList.remove('modified');
+        }
       }
       // Clear status messages
-      document.getElementById('setTempStatus').textContent = '';
-      document.getElementById('timerStatus').textContent = '';
-      for (let i = 0; i < 4; i++) {
-        document.getElementById(`probe${i}Status`).textContent = '';
-      }
+      // (status messages now use global status bar)
     }
 
     async function updateState() {
@@ -409,53 +417,66 @@
     async function applySetTemp() {
       const setTempValue = parseNumberOrNull(document.getElementById('setTempInput').value);
       if (setTempValue === null) {
-        document.getElementById('setTempStatus').textContent = 'Invalid value.';
+        showGlobalStatus('Invalid value.', 'error');
         return;
       }
       const payload = { set_temp_c: fahrenheitToCelsius(setTempValue) };
-      await sendControlUpdate(payload, 'setTempStatus');
+      clearInputModified('setTempInput');
+      await sendControlUpdate(payload);
+    }
+
+    async function disableSetTemp() {
+      const payload = { set_temp_c: null };
+      clearInputModified('setTempInput');
+      await sendControlUpdate(payload);
     }
 
     async function togglePower() {
       const newState = document.getElementById('powerToggle').checked;
       const payload = { power_on: newState };
-      await sendControlUpdate(payload, 'powerStatus');
+      await sendControlUpdate(payload);
     }
 
     async function applyTimer() {
       const hours = parseNumberOrNull(document.getElementById('timerHours').value) || 0;
       const minutes = parseNumberOrNull(document.getElementById('timerMinutes').value) || 0;
       if (hours < 0 || minutes < 0 || minutes >= 60) {
-        document.getElementById('timerStatus').textContent = 'Invalid time. Hours and minutes must be non-negative, minutes < 60.';
+        showGlobalStatus('Invalid time. Hours and minutes must be non-negative, minutes < 60.', 'error');
         return;
       }
       const totalMinutes = hours * 60 + minutes;
       if (totalMinutes === 0) {
-        document.getElementById('timerStatus').textContent = 'Timer must be at least 1 minute.';
+        showGlobalStatus('Timer must be at least 1 minute.', 'error');
         return;
       }
       const payload = { timer_duration_s: totalMinutes * 60 };
-      await sendControlUpdate(payload, 'timerStatus');
+      clearInputModified('timerHours');
+      clearInputModified('timerMinutes');
+      await sendControlUpdate(payload);
     }
 
     async function disableTimer() {
       const payload = { timer_duration_s: null };
-      await sendControlUpdate(payload, 'timerStatus');
+      clearInputModified('timerHours');
+      clearInputModified('timerMinutes');
+      await sendControlUpdate(payload);
     }
 
     async function applyProbe(index) {
       const probeValue = parseNumberOrNull(document.getElementById(`probe${index}Input`).value);
       if (probeValue === null) {
-        document.getElementById(`probe${index}Status`).textContent = 'Invalid value.';
+        showGlobalStatus('Invalid value.', 'error');
         return;
       }
       const payload = { probe_set_temp_c: { [index]: fahrenheitToCelsius(probeValue) } };
-      await sendControlUpdate(payload, `probe${index}Status`);
+      clearInputModified(`probe${index}Input`);
+      await sendControlUpdate(payload);
     }
 
     async function disableProbe(index) {
       const payload = { probe_set_temp_c: { [index]: null } };
-      await sendControlUpdate(payload, `probe${index}Status`);
+      clearInputModified(`probe${index}Input`);
+      await sendControlUpdate(payload);
     }
 
     async function sendControlUpdate(payload, statusId) {
@@ -468,11 +489,22 @@
         if (!response.ok) {
           throw new Error(`Control update failed: ${response.status}`);
         }
-        document.getElementById(statusId).textContent = 'Updated successfully.';
+        showGlobalStatus('Updated successfully.', 'success');
         await updateState();
       } catch (e) {
         console.error('Failed to update control:', e);
-        document.getElementById(statusId).textContent = 'Update failed.';
+        showGlobalStatus('Update failed.', 'error');
+      }
+    }
+
+    function showGlobalStatus(message, type) {
+      const statusBar = document.getElementById('globalStatus');
+      statusBar.textContent = message;
+      statusBar.className = 'global-status-bar ' + type;
+      if (type === 'success') {
+        setTimeout(() => {
+          statusBar.className = 'global-status-bar hidden';
+        }, 3000);
       }
     }
 
@@ -541,6 +573,16 @@
     async function init() {
       await updateState();
       setInterval(updateState, 5000);
+      
+      // Add modification tracking to all input fields
+      const inputIds = ['setTempInput', 'timerHours', 'timerMinutes', 'probe0Input', 'probe1Input', 'probe2Input', 'probe3Input'];
+      inputIds.forEach(inputId => {
+        const input = document.getElementById(inputId);
+        if (input) {
+          input.addEventListener('input', () => markInputModified(inputId));
+          input.addEventListener('change', () => markInputModified(inputId));
+        }
+      });
     }
     window.addEventListener('load', init);
   </script>
@@ -563,9 +605,6 @@
         <span id="powerState" class="power-state-label">OFF</span>
       </div>
       <div class="card-sub">Power state</div>
-      <div class="control-row">
-        <span id="powerStatus" class="secondary"></span>
-      </div>
     </div>
 
     <div class="card">
@@ -626,8 +665,8 @@
         <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
           <input id="setTempInput" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('setTempInput').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('setTempInput').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('setTempInput').stepUp(); markInputModified('setTempInput');">+</button>
+            <button type="button" onclick="document.getElementById('setTempInput').stepDown(); markInputModified('setTempInput');">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
@@ -635,7 +674,6 @@
       <div class="control-row">
         <button type="button" onclick="disableSetTemp()">Disable</button>
         <button type="button" onclick="applySetTemp()">Apply</button>
-        <span id="setTempStatus" class="secondary"></span>
       </div>
       <div class="card-sub">Grill target temperature</div>
     </div>
@@ -647,16 +685,16 @@
           <div style="display: flex; gap: 0; align-items: stretch; flex: 1; min-width: 0;">
             <input id="timerHours" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
             <div class="input-spinner">
-              <button type="button" onclick="document.getElementById('timerHours').stepUp();">+</button>
-              <button type="button" onclick="document.getElementById('timerHours').stepDown();">−</button>
+              <button type="button" onclick="document.getElementById('timerHours').stepUp(); markInputModified('timerHours');">+</button>
+              <button type="button" onclick="document.getElementById('timerHours').stepDown(); markInputModified('timerHours');">−</button>
             </div>
           </div>
           <span>:</span>
           <div style="display: flex; gap: 0; align-items: stretch; flex: 1; min-width: 0;">
             <input id="timerMinutes" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
             <div class="input-spinner">
-              <button type="button" onclick="document.getElementById('timerMinutes').stepUp();">+</button>
-              <button type="button" onclick="document.getElementById('timerMinutes').stepDown();">−</button>
+              <button type="button" onclick="document.getElementById('timerMinutes').stepUp(); markInputModified('timerMinutes');">+</button>
+              <button type="button" onclick="document.getElementById('timerMinutes').stepDown(); markInputModified('timerMinutes');">−</button>
             </div>
           </div>
         </div>
@@ -664,7 +702,6 @@
       <div class="control-row">
         <button type="button" onclick="disableTimer()">Disable</button>
         <button type="button" onclick="applyTimer()">Apply</button>
-        <span id="timerStatus" class="secondary"></span>
       </div>
       <div class="card-sub">Cook timer</div>
     </div>
@@ -675,8 +712,8 @@
         <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
           <input id="probe0Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe0Input').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('probe0Input').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('probe0Input').stepUp(); markInputModified('probe0Input');">+</button>
+            <button type="button" onclick="document.getElementById('probe0Input').stepDown(); markInputModified('probe0Input');">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
@@ -684,7 +721,6 @@
       <div class="control-row">
         <button type="button" onclick="disableProbe(0)">Disable</button>
         <button type="button" onclick="applyProbe(0)">Apply</button>
-        <span id="probe0Status" class="secondary"></span>
       </div>
       <div class="card-sub">Probe 1 target temperature</div>
     </div>
@@ -695,8 +731,8 @@
         <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
           <input id="probe1Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe1Input').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('probe1Input').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('probe1Input').stepUp(); markInputModified('probe1Input');">+</button>
+            <button type="button" onclick="document.getElementById('probe1Input').stepDown(); markInputModified('probe1Input');">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
@@ -704,7 +740,6 @@
       <div class="control-row">
         <button type="button" onclick="disableProbe(1)">Disable</button>
         <button type="button" onclick="applyProbe(1)">Apply</button>
-        <span id="probe1Status" class="secondary"></span>
       </div>
       <div class="card-sub">Probe 2 target temperature</div>
     </div>
@@ -715,8 +750,8 @@
         <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
           <input id="probe2Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe2Input').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('probe2Input').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('probe2Input').stepUp(); markInputModified('probe2Input');">+</button>
+            <button type="button" onclick="document.getElementById('probe2Input').stepDown(); markInputModified('probe2Input');">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
@@ -724,7 +759,6 @@
       <div class="control-row">
         <button type="button" onclick="disableProbe(2)">Disable</button>
         <button type="button" onclick="applyProbe(2)">Apply</button>
-        <span id="probe2Status" class="secondary"></span>
       </div>
       <div class="card-sub">Probe 3 target temperature</div>
     </div>
@@ -735,8 +769,8 @@
         <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
           <input id="probe3Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe3Input').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('probe3Input').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('probe3Input').stepUp(); markInputModified('probe3Input');">+</button>
+            <button type="button" onclick="document.getElementById('probe3Input').stepDown(); markInputModified('probe3Input');">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
@@ -744,7 +778,6 @@
       <div class="control-row">
         <button type="button" onclick="disableProbe(3)">Disable</button>
         <button type="button" onclick="applyProbe(3)">Apply</button>
-        <span id="probe3Status" class="secondary"></span>
       </div>
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
@@ -752,5 +785,6 @@
   </div>
 
 
+  <div id="globalStatus" class="global-status-bar hidden"></div>
 </body>
 </html>
