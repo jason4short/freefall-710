@@ -1,4 +1,4 @@
-use minify_html::{Cfg, minify};
+use minify_html::minify;
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -8,7 +8,10 @@ use std::io::Write;
 fn main() {
     linker_be_nice();
 
-    minify_html(Path::new("src/html/index.html"), "index.min.html.gz");
+    minify_html(Path::new("src/html/index.html"), "index.min.html", false);
+    minify_html(Path::new("src/html/index.html"), "index.min.html.gz", true);
+    minify_html(Path::new("src/html/favicon.svg"), "favicon.svg", false);
+    minify_html(Path::new("src/html/favicon.svg"), "favicon.svg.gz", true);
 
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
@@ -79,21 +82,45 @@ fn linker_be_nice() {
     );
 }
 
-fn minify_html(path: &Path, out_file_name: &str) {
+fn minify_svg_source(src: &[u8]) -> Vec<u8> {
+    let s = std::str::from_utf8(src).expect("SVG is not valid UTF-8");
+    let mut out = String::with_capacity(s.len());
+
+    for line in s.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("<!--") {
+            continue;
+        }
+        out.push_str(trimmed);
+    }
+    out.into_bytes()
+}
+
+fn minify_html(path: &Path, out_file_name: &str, gzip: bool) {
     println!("cargo:rerun-if-changed={}", path.display());
     let out_dir = env::var("OUT_DIR").unwrap();
     let dest_path = Path::new(&out_dir).join(out_file_name);
 
-    let source_html = fs::read(&path).expect("Failed to read source HTML");
+    let source = fs::read(&path).expect("Failed to read source HTML");
 
-    let mut cfg = Cfg::new();
-    cfg.minify_css = true;
-    cfg.minify_js = true;
-    cfg.enable_possibly_noncompliant();
-    let minified_html = minify(&source_html, &cfg);
+    let minified = match path.extension().and_then(|e| e.to_str()) {
+        Some("svg") => minify_svg_source(&source),
+        Some("html") | Some("css") | Some("js") => {
+            let mut cfg = minify_html::Cfg::new();
+            cfg.minify_css = true;
+            cfg.minify_js = true;
+            cfg.enable_possibly_noncompliant();
+            minify(&source, &cfg)
+        }
+        _ => source,
+    };
 
-    let file = fs::File::create(&dest_path).expect("Failed to create output file");
-    let mut encoder = GzEncoder::new(file, flate2::Compression::best());
-    encoder.write_all(&minified_html).expect("Failed to write gzipped data");
-    encoder.finish().expect("Failed to finish gzip compression");
+    if gzip {
+        let file = fs::File::create(&dest_path).expect("Failed to create output file");
+        let mut encoder = GzEncoder::new(file, flate2::Compression::best());
+        encoder.write_all(&minified).expect("Failed to write gzipped data");
+        encoder.finish().expect("Failed to finish gzip compression");
+    } else {
+        fs::write(&dest_path, &minified).expect("Failed to write minified HTML");
+    }
 }

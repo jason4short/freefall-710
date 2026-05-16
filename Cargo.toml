@@ -15,6 +15,7 @@ flate2 = "1.0"
 [dependencies]
 esp32 = { version = "0.40.2" }
 esp-hal = { version = "~1.1.0", features = ["esp32", "log-04", "unstable"] }
+esp-storage = { version = "0.9.0", features = ["esp32"] }
 
 esp-rtos = { version = "0.3.0", features = [
   "embassy",
@@ -34,6 +35,7 @@ embassy-net = { version = "0.9.1", features = [
 ] }
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
+embedded-storage = "0.3.1"
 esp-alloc = "0.10.0"
 esp-println = { version = "0.17.0", features = ["esp32", "log-04"] }
 # for more networking protocol support see https://crates.io/crates/edge-net
@@ -61,6 +63,8 @@ libm = "0.2.16"
 picoserve = { version = "0.18.0", features = ["json", "embassy"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 
+[profile.dev.package.esp-storage]
+opt-level = 3
 
 [profile.dev]
 # Rust debug is too slow.

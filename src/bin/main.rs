@@ -13,6 +13,9 @@ use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
+use esp_storage::FlashStorage;
+use esp_bootloader_esp_idf::partitions;
+use static_cell::StaticCell;
 
 use log::info;
 use log::error;
@@ -25,6 +28,7 @@ use freefall_800_fw::{
     fan,
     lid_switch,
     thermocouple,
+    device_config,
     device_state,
     ui_state,
     server,
@@ -64,6 +68,28 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
     info!("Embassy initialized!");
+
+    // Load device configuration from flash using static storage
+    static FLASH: StaticCell<FlashStorage> = StaticCell::new();
+    static PT_MEM: StaticCell<[u8; partitions::PARTITION_TABLE_MAX_LEN]> = StaticCell::new();
+
+    let flash = FLASH.init(FlashStorage::new(peripherals.FLASH));
+    let pt_mem = PT_MEM.init([0u8; partitions::PARTITION_TABLE_MAX_LEN]);
+
+    // Locate the NVS partition from the on-chip partition table.
+    let pt = partitions::read_partition_table(flash, pt_mem)
+        .expect("Could not read partition table");
+
+    let nvs_partition_entry = pt
+        .find_partition(partitions::PartitionType::Data(
+            partitions::DataPartitionSubType::Nvs,
+        ))
+        .expect("Partition table read error")
+        .expect("NVS partition not found");
+
+    let mut nvs = nvs_partition_entry.as_embedded_storage(flash);
+    device_config::DeviceConfig::initialize(&mut nvs);
+
 
     // Configure network stack
     let (wifi_controller, interfaces) =
@@ -118,6 +144,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
     _ = spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
     _ = spawner.spawn(ui_state::ui_task().unwrap());
+    _ = spawner.spawn(device_config::device_config_task(nvs).unwrap());
     _ = spawner.spawn(device_state::device_state_task().unwrap());
 
     // Spawn network stack processes
