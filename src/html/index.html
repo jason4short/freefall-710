@@ -371,16 +371,16 @@
         updateControlInputs();
         timePlot.addSample({
           "time": Date.now(),
-          "Grill Temperature": statusData.current_temp_c,
-          "Grill Set Temperature": controlData.set_temp_c,
-          "Probe 1 Temperature": statusData.probe_temp_c[0],
-          "Probe 1 Target Temperature": controlData.probe_set_temp_c[0],
-          "Probe 2 Temperature": statusData.probe_temp_c[1],
-          "Probe 2 Target Temperature": controlData.probe_set_temp_c[1],
-          "Probe 3 Temperature": statusData.probe_temp_c[2],
-          "Probe 3 Target Temperature": controlData.probe_set_temp_c[2],
-          "Probe 4 Temperature": statusData.probe_temp_c[3],
-          "Probe 4 Target Temperature": controlData.probe_set_temp_c[3],
+          "Grill Temperature": statusData.current_temp_c == null ? null : statusData.current_temp_c * 9 / 5 + 32,
+          "Grill Set Temperature": controlData.set_temp_c == null ? null : controlData.set_temp_c * 9 / 5 + 32,
+          "Probe 1 Temperature": statusData.probe_temp_c[0] == null ? null : statusData.probe_temp_c[0] * 9 / 5 + 32,
+          "Probe 1 Target Temperature": controlData.probe_set_temp_c[0] == null ? null : controlData.probe_set_temp_c[0] * 9 / 5 + 32,
+          "Probe 2 Temperature": statusData.probe_temp_c[1] == null ? null : statusData.probe_temp_c[1] * 9 / 5 + 32,
+          "Probe 2 Target Temperature": controlData.probe_set_temp_c[1] == null ? null : controlData.probe_set_temp_c[1] * 9 / 5 + 32,
+          "Probe 3 Temperature": statusData.probe_temp_c[2] == null ? null : statusData.probe_temp_c[2] * 9 / 5 + 32,
+          "Probe 3 Target Temperature": controlData.probe_set_temp_c[2] == null ? null : controlData.probe_set_temp_c[2] * 9 / 5 + 32,
+          "Probe 4 Temperature": statusData.probe_temp_c[3] == null ? null : statusData.probe_temp_c[3] * 9 / 5 + 32,
+          "Probe 4 Target Temperature": controlData.probe_set_temp_c[3] == null ? null : controlData.probe_set_temp_c[3] * 9 / 5 + 32,
           "Fan Speed": statusData.fan_speed_pct
         });
       } catch (e) {
