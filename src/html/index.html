@@ -34,9 +34,7 @@
       letter-spacing: .1em;
       text-transform: uppercase;
     }
-    header h2 {
-        padding-top:1em;
-    }
+    header h2 { padding-top: 1em; }
     header p { color: var(--muted); font-size: .85rem; margin-top: .4rem; }
     .grid {
       display: grid;
@@ -80,15 +78,8 @@
       border-radius: 6px 0 0 6px;
       font-family: inherit;
     }
-    .card-value input:disabled {
-      color: var(--muted);
-    }
-    .config-input {
-      font-size: 1rem !important;
-    }
-    .config-input input[type="password"] {
-      font-size: 1rem !important;
-    }
+    .card-value input:disabled { color: var(--muted); }
+    .config-input { font-size: 1rem !important; }
     input[type="number"]::-webkit-outer-spin-button,
     input[type="number"]::-webkit-inner-spin-button {
       -webkit-appearance: none;
@@ -98,6 +89,17 @@
       -moz-appearance: textfield;
       appearance: textfield;
       text-align: right;
+    }
+    .input-wrapper {
+      display: flex;
+      gap: 0;
+      flex: 1;
+      min-width: 0;
+      align-items: stretch;
+    }
+    .input-flex {
+      flex: 1;
+      min-width: 0;
     }
     .input-spinner {
       display: flex;
@@ -127,14 +129,10 @@
     }
     #togglePasswordBtn {
       border-radius: 0 6px 6px 0;
-      flex: none
+      flex: none;
     }
-    .input-spinner button:last-child {
-      border-bottom: none;
-    }
-    .input-spinner button:hover {
-      background: rgba(88, 166, 255, 0.3);
-    }
+    .input-spinner button:last-child { border-bottom: none; }
+    .input-spinner button:hover { background: rgba(88, 166, 255, 0.3); }
     .time-input input {
       width: 100%;
       min-width: 0;
@@ -160,8 +158,8 @@
       color: var(--green);
     }
     .card-value .alarm { color: var(--red); }
-    .card-unit  { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
-    .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .5rem;}
+    .card-unit { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
+    .card-sub { font-size: .78rem; color: var(--muted); margin-top: .5rem;}
     .card-value + .card-sub { margin-bottom: 1rem; }
     .control-row {
       display: flex;
@@ -199,11 +197,7 @@
       width: 60px;
       height: 34px;
     }
-    .toggle-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
     .toggle-slider {
       position: absolute;
       cursor: pointer;
@@ -226,27 +220,8 @@
       transition: .4s;
       border-radius: 50%;
     }
-    .toggle-switch input:checked + .toggle-slider {
-      background-color: var(--accent);
-    }
-    .toggle-switch input:checked + .toggle-slider:before {
-      transform: translateX(26px);
-    }
-    .control-row input[type="number"],
-    .control-row input[type="text"] {
-      width: 100%;
-      padding: .55rem .75rem;
-      background: #0d1117;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--text);
-      font-family: inherit;
-      font-size: 1rem;
-    }
-    .control-row input[type="checkbox"] {
-      transform: scale(1.1);
-      margin-right: .5rem;
-    }
+    .toggle-switch input:checked + .toggle-slider { background-color: var(--accent); }
+    .toggle-switch input:checked + .toggle-slider:before { transform: translateX(26px); }
     .global-status-bar {
       position: fixed;
       bottom: 0;
@@ -263,15 +238,9 @@
       align-items: center;
       justify-content: center;
     }
-    .global-status-bar.hidden {
-      display: none;
-    }
-    .global-status-bar.success {
-      color: var(--green);
-    }
-    .global-status-bar.error {
-      color: var(--red);
-    }
+    .global-status-bar.hidden { display: none; }
+    .global-status-bar.success { color: var(--green); }
+    .global-status-bar.error { color: var(--red); }
     input.modified {
       background: rgba(88, 166, 255, 0.12);
       border-color: var(--accent);
@@ -282,8 +251,8 @@
     let controlData = null;
     let configData = null;
     const apiBase = 'http://grill.lan/api';
-    const INPUT_TIMEOUT_MS = 30000; // 30 seconds
-    const inputModificationTimes = {}; // Track when each input was last modified
+    const INPUT_TIMEOUT_MS = 30000;
+    const inputModificationTimes = {};
 
     function markInputModified(inputId) {
       inputModificationTimes[inputId] = Date.now();
@@ -295,8 +264,7 @@
 
     function isInputRecentlyModified(inputId) {
       const lastMod = inputModificationTimes[inputId];
-      if (!lastMod) return false;
-      return (Date.now() - lastMod) < INPUT_TIMEOUT_MS;
+      return lastMod ? (Date.now() - lastMod) < INPUT_TIMEOUT_MS : false;
     }
 
     function clearInputModified(inputId) {
@@ -308,34 +276,21 @@
     }
 
     function formatTemp(temp, unit) {
-      if (temp === null || temp === undefined) {
-        return '--';
-      } else if (unit === 'C') {
-        return `${temp.toFixed(1)}`;
-      } else if (unit === 'F') {
-        return `${(((temp * 9) / 5) + 32).toFixed(1)}`;
-      } else {
-        return 'N/A';
-      }
+      if (temp === null || temp === undefined) return '--';
+      return unit === 'C' ? temp.toFixed(1) : unit === 'F' ? (((temp * 9) / 5) + 32).toFixed(1) : 'N/A';
     }
 
     function formatTimer(duration_s) {
-      if (duration_s === null || duration_s === undefined) {
-        return '--:--';
-      }
+      if (duration_s === null || duration_s === undefined) return '--:--';
       const hours = Math.floor(duration_s / 3600);
       const minutes = Math.floor((duration_s % 3600) / 60);
       return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
     }
 
     function parseNumberOr(value, defaultValue = null) {
-      if (value === null || value === undefined) {
-        return defaultValue;
-      }
+      if (value === null || value === undefined) return defaultValue;
       const trimmed = String(value).trim();
-      if (trimmed === '') {
-        return defaultValue;
-      }
+      if (trimmed === '') return defaultValue;
       const parsed = Number(trimmed);
       return Number.isFinite(parsed) ? parsed : defaultValue;
     }
@@ -344,57 +299,35 @@
       return ((value - 32) * 5) / 9;
     }
 
-    function updateControlInputs() {
-      if (!controlData) {
-        return;
+    function updateUnmodifiedInput(id, value) {
+      if (!isInputRecentlyModified(id)) {
+        document.getElementById(id).value = value;
+        document.getElementById(id).classList.remove('modified');
       }
+    }
+
+    function updateControlInputs() {
+      if (!controlData) return;
       document.getElementById('powerToggle').checked = !!statusData?.power_on;
 
-      if (!isInputRecentlyModified('setTempInput')) {
-        document.getElementById('setTempInput').value = controlData.set_temp_c != null && Number.isFinite(controlData.set_temp_c) ? formatTemp(controlData.set_temp_c, 'F') : '';
-        document.getElementById('setTempInput').classList.remove('modified');
-      }
+      const setTempTarget = controlData.set_temp_c != null && Number.isFinite(controlData.set_temp_c) ? formatTemp(controlData.set_temp_c, 'F') : '';
+      updateUnmodifiedInput('setTempInput', setTempTarget);
 
       const totalMinutes = controlData.timer_duration_s != null && Number.isFinite(controlData.timer_duration_s) ? Math.round(controlData.timer_duration_s / 60) : null;
-      if (totalMinutes !== null) {
-        const hours = Math.floor(totalMinutes / 60);
-        const minutes = totalMinutes % 60;
-        if (!isInputRecentlyModified('timerHours')) {
-          document.getElementById('timerHours').value = hours;
-          document.getElementById('timerHours').classList.remove('modified');
-        }
-        if (!isInputRecentlyModified('timerMinutes')) {
-          document.getElementById('timerMinutes').value = minutes;
-          document.getElementById('timerMinutes').classList.remove('modified');
-        }
-      } else {
-        if (!isInputRecentlyModified('timerHours')) {
-          document.getElementById('timerHours').value = '';
-          document.getElementById('timerHours').classList.remove('modified');
-        }
-        if (!isInputRecentlyModified('timerMinutes')) {
-          document.getElementById('timerMinutes').value = '';
-          document.getElementById('timerMinutes').classList.remove('modified');
-        }
-      }
+      updateUnmodifiedInput('timerHours', totalMinutes !== null ? Math.floor(totalMinutes / 60) : '');
+      updateUnmodifiedInput('timerMinutes', totalMinutes !== null ? totalMinutes % 60 : '');
 
       for (let i = 0; i < 4; i++) {
         const probeValue = controlData.probe_set_temp_c[i];
-        const inputId = `probe${i}Input`;
-        const inputEl = document.getElementById(inputId);
-        if (!isInputRecentlyModified(inputId)) {
-          inputEl.value = probeValue != null && Number.isFinite(probeValue) ? formatTemp(probeValue, 'F') : '';
-          inputEl.classList.remove('modified');
-        }
+        const probeTarget = probeValue != null && Number.isFinite(probeValue) ? formatTemp(probeValue, 'F') : '';
+        updateUnmodifiedInput(`probe${i}Input`, probeTarget);
       }
-      // Clear status messages
-      // (status messages now use global status bar)
     }
 
     async function updateState() {
       try {
-        statusData = await fetch(`${apiBase}/status`).then(response => response.json());
-        controlData = await fetch(`${apiBase}/control`).then(response => response.json());
+        statusData = await fetch(`${apiBase}/status`).then(r => r.json());
+        controlData = await fetch(`${apiBase}/control`).then(r => r.json());
 
         document.getElementById('powerState').textContent = statusData.power_on ? 'ON' : 'OFF';
         document.getElementById('powerState').classList.toggle('alarm', !statusData.power_on);
@@ -418,80 +351,60 @@
     }
 
     async function applySetTemp() {
-      const setTempValue = parseNumberOr(document.getElementById('setTempInput').value);
-      if (setTempValue === null) {
-        showGlobalStatus('Invalid value.', 'error');
-        return;
-      }
-      const payload = { set_temp_c: fahrenheitToCelsius(setTempValue) };
+      const value = parseNumberOr(document.getElementById('setTempInput').value);
+      if (value === null) return showGlobalStatus('Invalid value.', 'error');
       clearInputModified('setTempInput');
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ set_temp_c: fahrenheitToCelsius(value) });
     }
 
     async function disableSetTemp() {
-      const payload = { set_temp_c: null };
       clearInputModified('setTempInput');
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ set_temp_c: null });
     }
 
     async function togglePower() {
-      const newState = document.getElementById('powerToggle').checked;
-      const payload = { power_on: newState };
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ power_on: document.getElementById('powerToggle').checked });
     }
 
     async function applyTimer() {
       const hours = parseNumberOr(document.getElementById('timerHours').value) || 0;
       const minutes = parseNumberOr(document.getElementById('timerMinutes').value) || 0;
       if (hours < 0 || minutes < 0 || minutes >= 60) {
-        showGlobalStatus('Invalid time. Hours and minutes must be non-negative, minutes < 60.', 'error');
-        return;
+        return showGlobalStatus('Invalid time. Hours and minutes must be non-negative, minutes < 60.', 'error');
       }
       const totalMinutes = hours * 60 + minutes;
-      if (totalMinutes === 0) {
-        showGlobalStatus('Timer must be at least 1 minute.', 'error');
-        return;
-      }
-      const payload = { timer_duration_s: totalMinutes * 60 };
+      if (totalMinutes === 0) return showGlobalStatus('Timer must be at least 1 minute.', 'error');
       clearInputModified('timerHours');
       clearInputModified('timerMinutes');
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ timer_duration_s: totalMinutes * 60 });
     }
 
     async function disableTimer() {
-      const payload = { timer_duration_s: null };
       clearInputModified('timerHours');
       clearInputModified('timerMinutes');
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ timer_duration_s: null });
     }
 
     async function applyProbe(index) {
-      const probeValue = parseNumberOr(document.getElementById(`probe${index}Input`).value);
-      if (probeValue === null) {
-        showGlobalStatus('Invalid value.', 'error');
-        return;
-      }
-      const payload = { probe_set_temp_c: { [index]: fahrenheitToCelsius(probeValue) } };
+      const value = parseNumberOr(document.getElementById(`probe${index}Input`).value);
+      if (value === null) return showGlobalStatus('Invalid value.', 'error');
       clearInputModified(`probe${index}Input`);
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ probe_set_temp_c: { [index]: fahrenheitToCelsius(value) } });
     }
 
     async function disableProbe(index) {
-      const payload = { probe_set_temp_c: { [index]: null } };
       clearInputModified(`probe${index}Input`);
-      await sendControlUpdate(payload);
+      await sendControlUpdate({ probe_set_temp_c: { [index]: null } });
     }
 
-    async function sendControlUpdate(payload, statusId) {
+    async function sendControlUpdate(payload) {
       try {
         const response = await fetch(`${apiBase}/control`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (!response.ok) {
-          throw new Error(`Control update failed: ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`Control update failed: ${response.status}`);
         showGlobalStatus('Updated successfully.', 'success');
         await updateState();
       } catch (e) {
@@ -505,88 +418,69 @@
       statusBar.textContent = message;
       statusBar.className = 'global-status-bar ' + type;
       if (type === 'success') {
-        setTimeout(() => {
-          statusBar.className = 'global-status-bar hidden';
-        }, 3000);
+        setTimeout(() => { statusBar.className = 'global-status-bar hidden'; }, 3000);
       }
     }
 
     function setLidSwitchMode(checked) {
-      let toggle = document.getElementById('configLidSwitchEnable');
-      toggle.checked = checked;
+      document.getElementById('configLidSwitchEnable').checked = checked;
       document.getElementById('configLidSwitchEnableState').textContent = checked ? 'ON' : 'OFF';
     }
 
-
     function setWifiMode(checked) {
-      let toggle = document.getElementById('configWiFiMode');
-      toggle.checked = checked;
+      document.getElementById('configWiFiMode').checked = checked;
       document.getElementById('configWiFiModeState').textContent = checked ? 'Station' : 'Access Point';
       document.getElementById('configWiFiSSID').disabled = !checked;
       document.getElementById('configWiFiPassword').disabled = !checked;
-      if (checked) {
-        document.getElementById('configWiFiSSID').value = configData.wifi_config?.ssid || "";
-        document.getElementById('configWiFiPassword').value = configData.wifi_config?.password || "";
-      } else {
-        document.getElementById('configWiFiSSID').value = "";
-        document.getElementById('configWiFiPassword').value = "";
-      }
+      document.getElementById('configWiFiSSID').value = checked ? (configData.wifi_config?.ssid || "") : "";
+      document.getElementById('configWiFiPassword').value = checked ? (configData.wifi_config?.password || "") : "";
     }
 
     function togglePasswordVisibility() {
       const input = document.getElementById('configWiFiPassword');
-      const btn = document.getElementById('togglePasswordBtn');
-      if (input.type === 'password') {
-        input.type = 'text';
-      } else {
-        input.type = 'password';
-      }
+      input.type = input.type === 'password' ? 'text' : 'password';
     }
 
     async function saveConfig() {
       try {
-        const payload = {};
-        payload.gain_p = parseNumberOr(document.getElementById('configPIDGainP').value, 0.0);
-        payload.gain_i = parseNumberOr(document.getElementById('configPIDGainI').value, 0.0);
-        payload.gain_d = parseNumberOr(document.getElementById('configPIDGainD').value, 0.0);
-        payload.integral_limit = parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0);
-        payload.lid_switch_enable = document.getElementById('configLidSwitchEnable').checked;
+        const payload = {
+          gain_p: parseNumberOr(document.getElementById('configPIDGainP').value, 0.0),
+          gain_i: parseNumberOr(document.getElementById('configPIDGainI').value, 0.0),
+          gain_d: parseNumberOr(document.getElementById('configPIDGainD').value, 0.0),
+          integral_limit: parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0),
+          lid_switch_enable: document.getElementById('configLidSwitchEnable').checked
+        };
+        
         if (!document.getElementById('configWiFiMode').checked) {
           payload.wifi_config = null;
-        }
-        else if (document.getElementById('configWiFiSSID').value.trim() == '') {
-          throw new Error("Invalid WiFi SSID.")
-        }
-        else if (document.getElementById('configWiFiPassword').value.trim() == '') {
-          throw new Error("Invalid WiFi Password.")
+        } else if (document.getElementById('configWiFiSSID').value.trim() == '') {
+          throw new Error("Invalid WiFi SSID.");
+        } else if (document.getElementById('configWiFiPassword').value.trim() == '') {
+          throw new Error("Invalid WiFi Password.");
         } else {
           payload.wifi_config = {
             ssid: document.getElementById('configWiFiSSID').value,
             password: document.getElementById('configWiFiPassword').value
           };
         }
+        
         const response = await fetch(`${apiBase}/config`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-
-        if (!response.ok) {
-          throw new Error(`${response.status}`);
-        }
-
+        if (!response.ok) throw new Error(`${response.status}`);
         showGlobalStatus('Config updated successfully.', 'success');
         await updateConfig();
       } catch (e) {
         console.error('Failed to update config:', e);
-        showGlobalStatus('Update failed:' + e, 'error');
+        showGlobalStatus('Update failed: ' + e.message, 'error');
       }
     }
 
     async function updateConfig() {
       try {
-        configData = await fetch(`${apiBase}/config`).then(response => response.json());
-
+        configData = await fetch(`${apiBase}/config`).then(r => r.json());
         document.getElementById('configPIDGainP').value = configData.gain_p.toFixed(1);
         document.getElementById('configPIDGainI').value = configData.gain_i.toFixed(1);
         document.getElementById('configPIDGainD').value = configData.gain_d.toFixed(1);
@@ -594,7 +488,7 @@
         setLidSwitchMode(!!configData.lid_switch_enable);
         setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
       } catch (e) {
-        showGlobalStatus('Failed to fetch config:' + e, 'error');
+        showGlobalStatus('Failed to fetch config: ' + e, 'error');
       }
     }
 
@@ -603,13 +497,11 @@
       await updateConfig();
       setInterval(updateState, 5000);
 
-      // Add modification tracking to all input fields
-      const inputIds = ['setTempInput', 'timerHours', 'timerMinutes', 'probe0Input', 'probe1Input', 'probe2Input', 'probe3Input'];
-      inputIds.forEach(inputId => {
-        const input = document.getElementById(inputId);
+      ['setTempInput', 'timerHours', 'timerMinutes', 'probe0Input', 'probe1Input', 'probe2Input', 'probe3Input'].forEach(id => {
+        const input = document.getElementById(id);
         if (input) {
-          input.addEventListener('input', () => markInputModified(inputId));
-          input.addEventListener('change', () => markInputModified(inputId));
+          input.addEventListener('input', () => markInputModified(id));
+          input.addEventListener('change', () => markInputModified(id));
         }
       });
     }
@@ -623,7 +515,6 @@
 
   <header><h2>Status</h2></header>
   <div class="grid">
-
     <div class="card">
       <div class="card-label">&#128268;&#xFE0F; Power</div>
       <div class="card-value">
@@ -683,7 +574,6 @@
       <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>
-
   </div>
 
   <header><h2>Controls</h2></header>
@@ -691,8 +581,8 @@
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Set Temp</div>
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="setTempInput" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+        <div class="input-wrapper">
+          <input id="setTempInput" type="number" placeholder="--" class="input-flex" min="0">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('setTempInput').stepUp(); markInputModified('setTempInput');">+</button>
             <button type="button" onclick="document.getElementById('setTempInput').stepDown(); markInputModified('setTempInput');">−</button>
@@ -711,16 +601,16 @@
       <div class="card-label">&#x23F0; Timer</div>
       <div class="card-value">
         <div class="time-input">
-          <div style="display: flex; gap: 0; align-items: stretch; flex: 1; min-width: 0;">
-            <input id="timerHours" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+          <div class="input-wrapper">
+            <input id="timerHours" type="number" placeholder="--" class="input-flex" min="0">
             <div class="input-spinner">
               <button type="button" onclick="document.getElementById('timerHours').stepUp(); markInputModified('timerHours');">+</button>
               <button type="button" onclick="document.getElementById('timerHours').stepDown(); markInputModified('timerHours');">−</button>
             </div>
           </div>
           <span>:</span>
-          <div style="display: flex; gap: 0; align-items: stretch; flex: 1; min-width: 0;">
-            <input id="timerMinutes" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+          <div class="input-wrapper">
+            <input id="timerMinutes" type="number" placeholder="--" class="input-flex" min="0">
             <div class="input-spinner">
               <button type="button" onclick="document.getElementById('timerMinutes').stepUp(); markInputModified('timerMinutes');">+</button>
               <button type="button" onclick="document.getElementById('timerMinutes').stepDown(); markInputModified('timerMinutes');">−</button>
@@ -738,8 +628,8 @@
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="probe0Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+        <div class="input-wrapper">
+          <input id="probe0Input" type="number" placeholder="--" class="input-flex" min="0">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('probe0Input').stepUp(); markInputModified('probe0Input');">+</button>
             <button type="button" onclick="document.getElementById('probe0Input').stepDown(); markInputModified('probe0Input');">−</button>
@@ -757,8 +647,8 @@
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="probe1Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+        <div class="input-wrapper">
+          <input id="probe1Input" type="number" placeholder="--" class="input-flex" min="0">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('probe1Input').stepUp(); markInputModified('probe1Input');">+</button>
             <button type="button" onclick="document.getElementById('probe1Input').stepDown(); markInputModified('probe1Input');">−</button>
@@ -776,8 +666,8 @@
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="probe2Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+        <div class="input-wrapper">
+          <input id="probe2Input" type="number" placeholder="--" class="input-flex" min="0">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('probe2Input').stepUp(); markInputModified('probe2Input');">+</button>
             <button type="button" onclick="document.getElementById('probe2Input').stepDown(); markInputModified('probe2Input');">−</button>
@@ -795,8 +685,8 @@
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="probe3Input" type="number" placeholder="--" style="flex: 1; min-width: 0;" min="0">
+        <div class="input-wrapper">
+          <input id="probe3Input" type="number" placeholder="--" class="input-flex" min="0">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('probe3Input').stepUp(); markInputModified('probe3Input');">+</button>
             <button type="button" onclick="document.getElementById('probe3Input').stepDown(); markInputModified('probe3Input');">−</button>
@@ -810,7 +700,6 @@
       </div>
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
-
   </div>
 
   <header><h2>Configuration</h2></header>
@@ -818,8 +707,8 @@
     <div class="card">
       <div class="card-label">&#x1F5D8; PID Loop Configuration</div>
       <div class="card-value">
-        <div  style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="configPIDGainP" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+        <div class="input-wrapper">
+          <input id="configPIDGainP" type="number" placeholder="--" step="0.1" class="config-input input-flex">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('configPIDGainP').stepUp();">+</button>
             <button type="button" onclick="document.getElementById('configPIDGainP').stepDown();">−</button>
@@ -829,8 +718,8 @@
       <div class="card-sub">Proportional Gain</div>
 
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="configPIDGainI" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+        <div class="input-wrapper">
+          <input id="configPIDGainI" type="number" placeholder="--" step="0.1" class="config-input input-flex">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('configPIDGainI').stepUp();">+</button>
             <button type="button" onclick="document.getElementById('configPIDGainI').stepDown();">−</button>
@@ -838,9 +727,10 @@
         </div>
       </div>
       <div class="card-sub">Integral Gain</div>
+
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="configPIDGainD" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+        <div class="input-wrapper">
+          <input id="configPIDGainD" type="number" placeholder="--" step="0.1" class="config-input input-flex">
           <div class="input-spinner">
             <button type="button" onclick="document.getElementById('configPIDGainD').stepUp();">+</button>
             <button type="button" onclick="document.getElementById('configPIDGainD').stepDown();">−</button>
@@ -848,23 +738,24 @@
         </div>
       </div>
       <div class="card-sub">Derivative Gain</div>
+
       <div class="card-value">
-        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
-          <input id="configPIDIntegralLimit" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+        <div class="input-wrapper">
+          <input id="configPIDIntegralLimit" type="number" placeholder="--" step="0.1" class="config-input input-flex">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('configPIDGainD').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('configPIDGainD').stepDown();">−</button>
+            <button type="button" onclick="document.getElementById('configPIDIntegralLimit').stepUp();">+</button>
+            <button type="button" onclick="document.getElementById('configPIDIntegralLimit').stepDown();">−</button>
           </div>
         </div>
       </div>
-      <div class="card-sub">Integral Gain</div>
+      <div class="card-sub">Integral Limit</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
       <div class="card-value">
         <div class="toggle-switch">
-          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(event.srcElement.checked)">
+          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(this.checked)">
           <label for="configLidSwitchEnable" class="toggle-slider"></label>
         </div>
         <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
@@ -873,29 +764,28 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F6DC; WiFi Configuration </div>
+      <div class="card-label">&#x1F6DC; WiFi Configuration</div>
       <div class="card-value">
           <div class="toggle-switch">
-            <input type="checkbox" id="configWiFiMode" class="config-input" onclick="setWifiMode(event.srcElement.checked)">
+            <input type="checkbox" id="configWiFiMode" class="config-input" onclick="setWifiMode(this.checked)">
             <label for="configWiFiMode" class="toggle-slider"></label>
           </div>
           <span id="configWiFiModeState" class="toggle-label config-input">Access Point</span>
       </div>
       <div class="card-sub">Wifi Mode</div>
       <div class="card-value">
-        <input id="configWiFiSSID" type="text" disabled class="config-input" style="flex: 1; min-width: 0;" min="0">
+        <input id="configWiFiSSID" type="text" disabled class="config-input input-flex">
       </div>
       <div class="card-sub">Network SSID</div>
 
       <div class="card-value" style="gap: 0; align-items: stretch;">
-        <input id="configWiFiPassword" type="password" disabled class="config-input" style="flex: 1; min-width: 0;" min="0">
-          <button type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()">&#x1F441;</button>
+        <input id="configWiFiPassword" type="password" disabled class="config-input input-flex">
+        <button type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()">&#x1F441;</button>
       </div>
       <div class="card-sub">Network Password</div>
     </div>
     <button type="button" style="grid-column: 1/-1" onclick="saveConfig()">Save</button>
   </div>
-
 
   <div id="globalStatus" class="global-status-bar hidden"></div>
 </body>
