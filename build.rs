@@ -8,10 +8,9 @@ use std::io::Write;
 fn main() {
     linker_be_nice();
 
-    minify_html(Path::new("src/html/index.html"), "index.min.html", false);
     minify_html(Path::new("src/html/index.html"), "index.min.html.gz", true);
-    minify_html(Path::new("src/html/favicon.svg"), "favicon.svg", false);
     minify_html(Path::new("src/html/favicon.svg"), "favicon.svg.gz", true);
+    minify_html(Path::new("src/html/timechart.js"), "timechart.js.gz", true);
 
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
@@ -82,6 +81,39 @@ fn linker_be_nice() {
     );
 }
 
+fn minify_js_source(src: &[u8]) -> Vec<u8> {
+    use oxc_allocator::Allocator;
+    use oxc_codegen::{Codegen, CodegenOptions, CommentOptions};
+    use oxc_minifier::{CompressOptions, Compressor};
+    use oxc_parser::Parser;
+    use oxc_span::SourceType;
+
+    let source = std::str::from_utf8(src).expect("JS is not valid UTF-8");
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, source, SourceType::default()).parse();
+
+    if !ret.errors.is_empty() {
+        for e in &ret.errors {
+            eprintln!("JS parse error: {e}");
+        }
+        panic!("Failed to parse JS source");
+    }
+
+    let mut program = ret.program;
+
+    Compressor::new(&allocator).build(&mut program, CompressOptions::default());
+
+    Codegen::new()
+        .with_options(CodegenOptions {
+            minify: true,
+            comments: CommentOptions::disabled(),
+            ..CodegenOptions::default()
+        })
+        .build(&program)
+        .code
+        .into_bytes()
+}
+
 fn minify_svg_source(src: &[u8]) -> Vec<u8> {
     let s = std::str::from_utf8(src).expect("SVG is not valid UTF-8");
     let mut out = String::with_capacity(s.len());
@@ -105,7 +137,8 @@ fn minify_html(path: &Path, out_file_name: &str, gzip: bool) {
 
     let minified = match path.extension().and_then(|e| e.to_str()) {
         Some("svg") => minify_svg_source(&source),
-        Some("html") | Some("css") | Some("js") => {
+        Some("js")  => minify_js_source(&source),
+        Some("html") | Some("css") => {
             let mut cfg = minify_html::Cfg::new();
             cfg.minify_css = true;
             cfg.minify_js = true;

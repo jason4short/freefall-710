@@ -336,6 +336,7 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
 static CONFIG: picoserve::Config = picoserve::Config::const_default();
 static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
 static FAVICON_SVG : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/favicon.svg.gz"));
+static TIMECHART_JS : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/timechart.js.gz"));
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
@@ -348,6 +349,11 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
         .route("/favicon.ico", get_service(picoserve::response::File::with_content_type_and_headers(
                 "image/svg+xml",
                 FAVICON_SVG,
+                &[("Content-Encoding", "gzip")],
+            )))
+        .route("/timechart.js", get_service(picoserve::response::File::with_content_type_and_headers(
+                "application/javascript",
+                TIMECHART_JS,
                 &[("Content-Encoding", "gzip")],
             )))
         .route("/api/status", get(handle_status))

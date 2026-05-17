@@ -1,0 +1,452 @@
+/**
+ * timechart.js — A minimal multi-series time series chart library
+ * No dependencies. Vanilla Canvas 2D.
+ *
+ * Usage:
+ *   const chart = new TimeChart(canvas, config);
+ *   chart.update(samples);    // replace all data and redraw
+ *   chart.addSample(sample);  // append one sample and redraw
+ *   chart.clear();            // clear all data
+ *   chart.resize();           // force redraw (if you resize the canvas manually)
+ *   chart.destroy();          // disconnect ResizeObserver
+ *
+ * ── Config ────────────────────────────────────────────────────────────────────
+ * {
+ *   series: {
+ *     "CPU Temp": { color: "#e74c3c", dash: [],     yAxis: "left"  },
+ *     "Fan":      { color: "#3498db", dash: [6, 3], yAxis: "right" },
+ *   },
+ *
+ *   // Y-axis range. Omit (or set to null) for auto-scaling.
+ *   // Supply { min, max } to pin the scale and disable auto-scaling.
+ *   yLeft:  null,                  // auto-scale
+ *   yRight: { min: 0, max: 100 },  // fixed 0–100
+ *
+ *   padding:        { top: 12, right: 60, bottom: 24, left: 60 },  // optional; bottom is x-axis only — legend height added automatically
+ *   xMinSpan:       0,             // minimum X-axis span in ms (e.g. 60000 for 1 min)
+ *   maxSamples:     500,
+ *
+ *   font:           "11px monospace",  // any CSS font string
+ *   background:     "#f5f5f5",         // area outside the plot axes
+ *   plotBackground: "#ffffff",         // area inside the plot axes
+ *   gridColor:      "#e0e0e0",
+ *   axisColor:      "#555555",
+ * }
+ *
+ * ── Sample ────────────────────────────────────────────────────────────────────
+ * {
+ *   time: <ms timestamp | Date>,
+ *   "CPU Temp": 72.4,
+ *   "Fan": 65,
+ *   // Omit a key (or set null/undefined) to leave a gap in that series line.
+ * }
+ */
+
+(function (root, factory) {
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.TimeChart = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+
+  // ─── Helpers ────────────────────────────────────────────────────────────────
+
+  function niceInterval(range, targetTicks) {
+    if (range === 0) return 1;
+    const rough      = range / targetTicks;
+    const magnitude  = Math.pow(10, Math.floor(Math.log10(rough)));
+    const normalized = rough / magnitude;
+    let nice;
+    if      (normalized < 1.5) nice = 1;
+    else if (normalized < 3.5) nice = 2;
+    else if (normalized < 7.5) nice = 5;
+    else                       nice = 10;
+    return nice * magnitude;
+  }
+
+  function generateTicks(min, max, targetTicks) {
+    const interval = niceInterval(max - min, targetTicks);
+    const start    = Math.ceil(min / interval) * interval;
+    const ticks    = [];
+    for (let v = start; v <= max + interval * 0.001; v += interval)
+      ticks.push(parseFloat(v.toPrecision(10)));
+    return ticks;
+  }
+
+  function formatValue(v) {
+    if (Math.abs(v) >= 1e6)  return v.toExponential(2);
+    if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    if (Number.isInteger(v)) return String(v);
+    return v.toPrecision(4).replace(/\.?0+$/, "");
+  }
+
+  function formatTime(ms, spanMs) {
+    const d = new Date(ms);
+    if (spanMs <= 2 * 60 * 1000)
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (spanMs <= 2 * 60 * 60 * 1000)
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (spanMs <= 2 * 24 * 60 * 60 * 1000)
+      return d.toLocaleDateString([], { month: "short", day: "numeric" })
+           + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  function lerp(value, inMin, inMax, outMin, outMax) {
+    if (inMin === inMax) return (outMin + outMax) / 2;
+    return outMin + (value - inMin) / (inMax - inMin) * (outMax - outMin);
+  }
+
+  function padRange(min, max, fraction) {
+    const span = max - min || 1;
+    return { min: min - span * fraction, max: max + span * fraction };
+  }
+
+  // Catmull-Rom cubic spline through pts [[x,y], ...]. Caller must have called beginPath().
+  function smoothPath(ctx, pts) {
+    if (pts.length === 0) return;
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    if (pts.length < 3) {
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      return;
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      ctx.bezierCurveTo(
+        p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+        p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+        p2[0], p2[1],
+      );
+    }
+  }
+
+  // ─── TimeChart ───────────────────────────────────────────────────────────────
+
+  class TimeChart {
+    constructor(canvas, config) {
+      if (!(canvas instanceof HTMLCanvasElement))
+        throw new Error("TimeChart: first argument must be an HTMLCanvasElement");
+      this._canvas  = canvas;
+      this._ctx     = canvas.getContext("2d");
+      this._cfg     = this._normalizeConfig(config || {});
+      this._samples = [];
+
+      if (typeof ResizeObserver !== "undefined") {
+        this._ro = new ResizeObserver(() => this._draw());
+        this._ro.observe(canvas);
+      }
+    }
+
+    // ── Public API ─────────────────────────────────────────────────────────────
+
+    update(samples) {
+      this._samples = samples.map(s => this._normalizeSample(s));
+      this._trimSamples();
+      this._draw();
+    }
+
+    addSample(sample) {
+      this._samples.push(this._normalizeSample(sample));
+      this._trimSamples();
+      this._draw();
+    }
+
+    clear()   { this._samples = []; this._draw(); }
+    resize()  { this._draw(); }
+    destroy() { if (this._ro) this._ro.disconnect(); }
+
+    // ── Config ─────────────────────────────────────────────────────────────────
+
+    _normalizeConfig(cfg) {
+      const DEFAULT_COLORS = [
+        "#e74c3c","#3498db","#2ecc71","#f39c12",
+        "#9b59b6","#1abc9c","#e67e22","#34495e",
+      ];
+      const series = {};
+      let ci = 0;
+      for (const [name, opts] of Object.entries(cfg.series || {})) {
+        series[name] = {
+          color: opts.color || DEFAULT_COLORS[ci++ % DEFAULT_COLORS.length],
+          dash:  opts.dash  || [],
+          yAxis: opts.yAxis || "left",
+        };
+      }
+
+      const parseFixed = (v) =>
+        (v && typeof v.min === "number" && typeof v.max === "number")
+          ? { min: v.min, max: v.max, fixed: true }
+          : null;
+
+      return {
+        series,
+        yLeft:          parseFixed(cfg.yLeft),
+        yRight:         parseFixed(cfg.yRight),
+        padding:        { top: 12, right: 60, bottom: 24, left: 60, ...cfg.padding },
+        xMinSpan:       cfg.xMinSpan       || 0,
+        maxSamples:     cfg.maxSamples     || 1000,
+        font:           cfg.font           || "11px monospace",
+        background:     cfg.background     || "#f5f5f5",
+        plotBackground: cfg.plotBackground || "#ffffff",
+        gridColor:      cfg.gridColor      || "#e0e0e0",
+        axisColor:      cfg.axisColor      || "#555555",
+      };
+    }
+
+    _normalizeSample(s) {
+      const out = { ...s };
+      out.time  = s.time instanceof Date ? s.time.getTime() : Number(s.time);
+      return out;
+    }
+
+    _trimSamples() {
+      const max = this._cfg.maxSamples;
+      if (this._samples.length > max)
+        this._samples = this._samples.slice(this._samples.length - max);
+    }
+
+    // ── Drawing ────────────────────────────────────────────────────────────────
+
+    _draw() {
+      const canvas = this._canvas;
+      const ctx    = this._ctx;
+      const cfg    = this._cfg;
+
+      const dpr  = window.devicePixelRatio || 1;
+      const cssW = canvas.clientWidth  || canvas.width;
+      const cssH = canvas.clientHeight || canvas.height;
+      canvas.width  = cssW * dpr;
+      canvas.height = cssH * dpr;
+      ctx.scale(dpr, dpr);
+
+      const W = cssW, H = cssH;
+
+      // Set font before legend measurement so measureText is accurate.
+      ctx.font = cfg.font;
+
+      // Compute how many rows the legend needs, then fold that height into pad.bottom
+      // so the plot area automatically shrinks to make room.
+      const seriesNames = Object.keys(cfg.series);
+      const legendRows  = this._buildLegendRows(ctx, seriesNames, cfg, W, cfg.padding);
+      const pad = {
+        ...cfg.padding,
+        bottom: cfg.padding.bottom + legendRows.length * 16 + 4,
+      };
+
+      const px0 = pad.left, py0 = pad.top;
+      const py1 = H - pad.bottom;
+
+      // Outer (canvas) background
+      ctx.fillStyle = cfg.background;
+      ctx.fillRect(0, 0, W, H);
+
+      const hasData    = this._samples.length >= 2;
+      const leftSeries = seriesNames.filter(n => cfg.series[n].yAxis !== "right");
+      const rightSeries = seriesNames.filter(n => cfg.series[n].yAxis === "right");
+
+      // Y ranges: fixed config takes priority, auto-scale from data, or fallback [0,1]
+      const autoExtent = (names) => {
+        let mn = Infinity, mx = -Infinity;
+        for (const s of this._samples)
+          for (const n of names)
+            if (s[n] != null) { mn = Math.min(mn, s[n]); mx = Math.max(mx, s[n]); }
+        if (!isFinite(mn)) mn = 0;
+        if (!isFinite(mx)) mx = 1;
+        return padRange(mn, mx, 0.08);
+      };
+
+      const leftRange  = cfg.yLeft  || autoExtent(leftSeries);
+      const rightRange = rightSeries.length ? (cfg.yRight || autoExtent(rightSeries)) : null;
+
+      // If no right-axis series, reclaim the right padding
+      const px1 = W - (rightSeries.length ? pad.right : 12);
+
+      // Plot-area background (inside the axes)
+      ctx.fillStyle = cfg.plotBackground;
+      ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
+
+      // Y grid + tick labels (always drawn)
+      const yTicksLeft = generateTicks(leftRange.min, leftRange.max, 6);
+      this._drawYAxis(ctx, yTicksLeft, leftRange, px0, px1, py0, py1, "left", cfg);
+
+      if (rightRange) {
+        const yTicksRight = generateTicks(rightRange.min, rightRange.max, 6);
+        this._drawYAxis(ctx, yTicksRight, rightRange, px0, px1, py0, py1, "right", cfg);
+      }
+
+      // Time extents and X axis — only when data is present
+      let tMin, tMax, spanMs;
+      if (hasData) {
+        const times = this._samples.map(s => s.time);
+        tMax   = Math.max(...times);
+        tMin   = Math.min(Math.min(...times), tMax - cfg.xMinSpan);
+        spanMs = tMax - tMin || 1;
+        this._drawXAxis(ctx, tMin, tMax, spanMs, px0, px1, py0, py1, cfg);
+      }
+
+      // Plot border drawn after grid so it sits on top cleanly
+      ctx.strokeStyle = cfg.axisColor;
+      ctx.lineWidth   = 1;
+      ctx.setLineDash([]);
+      ctx.strokeRect(px0, py0, px1 - px0, py1 - py0);
+
+      if (hasData) {
+        // Series lines, clipped to the plot area
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(px0, py0, px1 - px0, py1 - py0);
+        ctx.clip();
+
+        for (const name of seriesNames) {
+          const serCfg = cfg.series[name];
+          const yRange = serCfg.yAxis === "right" ? rightRange : leftRange;
+
+          ctx.beginPath();
+          ctx.strokeStyle = serCfg.color;
+          ctx.lineWidth   = 1.5;
+          ctx.setLineDash(serCfg.dash);
+
+          const seg = [];
+          const flushSeg = () => { if (seg.length) { smoothPath(ctx, seg); seg.length = 0; } };
+          for (const sample of this._samples) {
+            const v = sample[name];
+            if (v == null) { flushSeg(); continue; }
+            seg.push([
+              lerp(sample.time, tMin, tMax, px0, px1),
+              lerp(v, yRange.min, yRange.max, py1, py0),
+            ]);
+          }
+          flushSeg();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      } else {
+        this._drawEmptyMessage(ctx, (px0 + px1) / 2, (py0 + py1) / 2, cfg);
+      }
+
+      ctx.setLineDash([]);
+
+      this._drawLegend(ctx, seriesNames, cfg, W, H, pad);
+    }
+
+    _drawYAxis(ctx, ticks, range, px0, px1, py0, py1, side, cfg) {
+      ctx.font         = cfg.font;
+      ctx.fillStyle    = cfg.axisColor;
+      ctx.textBaseline = "middle";
+      const isLeft     = side === "left";
+      const tickLen    = 5, labelGap = 4;
+
+      for (const v of ticks) {
+        const y = lerp(v, range.min, range.max, py1, py0);
+        if (y < py0 - 1 || y > py1 + 1) continue;
+
+        ctx.strokeStyle = cfg.gridColor;
+        ctx.lineWidth   = 1;
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(px0, y); ctx.lineTo(px1, y); ctx.stroke();
+
+        ctx.strokeStyle = cfg.axisColor;
+        ctx.beginPath();
+        if (isLeft) { ctx.moveTo(px0, y); ctx.lineTo(px0 - tickLen, y); }
+        else        { ctx.moveTo(px1, y); ctx.lineTo(px1 + tickLen, y); }
+        ctx.stroke();
+
+        ctx.textAlign = isLeft ? "right" : "left";
+        ctx.fillText(formatValue(v), isLeft ? px0 - tickLen - labelGap : px1 + tickLen + labelGap, y);
+      }
+    }
+
+    _drawXAxis(ctx, tMin, tMax, spanMs, px0, px1, py0, py1, cfg) {
+      const targetTicks = Math.max(2, Math.floor((px1 - px0) / 80));
+      const interval    = niceInterval(spanMs, targetTicks);
+      const start       = Math.ceil(tMin / interval) * interval;
+      const tickLen     = 5;
+
+      ctx.font         = cfg.font;
+      ctx.fillStyle    = cfg.axisColor;
+      ctx.textAlign    = "center";
+      ctx.textBaseline = "top";
+
+      for (let t = start; t <= tMax + interval * 0.001; t += interval) {
+        const x = lerp(t, tMin, tMax, px0, px1);
+        if (x < px0 - 1 || x > px1 + 1) continue;
+
+        ctx.strokeStyle = cfg.gridColor;
+        ctx.lineWidth   = 1;
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(x, py0); ctx.lineTo(x, py1); ctx.stroke();
+
+        ctx.strokeStyle = cfg.axisColor;
+        ctx.beginPath(); ctx.moveTo(x, py1); ctx.lineTo(x, py1 + tickLen); ctx.stroke();
+
+        ctx.fillText(formatTime(t, spanMs), x, py1 + tickLen + 3);
+      }
+    }
+
+    _buildLegendRows(ctx, names, cfg, W, pad) {
+      const swatchW = 24, gap = 8, itemGap = 18;
+      const availW  = W - pad.left - pad.right;
+      const rows    = [];
+      let row = [], rowW = 0;
+      for (const name of names) {
+        const itemW  = swatchW + gap + ctx.measureText(name).width;
+        const needed = rowW > 0 ? rowW + itemGap + itemW : itemW;
+        if (row.length > 0 && needed > availW) {
+          rows.push({ items: row, width: rowW });
+          row = []; rowW = 0;
+        }
+        row.push(name);
+        rowW = rowW > 0 ? rowW + itemGap + itemW : itemW;
+      }
+      if (row.length) rows.push({ items: row, width: rowW });
+      return rows;
+    }
+
+    _drawLegend(ctx, names, cfg, W, H, pad) {
+      const swatchW = 24, gap = 8, itemGap = 18, rowHeight = 16;
+      ctx.font         = cfg.font;
+      ctx.textBaseline = "middle";
+
+      const rows   = this._buildLegendRows(ctx, names, cfg, W, pad);
+      const availW = W - pad.left - pad.right;
+
+      // Anchor block to the bottom of the canvas, stacking rows upward.
+      const startY = H - 4 - rowHeight / 2 - (rows.length - 1) * rowHeight;
+
+      for (let ri = 0; ri < rows.length; ri++) {
+        const { items, width } = rows[ri];
+        const y = startY + ri * rowHeight;
+        let x = pad.left + (availW - width) / 2;
+
+        for (const name of items) {
+          const s = cfg.series[name];
+          ctx.save();
+          ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.setLineDash(s.dash);
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + swatchW, y); ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = cfg.axisColor;
+          ctx.textAlign = "left";
+          ctx.fillText(name, x + swatchW + gap, y);
+          x += swatchW + gap + ctx.measureText(name).width + itemGap;
+        }
+      }
+    }
+
+    _drawEmptyMessage(ctx, cx, cy, cfg) {
+      ctx.fillStyle    = cfg.axisColor;
+      ctx.font         = cfg.font;
+      ctx.textAlign    = "center";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha  = 0.4;
+      ctx.fillText("No data", cx, cy);
+      ctx.globalAlpha  = 1;
+    }
+  }
+
+  return TimeChart;
+});

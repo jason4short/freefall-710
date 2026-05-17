@@ -245,8 +245,32 @@
       background: rgba(88, 166, 255, 0.12);
       border-color: var(--accent);
     }
+
+    .chart-card {
+      background: #161b22;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 12px 12px 8px;
+      margin-bottom: 16px;
+    }
+    .chart-card h2 {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #484f58;
+      margin-bottom: 10px;
+      font-weight: normal;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 400px;
+    }
+
   </style>
+  <script src="/src/html/timechart.js"></script>
   <script>
+    let timePlot = null;
     let statusData = null;
     let controlData = null;
     let configData = null;
@@ -345,6 +369,20 @@
           document.getElementById(`probe${i}`).classList.toggle('alarm', statusData.probe_temp_c[i] !== null && controlData.probe_set_temp_c[i] !== null && statusData.probe_temp_c[i] >= controlData.probe_set_temp_c[i]);
         }
         updateControlInputs();
+        timePlot.addSample({
+          "time": Date.now(),
+          "Grill Temperature": statusData.current_temp_c,
+          "Grill Set Temperature": controlData.set_temp_c,
+          "Probe 1 Temperature": statusData.probe_temp_c[0],
+          "Probe 1 Target Temperature": controlData.probe_set_temp_c[0],
+          "Probe 2 Temperature": statusData.probe_temp_c[1],
+          "Probe 2 Target Temperature": controlData.probe_set_temp_c[1],
+          "Probe 3 Temperature": statusData.probe_temp_c[2],
+          "Probe 3 Target Temperature": controlData.probe_set_temp_c[2],
+          "Probe 4 Temperature": statusData.probe_temp_c[3],
+          "Probe 4 Target Temperature": controlData.probe_set_temp_c[3],
+          "Fan Speed": statusData.fan_speed_pct
+        });
       } catch (e) {
         console.error('Failed to fetch status:', e);
       }
@@ -493,6 +531,35 @@
     }
 
     async function init() {
+      timePlot = new TimeChart(document.getElementById('chart'), {
+        yLeft: null, // Auto-scale
+        yRight: { min: 0, max: 100 },
+        xMinSpan:       10 * 60 * 1000, // 10 minutes
+        padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
+        maxSamples:     10000,
+
+        font:           "0.7rem",  // any CSS font string
+        background:     "#161b22",         // area outside the plot axes
+        plotBackground: "#161b22",         // area inside the plot axes
+        gridColor:      "#30363d",
+        axisColor:      "#8b949e",
+        series: {
+           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left' },
+           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left' },
+           "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right'},
+           "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left' },
+           "Probe 1 Target Temperature":  { color: '#3498db', dash: [6, 3], yAxis: 'left' },
+           "Probe 2 Temperature":         { color: '#2ecc71', dash: []    , yAxis: 'left' },
+           "Probe 2 Target Temperature":  { color: '#2ecc71', dash: [6, 3], yAxis: 'left' },
+           "Probe 3 Temperature":         { color: '#f39c12', dash: []    , yAxis: 'left' },
+           "Probe 3 Target Temperature":  { color: '#f39c12', dash: [6, 3], yAxis: 'left' },
+           "Probe 4 Temperature":         { color: '#1abc9c', dash: []    , yAxis: 'left' },
+           "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left' }
+        }
+      });
+      timePlot.clear();
+      timePlot.resize();
+
       await updateState();
       await updateConfig();
       setInterval(updateState, 5000);
@@ -512,6 +579,11 @@
   <header>
     <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
   </header>
+
+  <div class="grid chart-card">
+    <canvas id="chart"></canvas>
+  </div>
+
 
   <header><h2>Status</h2></header>
   <div class="grid">
