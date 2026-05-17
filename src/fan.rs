@@ -11,7 +11,7 @@ use esp_hal::time::Rate as HalRate;
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
-use crate::device_state;
+use crate::{device_config, device_state};
 use crate::lid_switch::LidState;
 
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
@@ -68,7 +68,8 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
         }
 
         if let (Some(set_temp), Some(current_temp)) = (device_state.set_temp, device_state.current_temp) &&
-           (device_state.lid_state == LidState::Closed) {
+           ((device_state.lid_state == LidState::Closed) ||
+            (device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().lid_switch_enable == false)) {
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;
             error_accum = (error_accum + error).clamp(-INTEGRAL_LIMIT, INTEGRAL_LIMIT);

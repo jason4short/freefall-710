@@ -40,6 +40,7 @@ pub struct ApiDeviceConfig {
     pub gain_i: f32,
     pub gain_d: f32,
     pub integral_limit: f32,
+    pub lid_switch_enable: bool,
     pub wifi_config: Option<ApiWifiConfig>,
 }
 
@@ -153,6 +154,7 @@ fn build_config_response(config: &DeviceConfig) -> ApiDeviceConfig {
         gain_i: config.gain_i,
         gain_d: config.gain_d,
         integral_limit: config.integral_limit,
+        lid_switch_enable: config.lid_switch_enable,
         wifi_config: config.wifi_config.map(|wifi| ApiWifiConfig {
             ssid: String::from(wifi.ssid.as_str()),
             password: wifi.password.into(),
@@ -265,6 +267,7 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
         gain_i: config.gain_i,
         gain_d: config.gain_d,
         integral_limit: config.integral_limit,
+        lid_switch_enable: config.lid_switch_enable,
         wifi_config: wifi_config
     }).await;
 

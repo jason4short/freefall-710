@@ -50,6 +50,7 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 1.25rem 1.5rem;
+      align-self: start;
     }
     .card-label {
       font-size: .7rem;
@@ -77,8 +78,16 @@
       background: #0d1117;
       border: 1px solid var(--border);
       border-radius: 6px 0 0 6px;
-      text-align: right;
       font-family: inherit;
+    }
+    .card-value input:disabled {
+      color: var(--muted);
+    }
+    .config-input {
+      font-size: 1rem !important;
+    }
+    .config-input input[type="password"] {
+      font-size: 1rem !important;
     }
     input[type="number"]::-webkit-outer-spin-button,
     input[type="number"]::-webkit-inner-spin-button {
@@ -88,6 +97,7 @@
     input[type="number"] {
       -moz-appearance: textfield;
       appearance: textfield;
+      text-align: right;
     }
     .input-spinner {
       display: flex;
@@ -99,6 +109,7 @@
       border-radius: 0 6px 6px 0;
       overflow: hidden;
     }
+    #togglePasswordBtn,
     .input-spinner button {
       flex: 1;
       width: 2.4rem;
@@ -108,12 +119,15 @@
       border-bottom: 1px solid var(--border);
       color: var(--text);
       cursor: pointer;
-      font-size: 1.2rem;
       font-weight: bold;
       transition: background 0.2s;
       display: flex;
       align-items: center;
       justify-content: center;
+    }
+    #togglePasswordBtn {
+      border-radius: 0 6px 6px 0;
+      flex: none
     }
     .input-spinner button:last-child {
       border-bottom: none;
@@ -147,14 +161,16 @@
     }
     .card-value .alarm { color: var(--red); }
     .card-unit  { font-size: .9rem; color: var(--muted); margin-left: .3rem; }
-    .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .5rem; }
+    .card-sub   { font-size: .78rem; color: var(--muted); margin-top: .5rem;}
+    .card-value + .card-sub { margin-bottom: 1rem; }
     .control-row {
       display: flex;
       gap: .5rem;
       margin-top: 0.5rem;
       align-items: center;
     }
-    .control-row button {
+    .control-row button,
+    .grid > button {
       flex: 1;
       background: var(--accent);
       border: none;
@@ -171,7 +187,7 @@
       color: var(--muted);
       margin-bottom: .25rem;
     }
-    .power-state-label {
+    .toggle-label {
       font-size: 2.2rem;
       font-weight: 700;
       color: var(--green);
@@ -231,13 +247,6 @@
       transform: scale(1.1);
       margin-right: .5rem;
     }
-    .toggle-label {
-      display: inline-flex;
-      align-items: center;
-      gap: .4rem;
-      color: var(--muted);
-      font-size: .8rem;
-    }
     .global-status-bar {
       position: fixed;
       bottom: 0;
@@ -271,6 +280,7 @@
   <script>
     let statusData = null;
     let controlData = null;
+    let configData = null;
     const apiBase = 'http://grill.lan/api';
     const INPUT_TIMEOUT_MS = 30000; // 30 seconds
     const inputModificationTimes = {}; // Track when each input was last modified
@@ -318,16 +328,16 @@
       return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
     }
 
-    function parseNumberOrNull(value) {
+    function parseNumberOr(value, defaultValue = null) {
       if (value === null || value === undefined) {
-        return null;
+        return defaultValue;
       }
       const trimmed = String(value).trim();
       if (trimmed === '') {
-        return null;
+        return defaultValue;
       }
       const parsed = Number(trimmed);
-      return Number.isFinite(parsed) ? parsed : null;
+      return Number.isFinite(parsed) ? parsed : defaultValue;
     }
 
     function fahrenheitToCelsius(value) {
@@ -408,7 +418,7 @@
     }
 
     async function applySetTemp() {
-      const setTempValue = parseNumberOrNull(document.getElementById('setTempInput').value);
+      const setTempValue = parseNumberOr(document.getElementById('setTempInput').value);
       if (setTempValue === null) {
         showGlobalStatus('Invalid value.', 'error');
         return;
@@ -431,8 +441,8 @@
     }
 
     async function applyTimer() {
-      const hours = parseNumberOrNull(document.getElementById('timerHours').value) || 0;
-      const minutes = parseNumberOrNull(document.getElementById('timerMinutes').value) || 0;
+      const hours = parseNumberOr(document.getElementById('timerHours').value) || 0;
+      const minutes = parseNumberOr(document.getElementById('timerMinutes').value) || 0;
       if (hours < 0 || minutes < 0 || minutes >= 60) {
         showGlobalStatus('Invalid time. Hours and minutes must be non-negative, minutes < 60.', 'error');
         return;
@@ -456,7 +466,7 @@
     }
 
     async function applyProbe(index) {
-      const probeValue = parseNumberOrNull(document.getElementById(`probe${index}Input`).value);
+      const probeValue = parseNumberOr(document.getElementById(`probe${index}Input`).value);
       if (probeValue === null) {
         showGlobalStatus('Invalid value.', 'error');
         return;
@@ -501,70 +511,96 @@
       }
     }
 
-    async function updateControl() {
+    function setLidSwitchMode(checked) {
+      let toggle = document.getElementById('configLidSwitchEnable');
+      toggle.checked = checked;
+      document.getElementById('configLidSwitchEnableState').textContent = checked ? 'ON' : 'OFF';
+    }
+
+
+    function setWifiMode(checked) {
+      let toggle = document.getElementById('configWiFiMode');
+      toggle.checked = checked;
+      document.getElementById('configWiFiModeState').textContent = checked ? 'Station' : 'Access Point';
+      document.getElementById('configWiFiSSID').disabled = !checked;
+      document.getElementById('configWiFiPassword').disabled = !checked;
+      if (checked) {
+        document.getElementById('configWiFiSSID').value = configData.wifi_config?.ssid || "";
+        document.getElementById('configWiFiPassword').value = configData.wifi_config?.password || "";
+      } else {
+        document.getElementById('configWiFiSSID').value = "";
+        document.getElementById('configWiFiPassword').value = "";
+      }
+    }
+
+    function togglePasswordVisibility() {
+      const input = document.getElementById('configWiFiPassword');
+      const btn = document.getElementById('togglePasswordBtn');
+      if (input.type === 'password') {
+        input.type = 'text';
+      } else {
+        input.type = 'password';
+      }
+    }
+
+    async function saveConfig() {
       try {
         const payload = {};
-        const powerOn = document.getElementById('powerToggle').checked;
-        if (controlData && powerOn !== !!controlData.power_on) {
-          payload.power_on = powerOn;
+        payload.gain_p = parseNumberOr(document.getElementById('configPIDGainP').value, 0.0);
+        payload.gain_i = parseNumberOr(document.getElementById('configPIDGainI').value, 0.0);
+        payload.gain_d = parseNumberOr(document.getElementById('configPIDGainD').value, 0.0);
+        payload.integral_limit = parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0);
+        payload.lid_switch_enable = document.getElementById('configLidSwitchEnable').checked;
+        if (!document.getElementById('configWiFiMode').checked) {
+          payload.wifi_config = null;
         }
-
-        const disableSetTemp = document.getElementById('disableSetTemp').checked;
-        const setTempValue = parseNumberOrNull(document.getElementById('setTempInput').value);
-        if (disableSetTemp) {
-          payload.set_temp_c = null;
-        } else if (setTempValue !== null) {
-          payload.set_temp_c = fahrenheitToCelsius(setTempValue);
+        else if (document.getElementById('configWiFiSSID').value.trim() == '') {
+          throw new Error("Invalid WiFi SSID.")
         }
-
-        const disableTimer = document.getElementById('disableTimer').checked;
-        const timerValueMinutes = parseNumberOrNull(document.getElementById('timerInput').value);
-        if (disableTimer) {
-          payload.timer_duration_s = null;
-        } else if (timerValueMinutes !== null) {
-          payload.timer_duration_s = Math.round(timerValueMinutes * 60);
+        else if (document.getElementById('configWiFiPassword').value.trim() == '') {
+          throw new Error("Invalid WiFi Password.")
+        } else {
+          payload.wifi_config = {
+            ssid: document.getElementById('configWiFiSSID').value,
+            password: document.getElementById('configWiFiPassword').value
+          };
         }
-
-        const probePayload = {};
-        for (let i = 0; i < 4; i++) {
-          const disableProbe = document.getElementById(`disableProbe${i}`).checked;
-          const probeValue = parseNumberOrNull(document.getElementById(`probe${i}Input`).value);
-          if (disableProbe) {
-            probePayload[i] = null;
-          } else if (probeValue !== null) {
-            probePayload[i] = fahrenheitToCelsius(probeValue);
-          }
-        }
-
-        if (Object.keys(probePayload).length > 0) {
-          payload.probe_set_temp_c = probePayload;
-        }
-
-        if (Object.keys(payload).length === 0) {
-          document.getElementById('controlStatus').textContent = 'No control changes selected.';
-          return;
-        }
-
-        const response = await fetch(`${apiBase}/control`, {
+        const response = await fetch(`${apiBase}/config`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
 
         if (!response.ok) {
-          throw new Error(`Control update failed: ${response.status}`);
+          throw new Error(`${response.status}`);
         }
 
-        document.getElementById('controlStatus').textContent = 'Control update sent successfully.';
-        await updateState();
+        showGlobalStatus('Config updated successfully.', 'success');
+        await updateConfig();
       } catch (e) {
-        console.error('Failed to update control:', e);
-        document.getElementById('controlStatus').textContent = 'Failed to update control. See console for details.';
+        console.error('Failed to update config:', e);
+        showGlobalStatus('Update failed:' + e, 'error');
+      }
+    }
+
+    async function updateConfig() {
+      try {
+        configData = await fetch(`${apiBase}/config`).then(response => response.json());
+
+        document.getElementById('configPIDGainP').value = configData.gain_p.toFixed(1);
+        document.getElementById('configPIDGainI').value = configData.gain_i.toFixed(1);
+        document.getElementById('configPIDGainD').value = configData.gain_d.toFixed(1);
+        document.getElementById('configPIDIntegralLimit').value = configData.integral_limit.toFixed(1);
+        setLidSwitchMode(!!configData.lid_switch_enable);
+        setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
+      } catch (e) {
+        showGlobalStatus('Failed to fetch config:' + e, 'error');
       }
     }
 
     async function init() {
       await updateState();
+      await updateConfig();
       setInterval(updateState, 5000);
 
       // Add modification tracking to all input fields
@@ -595,7 +631,7 @@
           <input type="checkbox" id="powerToggle" onclick="togglePower()">
           <label for="powerToggle" class="toggle-slider"></label>
         </div>
-        <span id="powerState" class="power-state-label">OFF</span>
+        <span id="powerState" class="toggle-label">OFF</span>
       </div>
       <div class="card-sub">Power state</div>
     </div>
@@ -775,6 +811,89 @@
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
 
+  </div>
+
+  <header><h2>Configuration</h2></header>
+  <div class="grid">
+    <div class="card">
+      <div class="card-label">&#x1F5D8; PID Loop Configuration</div>
+      <div class="card-value">
+        <div  style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
+          <input id="configPIDGainP" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+          <div class="input-spinner">
+            <button type="button" onclick="document.getElementById('configPIDGainP').stepUp();">+</button>
+            <button type="button" onclick="document.getElementById('configPIDGainP').stepDown();">−</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-sub">Proportional Gain</div>
+
+      <div class="card-value">
+        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
+          <input id="configPIDGainI" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+          <div class="input-spinner">
+            <button type="button" onclick="document.getElementById('configPIDGainI').stepUp();">+</button>
+            <button type="button" onclick="document.getElementById('configPIDGainI').stepDown();">−</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-sub">Integral Gain</div>
+      <div class="card-value">
+        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
+          <input id="configPIDGainD" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+          <div class="input-spinner">
+            <button type="button" onclick="document.getElementById('configPIDGainD').stepUp();">+</button>
+            <button type="button" onclick="document.getElementById('configPIDGainD').stepDown();">−</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-sub">Derivative Gain</div>
+      <div class="card-value">
+        <div style="display: flex; gap: 0; flex: 1; min-width: 0; align-items: stretch;">
+          <input id="configPIDIntegralLimit" type="number" placeholder="--" step="0.1" class="config-input" style="flex: 1; min-width: 0;">
+          <div class="input-spinner">
+            <button type="button" onclick="document.getElementById('configPIDGainD').stepUp();">+</button>
+            <button type="button" onclick="document.getElementById('configPIDGainD').stepDown();">−</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-sub">Integral Gain</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
+      <div class="card-value">
+        <div class="toggle-switch">
+          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(event.srcElement.checked)">
+          <label for="configLidSwitchEnable" class="toggle-slider"></label>
+        </div>
+        <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
+      </div>
+      <div class="card-sub">Enable Lid Switch</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F6DC; WiFi Configuration </div>
+      <div class="card-value">
+          <div class="toggle-switch">
+            <input type="checkbox" id="configWiFiMode" class="config-input" onclick="setWifiMode(event.srcElement.checked)">
+            <label for="configWiFiMode" class="toggle-slider"></label>
+          </div>
+          <span id="configWiFiModeState" class="toggle-label config-input">Access Point</span>
+      </div>
+      <div class="card-sub">Wifi Mode</div>
+      <div class="card-value">
+        <input id="configWiFiSSID" type="text" disabled class="config-input" style="flex: 1; min-width: 0;" min="0">
+      </div>
+      <div class="card-sub">Network SSID</div>
+
+      <div class="card-value" style="gap: 0; align-items: stretch;">
+        <input id="configWiFiPassword" type="password" disabled class="config-input" style="flex: 1; min-width: 0;" min="0">
+          <button type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()">&#x1F441;</button>
+      </div>
+      <div class="card-sub">Network Password</div>
+    </div>
+    <button type="button" style="grid-column: 1/-1" onclick="saveConfig()">Save</button>
   </div>
 
 

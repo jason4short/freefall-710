@@ -58,6 +58,7 @@ pub struct DeviceConfig {
     pub gain_i: f32,
     pub gain_d: f32,
     pub integral_limit: f32,
+    pub lid_switch_enable: bool,
     pub wifi_config: Option<WifiConfig>,
 }
 
@@ -68,6 +69,7 @@ impl DeviceConfig {
             gain_i: 0.5,
             gain_d: 1.0,
             integral_limit: 100.0,
+            lid_switch_enable: true,
             wifi_config: Some(WifiConfig {
                 ssid: env!("DEFAULT_SSID").into(),
                 password: env!("DEFAULT_PASSWORD").try_into().unwrap(),
