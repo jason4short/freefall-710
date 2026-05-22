@@ -10,6 +10,7 @@ use esp_hal::{
 use esp32::spi2::RegisterBlock;
 use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use heapless::Vec;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -145,18 +146,45 @@ impl<'d> Thermocouple<'d> {
     }
 
     fn value_to_degrees_c(value: i32, cold_temp: f32) -> f32 {
-        ((value as f32) * 0.0025) + cold_temp
+        // The value of 256.0537 comes from reverse engineered firmware. It's the LSB/deci-degree F thermocouple sensitivity.
+        // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
+        let uncorrected_temp_c = (value as f32 / (256.0537 * 9.0 / (5.0 * 10.0))) + cold_temp;
+
+        // The reverse engineered firmware applies a piecewise linear correction function
+        match uncorrected_temp_c {
+            u if u < 10.0   => u,
+            u if u < 107.0  => u + (16.667 * (u - 10.0)) / (107.0 - 10.0),
+            u if u < 204.0  => u + 16.667,
+            u if u < 316.0  => u + 16.667 + ((22.778 - 16.667) * (u - 204.0)) / (316.0 - 204.0),
+            u if u >= 316.0 => u + 22.778,
+            _ => uncorrected_temp_c
+        }
     }
 }
 
 #[embassy_executor::task]
 pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     let mut is_first = true;
+    let mut samples = Vec::<i32, 10>::new();
     loop {
-        let result = thermo.read_sample(is_first).await;
-        THERMOCOUPLE_VALUE.signal(result.map(|val|
-            Thermocouple::value_to_degrees_c(val, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()))
-        ));
+        match thermo.read_sample(is_first).await {
+            Some(sample) => { _ = samples.push(sample); },
+            None => { 
+                if !samples.is_empty() {
+                    THERMOCOUPLE_VALUE.signal(None);
+                    samples.clear();
+                }
+            }
+        };
+
+        if samples.is_full() {
+            let (min, max, sum) = samples.iter().fold((i32::MAX, i32::MIN, 0i64), |(min, max, sum), &v| {
+                (min.min(v), max.max(v), sum + v as i64)
+            });
+            let avg = ((sum - min as i64 - max as i64) / (samples.len() as i64 - 2)) as i32;
+            THERMOCOUPLE_VALUE.signal(Some(Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()))));
+            samples.clear();
+        }
         is_first = false;
     }
 }

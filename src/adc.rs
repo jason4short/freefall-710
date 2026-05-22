@@ -6,6 +6,7 @@ use embassy_sync::channel::Channel;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Instant;
 use esp_hal::{gpio::AnyPin, uart, uart::AnyUart};
+use heapless::Vec;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -64,8 +65,8 @@ impl From<ButtonState> for Option<Button> {
 #[derive(Debug, Clone)]
 struct ADCData {
     button_state: ButtonState,
-    board_temp: f32,
-    probe_temp: [Option<f32>; 4]
+    board_temp: u16,
+    probe_temp: [Option<u16>; 4]
 }
 
 fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
@@ -96,17 +97,13 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         0..594 => ButtonState::Connect,
     };
 
-    // Calculate temperatures
-    let board_temp = thermistor::adc_to_degrees_c(channel_values[5], thermistor::ThermistorType::BoardNTC);
-    let mut probe_temp: [Option<f32>; 4] = [None; 4];
-    for (idx, val) in channel_values[1..5].iter().enumerate() {
-        probe_temp[idx] = match val {
-            0xff0..=0xfff => None,
-            v => Some(thermistor::adc_to_degrees_c(*v, thermistor::ThermistorType::Probe))
-        }
-    }
+    let probe_samples: [u16; 4] = channel_values[1..5].try_into().unwrap();
 
-    Some(ADCData { button_state, board_temp, probe_temp })
+    Some(ADCData {
+        button_state,
+        board_temp: channel_values[5],
+        probe_temp: probe_samples.map(|v| if v >= 0xff0 { None } else { Some(v) })
+    })
 }
 
 #[embassy_executor::task]
@@ -114,11 +111,16 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
     let mut adc_mesg_raw = [0u8; 16];
     let mut buf_pos: usize = 0;
 
+    // Button state tracking
     let mut prev_button_state = ButtonState::None;
     let mut last_button_change = Instant::now();
     let mut button_timeout = false;
 
     let button_sender = BUTTON_CHANNEL.sender();
+
+    // Thermistor sample buffers
+    let mut board_temp_samples = Vec::<u16, 10>::new();
+    let mut probe_temp_samples  = Vec::<[Option<u16>; 4], 10>::new();
 
     let mut adc_uart = uart::UartRx::new(uart_periph, uart::Config::default()
         .with_baudrate(9600)
@@ -169,11 +171,42 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     button_timeout = false;
                                 }
 
-                                // Update board NTC temperature
-                                BOARD_TEMP.lock(|temp| temp.replace(parsed_data.board_temp));
+                                // Push the latest board NTC sample into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
+                                _ = board_temp_samples.push(parsed_data.board_temp);
+                                if board_temp_samples.is_full() {
+                                    let (min, max, sum) = board_temp_samples.iter().fold((u16::MAX, 0u16, 0u32), |(min, max, sum), &v| {
+                                        (min.min(v), max.max(v), sum + v as u32)
+                                    });
+                                    let avg = ((sum - min as u32 - max as u32) / (board_temp_samples.len() as u32 - 2)) as u16;
+                                    BOARD_TEMP.lock(|temp| temp.replace(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::BoardNTC)));
+                                    board_temp_samples.clear();
+                                }
 
-                                // Send new probe temperatures
-                                PROBE_TEMPS.signal(parsed_data.probe_temp);
+                                // Push the latest probe samples into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
+                                // To simplify the signaling to other components, all four channels are accumulated together
+                                _ = probe_temp_samples.push(parsed_data.probe_temp);
+                                if probe_temp_samples.is_full() {
+                                    let res = probe_temp_samples.iter().fold([(u16::MAX, 0u16, Some(0u32)); 4], |mut acc, &v| {
+                                        for probe in 0..4 {
+                                            acc[probe] = match (v[probe], acc[probe]) {
+                                                (Some(val), (min, max, Some(sum))) => (min.min(val), max.max(val), Some(sum + val as u32)),
+                                                (_ , (min, max, _)) => (min, max, None)
+                                            }
+                                        }
+                                        acc
+                                    });
+
+                                    let probe_temps_c = res.map(|(min, max, sum)| {
+                                        if let Some(sum) = sum {
+                                            let avg = ((sum - min as u32 - max as u32) / (probe_temp_samples.len() as u32 - 2)) as u16;
+                                            Some(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::Probe))
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                    PROBE_TEMPS.signal(probe_temps_c);
+                                    probe_temp_samples.clear();
+                                }
                             }
                         }
                     }

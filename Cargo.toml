@@ -67,6 +67,7 @@ static_cell      = "2.1.1"
 libm = "0.2.16"
 picoserve = { version = "0.18.0", features = ["json", "embassy"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+heapless = "0.9.3"
 
 [profile.dev.package.esp-storage]
 opt-level = 3

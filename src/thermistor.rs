@@ -20,10 +20,10 @@ pub fn degrees_f_to_c(f: f32) -> f32 {
 pub fn adc_to_degrees_c(adc_val: u16, therm_type: ThermistorType) -> f32 {
     match therm_type {
         ThermistorType::BoardNTC => {
-            resistance_to_c(adc_to_resistance(adc_val, 10000.0), 3230.0, 25.0, 10000.0)
+            resistance_to_c(adc_to_resistance(adc_val, 10000.0), 4104.0, 25.0, 10000.0)
         },
         ThermistorType::Probe => {
-            resistance_to_c(adc_to_resistance(adc_val, 47000.0), 4079.0, -13.33, 1592000.0)
+            resistance_to_c(adc_to_resistance(adc_val, 47000.0), 4331.0, -13.33, 1592000.0)
         }
     }
 }
