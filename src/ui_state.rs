@@ -54,7 +54,7 @@ impl UIIdleState {
                     UIIdleState::Temp
                 },
                 UIIdleState::Temp => {
-                    if let Some(first_enabled_probe) = device_state.meat_probe_temp.iter().position(|p| p.is_some()) {
+                    if let Some(first_enabled_probe) = device_state.probe_temp.iter().position(|p| p.is_some()) {
                         UIIdleState::MPTemp(first_enabled_probe as u8)
                     } else if device_state.timer.is_some() {
                         UIIdleState::Timer
@@ -63,7 +63,7 @@ impl UIIdleState {
                     }
                 },
                 UIIdleState::MPTemp(probe) => {
-                    if let Some(next_enabled_probe_offset) = device_state.meat_probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
+                    if let Some(next_enabled_probe_offset) = device_state.probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
                         UIIdleState::MPTemp(next_enabled_probe_offset as u8 + probe + 1)
                     } else if device_state.timer.is_some() {
                         UIIdleState::Timer
@@ -74,7 +74,7 @@ impl UIIdleState {
             },
             EncoderEventType::Down => match self {
                 UIIdleState::Timer => {
-                    if let Some(last_enabled_probe_offset) = device_state.meat_probe_temp.iter().rev().position(|p| p.is_some()) {
+                    if let Some(last_enabled_probe_offset) = device_state.probe_temp.iter().rev().position(|p| p.is_some()) {
                         UIIdleState::MPTemp(3 - last_enabled_probe_offset as u8)
                     } else {
                         UIIdleState::Temp
@@ -83,14 +83,14 @@ impl UIIdleState {
                 UIIdleState::Temp => {
                     if device_state.timer.is_some() {
                         UIIdleState::Timer
-                    } else if let Some(last_enabled_probe_offset) = device_state.meat_probe_temp.iter().rev().position(|p| p.is_some()) {
+                    } else if let Some(last_enabled_probe_offset) = device_state.probe_temp.iter().rev().position(|p| p.is_some()) {
                         UIIdleState::MPTemp(3 - last_enabled_probe_offset as u8)
                     } else {
                         UIIdleState::Temp
                     }
                 },
                 UIIdleState::MPTemp(probe) => {
-                    if let Some(next_enabled_probe_offset) = device_state.meat_probe_temp[0..probe as usize].iter().rev().position(|p| p.is_some()) {
+                    if let Some(next_enabled_probe_offset) = device_state.probe_temp[0..probe as usize].iter().rev().position(|p| p.is_some()) {
                         UIIdleState::MPTemp(probe - next_enabled_probe_offset as u8 - 1)
                     } else {
                         UIIdleState::Temp
@@ -177,8 +177,8 @@ impl <'a> UIState<'a> {
                         }
                     },
                     UIIdleState::MPTemp(probe) => {
-                        disp.set_meat_probe(probe, lcd::SegmentState::On);
-                        match self.device_state.meat_probe_temp[probe as usize] {
+                        disp.set_probe(probe, lcd::SegmentState::On);
+                        match self.device_state.probe_temp[probe as usize] {
                             Some(temp) => disp.set_characters_number(thermistor::degrees_c_to_f(temp) as u16, false, [false; 4]),
                             None => disp.set_characters(['E', 'R', 'R', '1'], [true; 4])
                         };
@@ -196,7 +196,7 @@ impl <'a> UIState<'a> {
                         false, lcd::SegmentState::Blink, [false; 4]);
                 },
                 UIOnState::SetMPTemp(probe) => {
-                    disp.set_meat_probe(probe, lcd::SegmentState::Blink);
+                    disp.set_probe(probe, lcd::SegmentState::Blink);
                     disp.set_characters_number(self.set_mp_cur, false, [false; 4]);
                 }
             }
@@ -206,7 +206,7 @@ impl <'a> UIState<'a> {
             }
             for (probe, &probe_alarm) in self.probe_alarm_active.iter().enumerate() {
                 if probe_alarm {
-                    disp.set_meat_probe(probe as u8, lcd::SegmentState::BlinkFast);
+                    disp.set_probe(probe as u8, lcd::SegmentState::BlinkFast);
                 }
             }
         }
@@ -315,12 +315,12 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     } else {
                         250
                     }
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::MeatProbe) {
-                    if let Some(first_enabled_probe) = state.device_state.meat_probe_temp.iter().position(|p| p.is_some()) {
+                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Probe) {
+                    if let Some(first_enabled_probe) = state.device_state.probe_temp.iter().position(|p| p.is_some()) {
                         state.on_state = UIOnState::SetMPTemp(first_enabled_probe as u8);
-                        if let Some(set_temp) = state.device_state.meat_probe_set_temp[first_enabled_probe] {
+                        if let Some(set_temp) = state.device_state.probe_set_temp[first_enabled_probe] {
                             state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
-                        } else if let Some(cur_temp) = state.device_state.meat_probe_temp[first_enabled_probe] {
+                        } else if let Some(cur_temp) = state.device_state.probe_temp[first_enabled_probe] {
                             state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
                         } else {
                             state.set_mp_cur = 100;
@@ -340,7 +340,7 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 let alarm_active = state.probe_alarm_active.iter().any(|&a| a) || state.timer_alarm_active;
                 let mut new_alarm_active = false;
                 let mut new_probe_alarm_active = [false; 4];
-                for (i, (set_temp, cur_temp)) in new_state.meat_probe_set_temp.iter().zip(new_state.meat_probe_temp.iter()).enumerate().rev() {
+                for (i, (set_temp, cur_temp)) in new_state.probe_set_temp.iter().zip(new_state.probe_temp.iter()).enumerate().rev() {
                     new_probe_alarm_active[i] = if let (Some(set), Some(cur)) = (set_temp, cur_temp) && cur >= set {
                         state.idle_state = UIIdleState::MPTemp(i as u8);
                         new_alarm_active |= true;
@@ -364,7 +364,7 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 state.probe_alarm_active = new_probe_alarm_active;
 
                 if let UIIdleState::MPTemp(probe) = state.idle_state {
-                    if state.device_state.meat_probe_temp[probe as usize].is_none() {
+                    if state.device_state.probe_temp[probe as usize].is_none() {
                         state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
                     }
                 }
@@ -506,12 +506,12 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
                     state.device_state_update_sender.send(UIDeviceStateUpdate::SetProbeTemp(probe, None)).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::MeatProbe) {
-                    if let Some(next_enabled_probe_offset) = state.device_state.meat_probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
+                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Probe) {
+                    if let Some(next_enabled_probe_offset) = state.device_state.probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
                         state.on_state = UIOnState::SetMPTemp(next_enabled_probe_offset as u8 + probe + 1);
-                        if let Some(set_temp) = state.device_state.meat_probe_set_temp[next_enabled_probe_offset + probe as usize + 1] {
+                        if let Some(set_temp) = state.device_state.probe_set_temp[next_enabled_probe_offset + probe as usize + 1] {
                             state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
-                        } else if let Some(cur_temp) = state.device_state.meat_probe_temp[next_enabled_probe_offset + probe as usize + 1] {
+                        } else if let Some(cur_temp) = state.device_state.probe_temp[next_enabled_probe_offset + probe as usize + 1] {
                             state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
                         } else {
                             state.set_mp_cur = 100;

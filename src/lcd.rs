@@ -32,7 +32,7 @@ pub struct DisplayState {
     pub reload: SegmentState,
     pub time: SegmentState,
     pub temp: SegmentState,
-    pub meat_probe: [SegmentState; 4],
+    pub probe: [SegmentState; 4],
 }
 
 impl SegmentState {
@@ -59,7 +59,7 @@ impl DisplayState {
             reload: SegmentState::Off,
             time: SegmentState::Off,
             temp: SegmentState::Off,
-            meat_probe: [SegmentState::Off; 4],
+            probe: [SegmentState::Off; 4],
         }
     }
 
@@ -134,7 +134,7 @@ impl DisplayState {
             Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::TEMP as usize]);
         }
 
-        for (i, &en) in self.meat_probe.iter().enumerate() {
+        for (i, &en) in self.probe.iter().enumerate() {
             if en.is_on(blink_on, blink_fast_on) {
                 Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::MP1 as usize + i]);
             }
@@ -226,9 +226,9 @@ impl DisplayState {
         self.temp = state;
     }
 
-    pub fn set_meat_probe(&mut self, index: u8, state: SegmentState) {
-        if (index as usize) < self.meat_probe.len() {
-            self.meat_probe[index as usize] = state;
+    pub fn set_probe(&mut self, index: u8, state: SegmentState) {
+        if (index as usize) < self.probe.len() {
+            self.probe[index as usize] = state;
         }
     }
 }

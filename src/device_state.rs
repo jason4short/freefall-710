@@ -14,11 +14,11 @@ pub struct DeviceState {
     pub power_on: bool,
     pub set_temp: Option<f32>,
     pub timer: Option<(Duration, Instant)>,
-    pub meat_probe_set_temp: [Option<f32>; 4],
+    pub probe_set_temp: [Option<f32>; 4],
     pub lid_state: lid_switch::LidState,
 
     pub current_temp: Option<f32>,
-    pub meat_probe_temp: [Option<f32>; 4],
+    pub probe_temp: [Option<f32>; 4],
     pub fan_speed: u8,
 }
 
@@ -28,10 +28,10 @@ impl DeviceState {
             power_on: false,
             set_temp: None,
             timer: None,
-            meat_probe_set_temp: [None; 4],
+            probe_set_temp: [None; 4],
             lid_state: lid_switch::LidState::Closed,
             current_temp: None,
-            meat_probe_temp: [None; 4],
+            probe_temp: [None; 4],
             fan_speed: 0
         }
     }
@@ -47,7 +47,7 @@ pub async fn device_state_task() {
     loop {
         let event = select6(
             thermocouple::THERMOCOUPLE_VALUE.wait(),
-            adc::MEAT_PROBE_TEMPS.wait(),
+            adc::PROBE_TEMPS.wait(),
             lid_switch::LID_STATE_SIGNAL.wait(),
             fan::FAN_DUT_STATE_UPDATE.wait(),
             ui_state_update.receive(),
@@ -60,9 +60,9 @@ pub async fn device_state_task() {
             },
             Either6::Second(probe_temps) => {
                 for (probe, temp) in probe_temps.iter().enumerate() {
-                    state.meat_probe_temp[probe] = *temp;
+                    state.probe_temp[probe] = *temp;
                     if temp.is_none() {
-                        state.meat_probe_set_temp[probe] = None;
+                        state.probe_set_temp[probe] = None;
                     }
                 }
             },
@@ -77,7 +77,7 @@ pub async fn device_state_task() {
                     state.power_on = on;
                     state.set_temp = None;
                     state.timer = None;
-                    state.meat_probe_set_temp = [None; 4];
+                    state.probe_set_temp = [None; 4];
                 },
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
@@ -86,7 +86,7 @@ pub async fn device_state_task() {
                     state.timer = dur.map(|d| (d, Instant::now()));
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.meat_probe_set_temp[probe as usize] = temp
+                    state.probe_set_temp[probe as usize] = temp
                 },
             },
             Either6::Sixth(update) => match update {
@@ -94,7 +94,7 @@ pub async fn device_state_task() {
                     state.power_on = on;
                     state.set_temp = None;
                     state.timer = None;
-                    state.meat_probe_set_temp = [None; 4];
+                    state.probe_set_temp = [None; 4];
                 },
                 server::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
@@ -103,7 +103,7 @@ pub async fn device_state_task() {
                     state.timer = dur.map(|d| (d, Instant::now()));
                 },
                 server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.meat_probe_set_temp[probe as usize] = temp
+                    state.probe_set_temp[probe as usize] = temp
                 },
             }
         }

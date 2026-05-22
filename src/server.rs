@@ -134,7 +134,7 @@ fn build_status_response(state: &DeviceState) -> ApiStatusResponse {
         current_temp_c: state.current_temp,
         fan_speed_pct: state.fan_speed,
         timer_remaining_s: timer_remaining,
-        probe_temp_c: state.meat_probe_temp,
+        probe_temp_c: state.probe_temp,
         power_on: state.power_on,
         lid_open: state.lid_state == LidState::Open,
     }
@@ -144,7 +144,7 @@ fn build_control_response(state: &DeviceState) -> ApiControlResponse {
     ApiControlResponse {
         set_temp_c: state.set_temp,
         timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
-        probe_set_temp_c: state.meat_probe_set_temp
+        probe_set_temp_c: state.probe_set_temp
     }
 }
 

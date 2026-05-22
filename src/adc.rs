@@ -15,7 +15,7 @@ use crate::thermistor;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Button {
     Timer,
-    MeatProbe,
+    Probe,
     Temp,
     Enter,
     Connect
@@ -36,13 +36,13 @@ pub struct ButtonEvent {
 
 pub static BUTTON_CHANNEL : Channel<CriticalSectionRawMutex, ButtonEvent, 4> = Channel::new();
 pub static BOARD_TEMP : Mutex<CriticalSectionRawMutex, RefCell<f32>> = Mutex::new(RefCell::new(75.0));
-pub static MEAT_PROBE_TEMPS : Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
+pub static PROBE_TEMPS : Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ButtonState {
     None,
     Timer,
-    MeatProbe,
+    Probe,
     Temp,
     Enter,
     Connect
@@ -53,7 +53,7 @@ impl From<ButtonState> for Option<Button> {
         match state {
             ButtonState::None => Option::None,
             ButtonState::Timer => Some(Button::Timer),
-            ButtonState::MeatProbe => Some(Button::MeatProbe),
+            ButtonState::Probe => Some(Button::Probe),
             ButtonState::Temp => Some(Button::Temp),
             ButtonState::Enter => Some(Button::Enter),
             ButtonState::Connect => Some(Button::Connect)
@@ -65,7 +65,7 @@ impl From<ButtonState> for Option<Button> {
 struct ADCData {
     button_state: ButtonState,
     board_temp: f32,
-    meat_probe_temp: [Option<f32>; 4]
+    probe_temp: [Option<f32>; 4]
 }
 
 fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
@@ -90,7 +90,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     let button_state = match channel_values[0] {
         3951.. => ButtonState::None,
         3432..3951 => ButtonState::Timer,
-        2355..3432 => ButtonState::MeatProbe,
+        2355..3432 => ButtonState::Probe,
         1292..2355 => ButtonState::Temp,
         594..1292 => ButtonState::Enter,
         0..594 => ButtonState::Connect,
@@ -98,15 +98,15 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
 
     // Calculate temperatures
     let board_temp = thermistor::adc_to_degrees_c(channel_values[5], thermistor::ThermistorType::BoardNTC);
-    let mut meat_probe_temp: [Option<f32>; 4] = [None; 4];
+    let mut probe_temp: [Option<f32>; 4] = [None; 4];
     for (idx, val) in channel_values[1..5].iter().enumerate() {
-        meat_probe_temp[idx] = match val {
+        probe_temp[idx] = match val {
             0xff0..=0xfff => None,
-            v => Some(thermistor::adc_to_degrees_c(*v, thermistor::ThermistorType::MeatProbe))
+            v => Some(thermistor::adc_to_degrees_c(*v, thermistor::ThermistorType::Probe))
         }
     }
 
-    Some(ADCData { button_state, board_temp, meat_probe_temp })
+    Some(ADCData { button_state, board_temp, probe_temp })
 }
 
 #[embassy_executor::task]
@@ -172,8 +172,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                 // Update board NTC temperature
                                 BOARD_TEMP.lock(|temp| temp.replace(parsed_data.board_temp));
 
-                                // Send new meat probe temperatures
-                                MEAT_PROBE_TEMPS.signal(parsed_data.meat_probe_temp);
+                                // Send new probe temperatures
+                                PROBE_TEMPS.signal(parsed_data.probe_temp);
                             }
                         }
                     }
