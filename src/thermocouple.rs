@@ -182,7 +182,8 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
                 (min.min(v), max.max(v), sum + v as i64)
             });
             let avg = ((sum - min as i64 - max as i64) / (samples.len() as i64 - 2)) as i32;
-            THERMOCOUPLE_VALUE.signal(Some(Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()))));
+            let grill_temp = Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()));
+            THERMOCOUPLE_VALUE.signal(Some(grill_temp));
             samples.clear();
         }
         is_first = false;
