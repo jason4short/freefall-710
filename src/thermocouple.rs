@@ -146,9 +146,9 @@ impl<'d> Thermocouple<'d> {
     }
 
     fn value_to_degrees_c(value: i32, cold_temp: f32) -> f32 {
-        // The value of 256.0537 comes from reverse engineered firmware. It's the LSB/deci-degree F thermocouple sensitivity.
+        // The value of 0.00390543072717 scaling comes from reverse engineered firmware. The units should be degress F per LSB
         // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
-        let uncorrected_temp_c = (value as f32 / (256.0537 * 9.0 / (5.0 * 10.0))) + cold_temp;
+        let uncorrected_temp_c = (value as f32 * 0.00390543072717 * 5.0 / 9.0) + cold_temp;
 
         // The reverse engineered firmware applies a piecewise linear correction function
         match uncorrected_temp_c {
@@ -165,11 +165,11 @@ impl<'d> Thermocouple<'d> {
 #[embassy_executor::task]
 pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     let mut is_first = true;
-    let mut samples = Vec::<i32, 10>::new();
+    let mut samples = Vec::<i32, 12>::new();
     loop {
         match thermo.read_sample(is_first).await {
             Some(sample) => { _ = samples.push(sample); },
-            None => { 
+            None => {
                 if !samples.is_empty() {
                     THERMOCOUPLE_VALUE.signal(None);
                     samples.clear();

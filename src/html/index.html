@@ -268,13 +268,13 @@
     }
 
   </style>
-  <script src="/src/html/timechart.js"></script>
+  <script src="/timechart.js"></script>
   <script>
     let timePlot = null;
     let statusData = null;
     let controlData = null;
     let configData = null;
-    const apiBase = 'http://grill.lan/api';
+    const apiBase = '/api';
     const INPUT_TIMEOUT_MS = 30000;
     const inputModificationTimes = {};
 
@@ -488,7 +488,7 @@
           integral_limit: parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0),
           lid_switch_enable: document.getElementById('configLidSwitchEnable').checked
         };
-        
+
         if (!document.getElementById('configWiFiMode').checked) {
           payload.wifi_config = null;
         } else if (document.getElementById('configWiFiSSID').value.trim() == '') {
@@ -501,7 +501,7 @@
             password: document.getElementById('configWiFiPassword').value
           };
         }
-        
+
         const response = await fetch(`${apiBase}/config`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
