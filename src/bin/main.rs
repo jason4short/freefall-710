@@ -60,7 +60,6 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(config);
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 98768);
-    esp_alloc::heap_allocator!(size: 36 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_interrupt =
@@ -90,7 +89,6 @@ async fn main(spawner: Spawner) -> ! {
     let mut nvs = nvs_partition_entry.as_embedded_storage(flash);
     device_config::DeviceConfig::initialize(&mut nvs);
 
-
     // Configure network stack
     let (wifi_controller, interfaces) =
         esp_radio::wifi::new(peripherals.WIFI, Default::default())
@@ -106,7 +104,6 @@ async fn main(spawner: Spawner) -> ! {
         seed,
     );
     let net_stack: &'static Stack = server::STACK.init(net_stack);
-
 
     // Configure display peripherals
     let lcd_display = lcd::LcdDisplay::new(
@@ -156,6 +153,7 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     loop {
-        Timer::after(Duration::from_millis(1000)).await;
+        info!("Heap usage: {}", esp_alloc::HEAP.stats());
+        Timer::after(Duration::from_secs(60)).await;
     }
 }

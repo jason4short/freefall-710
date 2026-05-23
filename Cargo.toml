@@ -41,7 +41,7 @@ embassy-net = { version = "0.9.1", features = [
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
 embedded-storage = "0.3.1"
-esp-alloc = "0.10.0"
+esp-alloc = { version = "0.10.0", features = ["internal-heap-stats"] }
 esp-println = { version = "0.17.0", features = ["esp32", "log-04"] }
 # for more networking protocol support see https://crates.io/crates/edge-net
 embassy-executor = { version = "0.10.0", features = ["log"] }

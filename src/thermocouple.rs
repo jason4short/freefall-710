@@ -13,7 +13,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Vec;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
-use log::info;
+use log::{info, error};
 
 use crate::adc;
 pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
@@ -59,7 +59,6 @@ impl<'d> Thermocouple<'d> {
         }
     }
 
-    /// Protocol loop never returns.
     pub async fn read_sample(&mut self, is_first: bool) -> Option<i32> {
         // Wait for negedge on sda to start sample
         let mut sda = Input::new(self.sda_pin.reborrow(), InputConfig::default().with_pull(Pull::Up));
@@ -166,14 +165,20 @@ impl<'d> Thermocouple<'d> {
 pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     let mut is_first = true;
     let mut samples = Vec::<i32, 12>::new();
+    let mut last_sample_bad = false;
     loop {
         match thermo.read_sample(is_first).await {
-            Some(sample) => { _ = samples.push(sample); },
+            Some(sample) => {
+                _ = samples.push(sample);
+                last_sample_bad = false;
+            },
             None => {
-                if !samples.is_empty() {
-                    THERMOCOUPLE_VALUE.signal(None);
-                    samples.clear();
+                if !last_sample_bad {
+                    error!("Thermocouple read error");
                 }
+                last_sample_bad = true;
+                THERMOCOUPLE_VALUE.signal(None);
+                samples.clear();
             }
         };
 

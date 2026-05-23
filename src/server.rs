@@ -17,7 +17,7 @@ use log::info;
 
 use crate::{device_config::{self, DeviceConfig, FixedStr}, device_state::{self, DeviceState}, lid_switch::LidState};
 
-pub const MAX_CONNECTIONS: usize = 4;
+pub const MAX_CONNECTIONS: usize = 3;
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
@@ -25,8 +25,8 @@ pub enum ServerDeviceStateUpdate {
     SetTime(Option<HalDuration>),
     SetProbeTemp(u8, Option<f32>),
 }
-pub static SERVER_DEVICE_STATE_UPDATE : Channel<CriticalSectionRawMutex, ServerDeviceStateUpdate, 4> = Channel::new();
-pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 4> = Channel::new();
+pub static SERVER_DEVICE_STATE_UPDATE : Channel<CriticalSectionRawMutex, ServerDeviceStateUpdate, 2> = Channel::new();
+pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 2> = Channel::new();
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ApiWifiConfig {
@@ -333,10 +333,15 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
     runner.run().await
 }
 
-static CONFIG: picoserve::Config = picoserve::Config::const_default();
+static CONFIG: picoserve::Config = picoserve::Config::new(
+    picoserve::Timeouts {
+        start_read_request: Duration::from_secs(5),
+        persistent_start_read_request: Duration::from_millis(500),
+        read_request: Duration::from_secs(3),
+        write: Duration::from_secs(1),
+    }
+).keep_connection_alive();
 static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
-static FAVICON_SVG : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/favicon.svg.gz"));
-static TIMECHART_JS : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/timechart.js.gz"));
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
@@ -345,16 +350,6 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
                 picoserve::response::File::MIME_HTML,
                 INDEX_HTML,
                 &[("Content-Encoding", "gzip"), ("Access-Control-Allow-Origin", "*")],
-            )))
-        .route("/favicon.ico", get_service(picoserve::response::File::with_content_type_and_headers(
-                "image/svg+xml",
-                FAVICON_SVG,
-                &[("Content-Encoding", "gzip")],
-            )))
-        .route("/timechart.js", get_service(picoserve::response::File::with_content_type_and_headers(
-                "application/javascript",
-                TIMECHART_JS,
-                &[("Content-Encoding", "gzip")],
             )))
         .route("/api/status", get(handle_status))
         .route("/api/control",
@@ -372,7 +367,7 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
 
     loop {
         let mut socket = TcpSocket::new(*net_stack, &mut rx_buf, &mut tx_buf);
-        socket.set_timeout(Some(Duration::from_secs(10)));
+        socket.set_timeout(Some(Duration::from_secs(1)));
 
         match socket.accept(80).await {
             Ok(()) => {
@@ -392,7 +387,5 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
                 info!("[http] accept error: {:?}", e);
             }
         }
-
-        Timer::after(Duration::from_millis(10)).await;
     }
 }

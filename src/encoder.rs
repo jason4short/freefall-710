@@ -30,12 +30,12 @@ pub struct EncoderEvent {
     pub speed: EncoderSpeed
 }
 
-pub static ENCODER_CHANNEL : Channel<CriticalSectionRawMutex, EncoderEvent, 4> = Channel::new();
+pub static ENCODER_CHANNEL : Channel<CriticalSectionRawMutex, EncoderEvent, 2> = Channel::new();
 
 pub struct Encoder<'a> {
     pcnt: Pcnt<'a>,
     last_count: Instant,
-    sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 4>
+    sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 2>
 }
 
 static ENCODER_PERIPH: Mutex<CriticalSectionRawMutex, RefCell<Option<Encoder>>> = Mutex::new(RefCell::new(None));

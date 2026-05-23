@@ -8,9 +8,24 @@ use std::io::Write;
 fn main() {
     linker_be_nice();
 
-    minify_html(Path::new("src/html/index.html"), "index.min.html.gz", true);
-    minify_html(Path::new("src/html/favicon.svg"), "favicon.svg.gz", true);
-    minify_html(Path::new("src/html/timechart.js"), "timechart.js.gz", true);
+    println!("cargo:rerun-if-changed=src/html/index.html");
+    println!("cargo:rerun-if-changed=src/html/favicon.svg");
+    println!("cargo:rerun-if-changed=src/html/timechart.js");
+
+    // Inline favicon as a data URI and timechart.js as a <script> body.
+    let favicon_raw = fs::read("src/html/favicon.svg").expect("read favicon.svg");
+    let favicon_uri = svg_to_data_uri(&minify_svg_source(&favicon_raw));
+
+    let timechart_raw = fs::read("src/html/timechart.js").expect("read timechart.js");
+    let timechart_min = minify_js_source(&timechart_raw);
+    let timechart_str = std::str::from_utf8(&timechart_min).expect("JS not UTF-8");
+
+    let html_template = fs::read_to_string("src/html/index.html").expect("read index.html");
+    let html_substituted = html_template
+        .replace("{{FAVICON_DATA_URI}}", &favicon_uri)
+        .replace("{{TIMECHART_JS}}", timechart_str);
+
+    write_minified_html_gz(html_substituted.as_bytes(), "index.min.html.gz");
 
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
@@ -128,32 +143,35 @@ fn minify_svg_source(src: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn minify_html(path: &Path, out_file_name: &str, gzip: bool) {
-    println!("cargo:rerun-if-changed={}", path.display());
+fn write_minified_html_gz(src: &[u8], out_file_name: &str) {
     let out_dir = env::var("OUT_DIR").unwrap();
     let dest_path = Path::new(&out_dir).join(out_file_name);
 
-    let source = fs::read(&path).expect("Failed to read source HTML");
+    let mut cfg = minify_html::Cfg::new();
+    cfg.minify_css = true;
+    cfg.minify_js = true;
+    cfg.enable_possibly_noncompliant();
+    let minified = minify(src, &cfg);
 
-    let minified = match path.extension().and_then(|e| e.to_str()) {
-        Some("svg") => minify_svg_source(&source),
-        Some("js")  => minify_js_source(&source),
-        Some("html") | Some("css") => {
-            let mut cfg = minify_html::Cfg::new();
-            cfg.minify_css = true;
-            cfg.minify_js = true;
-            cfg.enable_possibly_noncompliant();
-            minify(&source, &cfg)
+    let file = fs::File::create(&dest_path).expect("Failed to create output file");
+    let mut encoder = GzEncoder::new(file, flate2::Compression::best());
+    encoder.write_all(&minified).expect("Failed to write gzipped data");
+    encoder.finish().expect("Failed to finish gzip compression");
+}
+
+fn svg_to_data_uri(svg: &[u8]) -> String {
+    let s = std::str::from_utf8(svg).expect("SVG is not valid UTF-8");
+    let mut out = String::from("data:image/svg+xml,");
+    for ch in s.chars() {
+        match ch {
+            '%'  => out.push_str("%25"),
+            '#'  => out.push_str("%23"),
+            '<'  => out.push_str("%3C"),
+            '>'  => out.push_str("%3E"),
+            '"'  => out.push_str("%22"),
+            '\n' | '\r' | '\t' => out.push(' '),
+            c    => out.push(c),
         }
-        _ => source,
-    };
-
-    if gzip {
-        let file = fs::File::create(&dest_path).expect("Failed to create output file");
-        let mut encoder = GzEncoder::new(file, flate2::Compression::best());
-        encoder.write_all(&minified).expect("Failed to write gzipped data");
-        encoder.finish().expect("Failed to finish gzip compression");
-    } else {
-        fs::write(&dest_path, &minified).expect("Failed to write minified HTML");
     }
+    out
 }
