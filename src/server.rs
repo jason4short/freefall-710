@@ -1,5 +1,5 @@
 extern crate alloc;
-use embassy_net::{Runner, Stack, StackResources,tcp::TcpSocket};
+use embassy_net::{Runner, Stack, StackResources,tcp::TcpSocket, tcp::Error as TcpError};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Timer};
 use esp_radio::wifi::{
@@ -10,14 +10,22 @@ use esp_hal::time::{Instant as HalInstant, Duration as HalDuration};
 use static_cell::StaticCell;
 use serde::{Deserialize, Deserializer, Serialize};
 use alloc::string::String;
-use picoserve::{response::StatusCode, routing::{get, get_service}};
+use picoserve::{response::StatusCode, routing::{get, get_service}, Error as ServerError};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
-use crate::{device_config::{self, DeviceConfig, FixedStr}, device_state::{self, DeviceState}, lid_switch::LidState};
+use crate::{device_config::{self, DeviceConfig, FixedStr}, device_state::{self, DeviceState, HistorySample, HISTORY_CAPACITY}, lid_switch::LidState};
 
 pub const MAX_CONNECTIONS: usize = 3;
+
+const CORS_ORIGIN: (&str, &str) = ("Access-Control-Allow-Origin", "*");
+const CORS_PREFLIGHT: &[(&str, &str)] = &[
+    ("Access-Control-Allow-Origin", "*"),
+    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+    ("Access-Control-Allow-Headers", "content-type"),
+    ("Access-Control-Max-Age", "86400"),
+];
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
@@ -42,6 +50,15 @@ pub struct ApiDeviceConfig {
     pub integral_limit: f32,
     pub lid_switch_enable: bool,
     pub wifi_config: Option<ApiWifiConfig>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct HistoryResponseSample {
+    pub age: u32,
+    pub current_temp_c: Option<f32>,
+    pub probe_temp_c: [Option<f32>; 4],
+    pub set_temp_c: Option<f32>,
+    pub probe_set_temp_c: [Option<f32>; 4],
 }
 
 #[derive(Clone, Serialize)]
@@ -120,68 +137,170 @@ where
 }
 
 
-fn build_status_response(state: &DeviceState) -> ApiStatusResponse {
-    let timer_remaining = state.timer.map(|(dur, start)| {
-        let elapsed = HalInstant::now() - start;
-        if dur > elapsed {
-            (dur - elapsed).as_secs()
-        } else {
-            0
+impl From<DeviceState> for ApiStatusResponse {
+    fn from(state: DeviceState) -> Self {
+        let timer_remaining = state.timer.map(|(dur, start)| {
+            let elapsed = HalInstant::now() - start;
+            if dur > elapsed {
+                (dur - elapsed).as_secs()
+            } else {
+                0
+            }
+        });
+
+        ApiStatusResponse {
+            current_temp_c: state.current_temp,
+            fan_speed_pct: state.fan_speed,
+            timer_remaining_s: timer_remaining,
+            probe_temp_c: state.probe_temp,
+            power_on: state.power_on,
+            lid_open: state.lid_state == LidState::Open,
         }
-    });
-
-    ApiStatusResponse {
-        current_temp_c: state.current_temp,
-        fan_speed_pct: state.fan_speed,
-        timer_remaining_s: timer_remaining,
-        probe_temp_c: state.probe_temp,
-        power_on: state.power_on,
-        lid_open: state.lid_state == LidState::Open,
     }
 }
 
-fn build_control_response(state: &DeviceState) -> ApiControlResponse {
-    ApiControlResponse {
-        set_temp_c: state.set_temp,
-        timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
-        probe_set_temp_c: state.probe_set_temp
+impl From<DeviceState> for ApiControlResponse {
+    fn from(state: DeviceState) -> Self {
+        ApiControlResponse {
+            set_temp_c: state.set_temp,
+            timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
+            probe_set_temp_c: state.probe_set_temp,
+        }
     }
 }
 
-fn build_config_response(config: &DeviceConfig) -> ApiDeviceConfig {
-    ApiDeviceConfig {
-        gain_p: config.gain_p,
-        gain_i: config.gain_i,
-        gain_d: config.gain_d,
-        integral_limit: config.integral_limit,
-        lid_switch_enable: config.lid_switch_enable,
-        wifi_config: config.wifi_config.map(|wifi| ApiWifiConfig {
-            ssid: String::from(wifi.ssid.as_str()),
-            password: wifi.password.into(),
-        }),
+impl From<DeviceConfig> for ApiDeviceConfig {
+    fn from(config: DeviceConfig) -> Self {
+        ApiDeviceConfig {
+            gain_p: config.gain_p,
+            gain_i: config.gain_i,
+            gain_d: config.gain_d,
+            integral_limit: config.integral_limit,
+            lid_switch_enable: config.lid_switch_enable,
+            wifi_config: config.wifi_config.map(|wifi| ApiWifiConfig {
+                ssid: String::from(wifi.ssid.as_str()),
+                password: wifi.password.into(),
+            }),
+        }
+    }
+}
+
+impl HistoryResponseSample {
+    fn from_sample(s: HistorySample, snapshot_time: HalInstant) -> Self {
+        fn opt(v: f32) -> Option<f32> { if v.is_nan() { None } else { Some(v) } }
+        // Age = seconds elapsed between the sample's recorded time and the
+        // response snapshot time. Saturating cast to u32 (well beyond the
+        // 12-hour buffer span; only a guard against pathological inputs).
+        let age = (snapshot_time - s.time).as_secs().min(u32::MAX as u64) as u32;
+        HistoryResponseSample {
+            age,
+            current_temp_c: opt(s.grill_temp),
+            probe_temp_c: s.probe_temp.map(opt),
+            set_temp_c: opt(s.grill_set_temp),
+            probe_set_temp_c: s.probe_set_temp.map(opt),
+        }
+    }
+}
+
+// Streams the DEVICE_STATE_HISTORY buffer as a JSON array of HistoryResponseSample,
+// newest-to-oldest, by re-reading the static buffer one entry at a time under a
+// brief critical section. Stores only ~24 bytes of snapshot indexing rather than
+// copying the whole 32 KB buffer to the heap.
+//
+// Correctness across picoserve's chunked re-serialization rests on two facts:
+//   1. We snapshot (recent_idx, len, is_full) once at handler entry and use those
+//      identical indices on every serialize replay, so iteration order is stable.
+//   2. HistoryBuf writes only ever overwrite the *oldest* slot. In newest-to-oldest
+//      iteration that slot is read last, so any write happening mid-response can
+//      only affect trailing entries — never bytes already emitted in an earlier chunk.
+// At 60 s sample interval and 720 slots, write_at would have to wrap fully around
+// (12 h of response time) to corrupt a prefix byte; not a realistic concern.
+struct HistoryResponse {
+    recent_idx: Option<usize>,
+    len: usize,
+    is_full: bool,
+    snapshot_time: HalInstant,
+}
+
+impl HistoryResponse {
+    fn snapshot() -> Self {
+        // Capture the wall-clock reference *before* taking the lock so the lock
+        // is held only briefly; sample ages will be relative to this instant.
+        let snapshot_time = HalInstant::now();
+        device_state::DEVICE_STATE_HISTORY.lock(|history| {
+            let h = history.borrow();
+            HistoryResponse {
+                recent_idx: h.recent_index(),
+                len: h.len(),
+                is_full: h.is_full(),
+                snapshot_time,
+            }
+        })
+    }
+}
+
+impl Serialize for HistoryResponse {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len))?;
+
+        let Some(recent) = self.recent_idx else {
+            return seq.end();
+        };
+
+        // Batch reads under each lock acquisition to cut the per-request critical-
+        // section count from ~720 to ~45. Each batch reads consecutive (in iteration
+        // order) entries under one lock, then serializes them outside the lock.
+        const BATCH: usize = 16;
+        let mut buf = [HistorySample::default(); BATCH];
+
+        let mut i = 0;
+        while i < self.len {
+            let take = BATCH.min(self.len - i);
+
+            device_state::DEVICE_STATE_HISTORY.lock(|history| {
+                let h = history.borrow();
+                let slice = h.as_slice();
+                for j in 0..take {
+                    let idx = if self.is_full {
+                        (recent + HISTORY_CAPACITY - (i + j)) % HISTORY_CAPACITY
+                    } else {
+                        // Buffer wasn't full at snapshot: entries occupy positions
+                        // 0..len with recent_idx == len - 1, so no wraparound needed.
+                        // Subsequent writes only extend len; positions 0..len don't shift.
+                        recent - (i + j)
+                    };
+                    buf[j] = slice[idx];
+                }
+            });
+
+            for j in 0..take {
+                seq.serialize_element(&HistoryResponseSample::from_sample(buf[j], self.snapshot_time))?;
+            }
+
+            i += take;
+        }
+
+        seq.end()
     }
 }
 
 async fn handle_options() -> impl picoserve::response::IntoResponse {
-    picoserve::response::Response::empty(StatusCode::OK)
-        .with_header("Access-Control-Allow-Origin", "*")
-        .with_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        .with_header("Access-Control-Allow-Headers", "content-type")
-        .with_header("Access-Control-Max-Age", "86400")
+    picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
 }
 
 async fn handle_status() -> impl picoserve::response::IntoResponse {
     let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
     let state = receiver.try_get().unwrap_or(DeviceState::idle());
 
-    picoserve::response::Json(build_status_response(&state)).into_response().with_header("Access-Control-Allow-Origin", "*")
+    picoserve::response::Json(ApiStatusResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_control_get() -> impl picoserve::response::IntoResponse {
     let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
     let state = receiver.try_get().unwrap_or(DeviceState::idle());
 
-    picoserve::response::Json(build_control_response(&state)).into_response().with_header("Access-Control-Allow-Origin", "*")
+    picoserve::response::Json(ApiControlResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_control_post(picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,) -> impl picoserve::response::IntoResponse {
@@ -231,13 +350,17 @@ async fn handle_control_post(picoserve::extract::Json(control): picoserve::extra
     }
 
     picoserve::response::Response::ok("")
-        .with_header("Access-Control-Allow-Origin", "*")
+        .with_headers(CORS_ORIGIN)
+}
+
+async fn handle_history() -> impl picoserve::response::IntoResponse {
+    picoserve::response::Json(HistoryResponse::snapshot()).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_config_get() -> impl picoserve::response::IntoResponse {
     let config = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap();
 
-    picoserve::response::Json(build_config_response(&config)).into_response().with_header("Access-Control-Allow-Origin", "*")
+    picoserve::response::Json(ApiDeviceConfig::from(config)).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract::Json<ApiDeviceConfig>,) -> impl picoserve::response::IntoResponse {
@@ -247,14 +370,14 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
             Ok(s) => s,
             Err(_) => {
                 return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "SSID too long")
-                    .with_header("Access-Control-Allow-Origin", "*");
+                    .with_headers(CORS_ORIGIN);
             }
         };
         let password: FixedStr<256> = match wifi.password.as_str().try_into() {
             Ok(s) => s,
             Err(_) => {
                 return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Password too long")
-                    .with_header("Access-Control-Allow-Origin", "*");
+                    .with_headers(CORS_ORIGIN);
             }
         };
         Some(device_config::WifiConfig {ssid, password})
@@ -272,7 +395,7 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
     }).await;
 
     picoserve::response::Response::ok("")
-        .with_header("Access-Control-Allow-Origin", "*")
+        .with_headers(CORS_ORIGIN)
 }
 
 
@@ -352,14 +475,15 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
                 &[("Content-Encoding", "gzip"), ("Access-Control-Allow-Origin", "*")],
             )))
         .route("/api/status", get(handle_status))
+        .route("/api/history", get(handle_history))
         .route("/api/control",
-        get(handle_control_get)
-        .post(handle_control_post)
-        .options(handle_options))
+            get(handle_control_get)
+            .post(handle_control_post)
+            .options(handle_options))
         .route("/api/config",
-        get(handle_config_get)
-        .post(handle_config_post)
-        .options(handle_options));
+            get(handle_config_get)
+            .post(handle_config_post)
+            .options(handle_options));
 
     let mut rx_buf  = [0u8; 1536];
     let mut tx_buf  = [0u8; 1536];
@@ -371,16 +495,19 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
 
         match socket.accept(80).await {
             Ok(()) => {
-                if let Err(e) = picoserve::Server::custom(
+                match picoserve::Server::custom(
                     &app,
                     picoserve::time::EmbassyTimer,
                     &CONFIG,
                     &mut http_buf,
                 )
                 .serve(socket)
-                .await
-                {
-                    info!("[http] serve error: {:?}", e);
+                .await {
+                    Ok(_) => {},
+                    Err(ServerError::Read(TcpError::ConnectionReset)) => {}, // Ignore ConnectionReset error
+                    Err(e) => {
+                        info!("[http] serve error: {:?}", e);
+                    }
                 }
             }
             Err(e) => {

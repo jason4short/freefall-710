@@ -10,15 +10,31 @@ use log::info;
 use crate::{adc, lid_switch, thermocouple, fan, ui_state, server};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
-pub static DEVICE_STATE_HISTORY: Mutex<CriticalSectionRawMutex, RefCell<HistoryBuf<HistorySample, 720>>> = Mutex::new(RefCell::new(HistoryBuf::new()));
+
+pub const HISTORY_CAPACITY: usize = 720;
+pub static DEVICE_STATE_HISTORY: Mutex<CriticalSectionRawMutex, RefCell<HistoryBuf<HistorySample, HISTORY_CAPACITY>>> = Mutex::new(RefCell::new(HistoryBuf::new()));
 
 #[derive(Clone, Copy)]
 pub struct HistorySample {
+    pub time: Instant,
     pub grill_set_temp: f32,
     pub probe_set_temp: [f32; 4],
     pub grill_temp: f32,
     pub probe_temp: [f32; 4],
     pub fan_speed: u8,
+}
+
+impl Default for HistorySample {
+    fn default() -> Self {
+        Self {
+            time: Instant::EPOCH,
+            grill_set_temp: f32::NAN,
+            probe_set_temp: [f32::NAN; 4],
+            grill_temp: f32::NAN,
+            probe_temp: [f32::NAN; 4],
+            fan_speed: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +68,7 @@ impl DeviceState {
 impl From<DeviceState> for HistorySample {
     fn from(state: DeviceState) -> Self {
         HistorySample {
+            time: Instant::now(),
             grill_set_temp: state.set_temp.unwrap_or(f32::NAN),
             probe_set_temp: [
                 state.probe_set_temp[0].unwrap_or(f32::NAN),
@@ -71,13 +88,17 @@ impl From<DeviceState> for HistorySample {
     }
 }
 
+fn record_history(state: &DeviceState) {
+    DEVICE_STATE_HISTORY.lock(|history| history.borrow_mut().write((*state).into()));
+}
+
 #[embassy_executor::task]
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
     let ui_state_update = ui_state::UI_DEVICE_STATE_UPDATE.receiver();
     let server_state_update = server::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
-    let mut last_sample_time = Instant::now() - Duration::from_secs(61); // Force initial sample on startup
+    let mut last_sample_time = Instant::now();
 
     loop {
         let event = select6(
@@ -92,6 +113,11 @@ pub async fn device_state_task() {
         match event {
             Either6::First(temp) => {
                 state.current_temp = temp;
+                DEVICE_STATE_HISTORY.lock(|history|
+                    if history.borrow().is_empty() {
+                        history.borrow_mut().write(state.into());
+                    }
+                );
             },
             Either6::Second(probe_temps) => {
                 for (probe, temp) in probe_temps.iter().enumerate() {
@@ -116,12 +142,14 @@ pub async fn device_state_task() {
                 },
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
+                    record_history(&state);
                 },
                 ui_state::UIDeviceStateUpdate::SetTime(dur) => {
                     state.timer = dur.map(|d| (d, Instant::now()));
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp
+                    state.probe_set_temp[probe as usize] = temp;
+                    record_history(&state);
                 },
             },
             Either6::Sixth(update) => match update {
@@ -133,18 +161,20 @@ pub async fn device_state_task() {
                 },
                 server::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
+                    record_history(&state);
                 },
                 server::ServerDeviceStateUpdate::SetTime(dur) => {
                     state.timer = dur.map(|d| (d, Instant::now()));
                 },
                 server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp
+                    state.probe_set_temp[probe as usize] = temp;
+                    record_history(&state);
                 },
             }
         }
 
         if (Instant::now() - last_sample_time) > Duration::from_secs(60) {
-            DEVICE_STATE_HISTORY.lock(|history| history.borrow_mut().write(state.into()));
+            record_history(&state);
             last_sample_time = Instant::now();
         }
 
