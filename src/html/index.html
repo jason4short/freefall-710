@@ -275,8 +275,10 @@
     let statusData = null;
     let controlData = null;
     let configData = null;
+    let lastSampleTime = null;
     const apiBase = '/api';
     const INPUT_TIMEOUT_MS = 30000;
+    const HISTORY_REFRESH_GAP_MS = 60000;
     const inputModificationTimes = {};
 
     function markInputModified(inputId) {
@@ -349,6 +351,38 @@
       }
     }
 
+    async function refreshHistoryFromServer() {
+      try {
+        const samples = await fetch(`${apiBase}/history`).then(r => r.json());
+        // Approximate server snapshot time as "now"; per-sample wall clock = snapshot - age.
+        const snapshotTime = Date.now();
+
+        timePlot.clear();
+
+        // /api/history is returned newest-first; reverse so addSample receives
+        // them in chronological order.
+        for (const sample of samples.reverse()) {
+          const sampleTime = snapshotTime - sample.age * 1000;
+          timePlot.addSample({
+            "time": sampleTime,
+            "Grill Temperature": sample.current_temp_c == null ? null : sample.current_temp_c * 9 / 5 + 32,
+            "Grill Set Temperature": sample.set_temp_c == null ? null : sample.set_temp_c * 9 / 5 + 32,
+            "Probe 1 Temperature": sample.probe_temp_c[0] == null ? null : sample.probe_temp_c[0] * 9 / 5 + 32,
+            "Probe 1 Target Temperature": sample.probe_set_temp_c[0] == null ? null : sample.probe_set_temp_c[0] * 9 / 5 + 32,
+            "Probe 2 Temperature": sample.probe_temp_c[1] == null ? null : sample.probe_temp_c[1] * 9 / 5 + 32,
+            "Probe 2 Target Temperature": sample.probe_set_temp_c[1] == null ? null : sample.probe_set_temp_c[1] * 9 / 5 + 32,
+            "Probe 3 Temperature": sample.probe_temp_c[2] == null ? null : sample.probe_temp_c[2] * 9 / 5 + 32,
+            "Probe 3 Target Temperature": sample.probe_set_temp_c[2] == null ? null : sample.probe_set_temp_c[2] * 9 / 5 + 32,
+            "Probe 4 Temperature": sample.probe_temp_c[3] == null ? null : sample.probe_temp_c[3] * 9 / 5 + 32,
+            "Probe 4 Target Temperature": sample.probe_set_temp_c[3] == null ? null : sample.probe_set_temp_c[3] * 9 / 5 + 32,
+            "Fan Speed": sample.fan_speed_pct
+          });
+        }
+      } catch (e) {
+        console.error('Failed to fetch history:', e);
+      }
+    }
+
     async function updateState() {
       try {
         statusData = await fetch(`${apiBase}/status`).then(r => r.json());
@@ -370,8 +404,18 @@
           document.getElementById(`probe${i}`).classList.toggle('alarm', statusData.probe_temp_c[i] !== null && controlData.probe_set_temp_c[i] !== null && statusData.probe_temp_c[i] >= controlData.probe_set_temp_c[i]);
         }
         updateControlInputs();
+
+        // If this is the first successful sample, or we've gone >1 minute
+        // without one (e.g. transient network drop), repopulate the chart from
+        // the device's full history buffer before appending the current point.
+        const now = Date.now();
+        if (lastSampleTime === null || now - lastSampleTime > HISTORY_REFRESH_GAP_MS) {
+          await refreshHistoryFromServer();
+        }
+        lastSampleTime = now;
+
         timePlot.addSample({
-          "time": Date.now(),
+          "time": now,
           "Grill Temperature": statusData.current_temp_c == null ? null : statusData.current_temp_c * 9 / 5 + 32,
           "Grill Set Temperature": controlData.set_temp_c == null ? null : controlData.set_temp_c * 9 / 5 + 32,
           "Probe 1 Temperature": statusData.probe_temp_c[0] == null ? null : statusData.probe_temp_c[0] * 9 / 5 + 32,
@@ -534,7 +578,7 @@
     async function init() {
       timePlot = new TimeChart(document.getElementById('chart'), {
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
-        yRight: { min: 0, max: 100 },
+        yRight: { min: -5, max: 105 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
         padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
         maxSamples:     10000,

@@ -59,6 +59,7 @@ pub struct HistoryResponseSample {
     pub probe_temp_c: [Option<f32>; 4],
     pub set_temp_c: Option<f32>,
     pub probe_set_temp_c: [Option<f32>; 4],
+    pub fan_speed_pct: u8,
 }
 
 #[derive(Clone, Serialize)]
@@ -198,6 +199,7 @@ impl HistoryResponseSample {
             probe_temp_c: s.probe_temp.map(opt),
             set_temp_c: opt(s.grill_set_temp),
             probe_set_temp_c: s.probe_set_temp.map(opt),
+            fan_speed_pct: s.fan_speed,
         }
     }
 }
