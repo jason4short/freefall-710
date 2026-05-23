@@ -1,6 +1,8 @@
+use core::cell::RefCell;
 use embassy_futures::select::{Either6, select6};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
+use embassy_sync::{blocking_mutex::{Mutex, raw::CriticalSectionRawMutex}, watch::Watch};
 use esp_hal::time::{Duration, Instant};
+use heapless::HistoryBuf;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -8,6 +10,16 @@ use log::info;
 use crate::{adc, lid_switch, thermocouple, fan, ui_state, server};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
+pub static DEVICE_STATE_HISTORY: Mutex<CriticalSectionRawMutex, RefCell<HistoryBuf<HistorySample, 720>>> = Mutex::new(RefCell::new(HistoryBuf::new()));
+
+#[derive(Clone, Copy)]
+pub struct HistorySample {
+    pub grill_set_temp: f32,
+    pub probe_set_temp: [f32; 4],
+    pub grill_temp: f32,
+    pub probe_temp: [f32; 4],
+    pub fan_speed: u8,
+}
 
 #[derive(Clone, Copy)]
 pub struct DeviceState {
@@ -37,12 +49,35 @@ impl DeviceState {
     }
 }
 
+impl From<DeviceState> for HistorySample {
+    fn from(state: DeviceState) -> Self {
+        HistorySample {
+            grill_set_temp: state.set_temp.unwrap_or(f32::NAN),
+            probe_set_temp: [
+                state.probe_set_temp[0].unwrap_or(f32::NAN),
+                state.probe_set_temp[1].unwrap_or(f32::NAN),
+                state.probe_set_temp[2].unwrap_or(f32::NAN),
+                state.probe_set_temp[3].unwrap_or(f32::NAN),
+            ],
+            grill_temp: state.current_temp.unwrap_or(f32::NAN),
+            probe_temp: [
+                state.probe_temp[0].unwrap_or(f32::NAN),
+                state.probe_temp[1].unwrap_or(f32::NAN),
+                state.probe_temp[2].unwrap_or(f32::NAN),
+                state.probe_temp[3].unwrap_or(f32::NAN),
+            ],
+            fan_speed: state.fan_speed,
+        }
+    }
+}
+
 #[embassy_executor::task]
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
     let ui_state_update = ui_state::UI_DEVICE_STATE_UPDATE.receiver();
     let server_state_update = server::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
+    let mut last_sample_time = Instant::now() - Duration::from_secs(61); // Force initial sample on startup
 
     loop {
         let event = select6(
@@ -107,6 +142,12 @@ pub async fn device_state_task() {
                 },
             }
         }
+
+        if (Instant::now() - last_sample_time) > Duration::from_secs(60) {
+            DEVICE_STATE_HISTORY.lock(|history| history.borrow_mut().write(state.into()));
+            last_sample_time = Instant::now();
+        }
+
         state_update_sender.send(state);
     }
 }
