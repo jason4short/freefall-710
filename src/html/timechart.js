@@ -176,15 +176,19 @@
         };
       }
 
-      const parseFixed = (v) =>
-        (v && typeof v.min === "number" && typeof v.max === "number")
-          ? { min: v.min, max: v.max, fixed: true }
-          : null;
+      const parseYAxis = (v) => {
+        if (!v) return null;
+        if (typeof v.min === "number" && typeof v.max === "number")
+          return { fixed: true, min: v.min, max: v.max };
+        if (typeof v.minSpan === "number")
+          return { fixed: false, minSpan: v.minSpan };
+        return null;
+      };
 
       return {
         series,
-        yLeft:          parseFixed(cfg.yLeft),
-        yRight:         parseFixed(cfg.yRight),
+        yLeft:          parseYAxis(cfg.yLeft),
+        yRight:         parseYAxis(cfg.yRight),
         padding:        { top: 12, right: 60, bottom: 24, left: 60, ...cfg.padding },
         xMinSpan:       cfg.xMinSpan       || 0,
         maxSamples:     cfg.maxSamples     || 1000,
@@ -258,8 +262,19 @@
         return padRange(mn, mx, 0.08);
       };
 
-      const leftRange  = cfg.yLeft  || autoExtent(leftSeries);
-      const rightRange = rightSeries.length ? (cfg.yRight || autoExtent(rightSeries)) : null;
+      const resolveRange = (axisCfg, names) => {
+        if (axisCfg && axisCfg.fixed) return axisCfg;
+        const range = autoExtent(names);
+        const minSpan = axisCfg && axisCfg.minSpan;
+        if (minSpan && (range.max - range.min) < minSpan) {
+          const center = (range.min + range.max) / 2;
+          return { min: center - minSpan / 2, max: center + minSpan / 2 };
+        }
+        return range;
+      };
+
+      const leftRange  = resolveRange(cfg.yLeft, leftSeries);
+      const rightRange = rightSeries.length ? resolveRange(cfg.yRight, rightSeries) : null;
 
       // If no right-axis series, reclaim the right padding
       const px1 = W - (rightSeries.length ? pad.right : 12);

@@ -532,7 +532,7 @@
 
     async function init() {
       timePlot = new TimeChart(document.getElementById('chart'), {
-        yLeft: null, // Auto-scale
+        yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
         yRight: { min: 0, max: 100 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
         padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
