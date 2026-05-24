@@ -13,8 +13,8 @@
  * ── Config ────────────────────────────────────────────────────────────────────
  * {
  *   series: {
- *     "CPU Temp": { color: "#e74c3c", dash: [],     yAxis: "left"  },
- *     "Fan":      { color: "#3498db", dash: [6, 3], yAxis: "right" },
+ *     "CPU Temp": { color: "#e74c3c", dash: [],     yAxis: "left",  smooth: true  },
+ *     "Fan":      { color: "#3498db", dash: [6, 3], yAxis: "right", smooth: false },
  *   },
  *
  *   // Y-axis range. Omit (or set to null) for auto-scaling.
@@ -170,9 +170,10 @@
       let ci = 0;
       for (const [name, opts] of Object.entries(cfg.series || {})) {
         series[name] = {
-          color: opts.color || DEFAULT_COLORS[ci++ % DEFAULT_COLORS.length],
-          dash:  opts.dash  || [],
-          yAxis: opts.yAxis || "left",
+          color:  opts.color  || DEFAULT_COLORS[ci++ % DEFAULT_COLORS.length],
+          dash:   opts.dash   || [],
+          yAxis:  opts.yAxis  || "left",
+          smooth: opts.smooth !== false,
         };
       }
 
@@ -325,7 +326,16 @@
           ctx.setLineDash(serCfg.dash);
 
           const seg = [];
-          const flushSeg = () => { if (seg.length) { smoothPath(ctx, seg); seg.length = 0; } };
+          const flushSeg = () => {
+            if (!seg.length) return;
+            if (serCfg.smooth) {
+              smoothPath(ctx, seg);
+            } else {
+              ctx.moveTo(seg[0][0], seg[0][1]);
+              for (let i = 1; i < seg.length; i++) ctx.lineTo(seg[i][0], seg[i][1]);
+            }
+            seg.length = 0;
+          };
           for (const sample of this._samples) {
             const v = sample[name];
             if (v == null) { flushSeg(); continue; }
