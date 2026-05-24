@@ -32,12 +32,19 @@ use embassy_sync::{
     blocking_mutex::{Mutex as BlockingMutex, raw::CriticalSectionRawMutex},
     mutex::{Mutex as AsyncMutex, MutexGuard},
 };
-use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
+use embassy_time::{Duration, Instant};
 use heapless::Deque;
+
+#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+use log::info;
 
 use crate::device_state::DeviceState;
 
-pub const CAPACITY: usize = 720;
+// Capacity of history buffer in samples.
+// At initial 5 second interval, 760 samples = ~1 hour of history before buffer fills.
+// Each time the buffer fills, interval doubles, and data is decimated to make more room.
+// At max 60 second interval, 760 samples = 12 hours of history
+pub const CAPACITY: usize = 760;
 
 /// Sampling interval ladder. Each fill of the buffer halves the effective
 /// sample count and advances the interval; once at MAX we stop decimating
@@ -51,7 +58,7 @@ const DECIMATION_BATCH: usize = 16;
 
 #[derive(Clone, Copy)]
 pub struct HistorySample {
-    pub time: HalInstant,
+    pub time: Instant,
     pub grill_set_temp: f32,
     pub probe_set_temp: [f32; 4],
     pub grill_temp: f32,
@@ -62,7 +69,7 @@ pub struct HistorySample {
 impl Default for HistorySample {
     fn default() -> Self {
         Self {
-            time: HalInstant::EPOCH,
+            time: Instant::MIN,
             grill_set_temp: f32::NAN,
             probe_set_temp: [f32::NAN; 4],
             grill_temp: f32::NAN,
@@ -75,7 +82,7 @@ impl Default for HistorySample {
 impl From<DeviceState> for HistorySample {
     fn from(state: DeviceState) -> Self {
         HistorySample {
-            time: HalInstant::now(),
+            time: Instant::now(),
             grill_set_temp: state.set_temp.unwrap_or(f32::NAN),
             probe_set_temp: [
                 state.probe_set_temp[0].unwrap_or(f32::NAN),
@@ -160,8 +167,8 @@ pub async fn record(state: &DeviceState) {
 
 /// Current sample interval. Lock-free. Callers use this to schedule the next
 /// periodic sample.
-pub fn current_interval() -> HalDuration {
-    HalDuration::from_secs(INTERVAL_SECS.load(Ordering::Acquire).into())
+pub fn current_interval() -> Duration {
+    Duration::from_secs(INTERVAL_SECS.load(Ordering::Acquire).into())
 }
 
 /// Empty the buffer and reset the sampling interval to the initial value.
@@ -180,7 +187,7 @@ pub async fn clear() {
 /// capacity) are allowed and appear past `len`, invisible to this snapshot.
 pub struct Snapshot {
     _gate_guard: MutexGuard<'static, CriticalSectionRawMutex, ()>,
-    pub snapshot_time: HalInstant,
+    pub snapshot_time: Instant,
     pub len: usize,
 }
 
@@ -216,7 +223,7 @@ impl Snapshot {
 /// returned `Snapshot` is dropped.
 pub async fn snapshot() -> Snapshot {
     let gate_guard = DECIMATION_LOCK.lock().await;
-    let snapshot_time = HalInstant::now();
+    let snapshot_time = Instant::now();
     let len = HISTORY.lock(|h| h.borrow().len());
     Snapshot {
         _gate_guard: gate_guard,

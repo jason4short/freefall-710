@@ -1,7 +1,7 @@
 extern crate alloc;
 use embassy_net::{Runner, Stack, StackResources,tcp::TcpSocket, tcp::Error as TcpError};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use embassy_time::{Duration, Timer};
+use embassy_time::{Instant, Duration, Timer};
 use esp_radio::wifi::{
     Config as WifiConfig, Interface, Ssid, WifiController, sta::StationConfig
 };
@@ -192,7 +192,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
 }
 
 impl HistoryResponseSample {
-    fn from_sample(s: HistorySample, snapshot_time: HalInstant) -> Self {
+    fn from_sample(s: HistorySample, snapshot_time: Instant) -> Self {
         fn opt(v: f32) -> Option<f32> { if v.is_nan() { None } else { Some(v) } }
         // Age = seconds elapsed between the sample's recorded time and the
         // response snapshot time. Saturating cast to u32 (well beyond the

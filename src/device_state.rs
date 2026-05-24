@@ -1,6 +1,7 @@
 use embassy_futures::select::{Either6, select6};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
-use esp_hal::time::{Duration, Instant};
+use embassy_time::Instant;
+use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -13,7 +14,7 @@ pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> =
 pub struct DeviceState {
     pub power_on: bool,
     pub set_temp: Option<f32>,
-    pub timer: Option<(Duration, Instant)>,
+    pub timer: Option<(HalDuration, HalInstant)>,
     pub probe_set_temp: [Option<f32>; 4],
     pub lid_state: lid_switch::LidState,
 
@@ -80,22 +81,23 @@ pub async fn device_state_task() {
             },
             Either6::Fifth(update) => match update {
                 ui_state::UIDeviceStateUpdate::Power(on) => {
-                    let powering_on = on && !state.power_on;
+                    if on && !state.power_on {
+                        // Powering on, record a sample immediately
+                    } else if !on && state.power_on {
+                        // Powering off, clear history
+                        history_store::clear().await;
+                    }
                     state.power_on = on;
                     state.set_temp = None;
                     state.timer = None;
                     state.probe_set_temp = [None; 4];
-                    if powering_on {
-                        history_store::clear().await;
-                        record_now = true;
-                    }
                 },
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
                 },
                 ui_state::UIDeviceStateUpdate::SetTime(dur) => {
-                    state.timer = dur.map(|d| (d, Instant::now()));
+                    state.timer = dur.map(|d| (d, HalInstant::now()));
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
@@ -104,22 +106,23 @@ pub async fn device_state_task() {
             },
             Either6::Sixth(update) => match update {
                 server::ServerDeviceStateUpdate::Power(on) => {
-                    let powering_on = on && !state.power_on;
+                    if on && !state.power_on {
+                        // Powering on, record a sample immediately
+                    } else if !on && state.power_on {
+                        // Powering off, clear history
+                        history_store::clear().await;
+                    }
                     state.power_on = on;
                     state.set_temp = None;
                     state.timer = None;
                     state.probe_set_temp = [None; 4];
-                    if powering_on {
-                        history_store::clear().await;
-                        record_now = true;
-                    }
                 },
                 server::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
                 },
                 server::ServerDeviceStateUpdate::SetTime(dur) => {
-                    state.timer = dur.map(|d| (d, Instant::now()));
+                    state.timer = dur.map(|d| (d, HalInstant::now()));
                 },
                 server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
