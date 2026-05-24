@@ -65,9 +65,9 @@ pub struct DeviceConfig {
 impl DeviceConfig {
     pub fn default() -> Self {
         DeviceConfig {
-            gain_p: 5.0,
+            gain_p: 1.0,
             gain_i: 0.5,
-            gain_d: 1.0,
+            gain_d: 3.0,
             integral_limit: 100.0,
             lid_switch_enable: true,
             wifi_config: Some(WifiConfig {
