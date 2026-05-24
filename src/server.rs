@@ -15,7 +15,12 @@ use picoserve::{response::StatusCode, routing::{get, get_service}, Error as Serv
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
-use crate::{device_config::{self, DeviceConfig, FixedStr}, device_state::{self, DeviceState, HistorySample, HISTORY_CAPACITY}, lid_switch::LidState};
+use crate::{
+    device_config::{self, DeviceConfig, FixedStr},
+    device_state::{self, DeviceState},
+    history_store::{self, HistorySample},
+    lid_switch::LidState,
+};
 
 pub const MAX_CONNECTIONS: usize = 3;
 
@@ -204,83 +209,39 @@ impl HistoryResponseSample {
     }
 }
 
-// Streams the DEVICE_STATE_HISTORY buffer as a JSON array of HistoryResponseSample,
-// newest-to-oldest, by re-reading the static buffer one entry at a time under a
-// brief critical section. Stores only ~24 bytes of snapshot indexing rather than
-// copying the whole 32 KB buffer to the heap.
-//
-// Correctness across picoserve's chunked re-serialization rests on two facts:
-//   1. We snapshot (recent_idx, len, is_full) once at handler entry and use those
-//      identical indices on every serialize replay, so iteration order is stable.
-//   2. HistoryBuf writes only ever overwrite the *oldest* slot. In newest-to-oldest
-//      iteration that slot is read last, so any write happening mid-response can
-//      only affect trailing entries — never bytes already emitted in an earlier chunk.
-// At 60 s sample interval and 720 slots, write_at would have to wrap fully around
-// (12 h of response time) to corrupt a prefix byte; not a realistic concern.
+// Wraps a history_store::Snapshot so it can be serialized as a JSON array of
+// HistoryResponseSample (newest-first). The Snapshot holds INTERVAL for its
+// lifetime, blocking decimation; each batch read inside Serialize briefly
+// acquires the (sync) HISTORY lock.
 struct HistoryResponse {
-    recent_idx: Option<usize>,
-    len: usize,
-    is_full: bool,
-    snapshot_time: HalInstant,
+    snapshot: history_store::Snapshot,
 }
 
 impl HistoryResponse {
-    fn snapshot() -> Self {
-        // Capture the wall-clock reference *before* taking the lock so the lock
-        // is held only briefly; sample ages will be relative to this instant.
-        let snapshot_time = HalInstant::now();
-        device_state::DEVICE_STATE_HISTORY.lock(|history| {
-            let h = history.borrow();
-            HistoryResponse {
-                recent_idx: h.recent_index(),
-                len: h.len(),
-                is_full: h.is_full(),
-                snapshot_time,
-            }
-        })
+    async fn new() -> Self {
+        Self { snapshot: history_store::snapshot().await }
     }
 }
 
 impl Serialize for HistoryResponse {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
-        let mut seq = serializer.serialize_seq(Some(self.len))?;
 
-        let Some(recent) = self.recent_idx else {
-            return seq.end();
-        };
+        let mut seq = serializer.serialize_seq(Some(self.snapshot.len))?;
 
-        // Batch reads under each lock acquisition to cut the per-request critical-
-        // section count from ~720 to ~45. Each batch reads consecutive (in iteration
-        // order) entries under one lock, then serializes them outside the lock.
         const BATCH: usize = 16;
         let mut buf = [HistorySample::default(); BATCH];
 
-        let mut i = 0;
-        while i < self.len {
-            let take = BATCH.min(self.len - i);
-
-            device_state::DEVICE_STATE_HISTORY.lock(|history| {
-                let h = history.borrow();
-                let slice = h.as_slice();
-                for j in 0..take {
-                    let idx = if self.is_full {
-                        (recent + HISTORY_CAPACITY - (i + j)) % HISTORY_CAPACITY
-                    } else {
-                        // Buffer wasn't full at snapshot: entries occupy positions
-                        // 0..len with recent_idx == len - 1, so no wraparound needed.
-                        // Subsequent writes only extend len; positions 0..len don't shift.
-                        recent - (i + j)
-                    };
-                    buf[j] = slice[idx];
-                }
-            });
-
-            for j in 0..take {
-                seq.serialize_element(&HistoryResponseSample::from_sample(buf[j], self.snapshot_time))?;
+        let mut start = 0;
+        while start < self.snapshot.len {
+            let n = self.snapshot.read_batch(start, &mut buf);
+            if n == 0 { break; }
+            for sample in &buf[..n] {
+                seq.serialize_element(
+                    &HistoryResponseSample::from_sample(*sample, self.snapshot.snapshot_time)
+                )?;
             }
-
-            i += take;
+            start += n;
         }
 
         seq.end()
@@ -356,7 +317,7 @@ async fn handle_control_post(picoserve::extract::Json(control): picoserve::extra
 }
 
 async fn handle_history() -> impl picoserve::response::IntoResponse {
-    picoserve::response::Json(HistoryResponse::snapshot()).into_response().with_headers(CORS_ORIGIN)
+    picoserve::response::Json(HistoryResponse::new().await).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_config_get() -> impl picoserve::response::IntoResponse {
