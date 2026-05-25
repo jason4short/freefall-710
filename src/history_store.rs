@@ -25,7 +25,7 @@
 //! rotate without taking DECIMATION_LOCK at all.
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use embassy_futures::yield_now;
 use embassy_sync::{
@@ -115,6 +115,11 @@ static INTERVAL_SECS: AtomicU8 = AtomicU8::new(INITIAL_INTERVAL_SECS);
 /// of a Snapshot, by writers only while decimating.
 static DECIMATION_LOCK: AsyncMutex<CriticalSectionRawMutex, ()> = AsyncMutex::new(());
 
+/// Total number of pop_front() rotations performed since boot. Written only
+/// under HISTORY lock; read inside HISTORY lock in read_batch, so Relaxed
+/// ordering is correct (the lock provides the necessary memory ordering).
+static ROTATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 // ----- Public API -----
 
 /// Record a sample. If the buffer is full, performs in-place decimation
@@ -137,6 +142,7 @@ pub async fn record(state: &DeviceState) {
         if INTERVAL_SECS.load(Ordering::Acquire) >= MAX_INTERVAL_SECS {
             h.pop_front();
             _ = h.push_back(sample);
+            ROTATION_COUNT.fetch_add(1, Ordering::Relaxed);
             return true;
         }
         false
@@ -155,6 +161,7 @@ pub async fn record(state: &DeviceState) {
             let mut h = h.borrow_mut();
             h.pop_front();
             _ = h.push_back(sample);
+            ROTATION_COUNT.fetch_add(1, Ordering::Relaxed);
         });
     } else {
         decimate_with_yields().await;
@@ -181,41 +188,55 @@ pub async fn clear() {
 }
 
 /// Snapshot of the buffer for a read response. While alive, DECIMATION_LOCK
-/// is held, so decimation cannot run. The snapshot's view of "first `len`
-/// entries in chronological order" remains valid across multiple
-/// `read_batch` calls. Concurrent normal writes (push_back into remaining
-/// capacity) are allowed and appear past `len`, invisible to this snapshot.
+/// is held, so decimation cannot run. Concurrent steady-state rotations
+/// (pop_front + push_back when at MAX_INTERVAL_SECS) are still allowed;
+/// read_batch compensates using ROTATION_COUNT so each batch reads the
+/// correct items even if the deque head has advanced since snapshot time.
 pub struct Snapshot {
     _gate_guard: MutexGuard<'static, CriticalSectionRawMutex, ()>,
     pub snapshot_time: Instant,
     pub len: usize,
+    /// Value of ROTATION_COUNT at the moment this snapshot was taken.
+    snapshot_rotation: usize,
 }
 
 impl Snapshot {
     /// Copy up to `buf.len()` samples in newest-first order, starting at
     /// offset `start` from the newest. Returns the number copied. Sync —
-    /// callable from inside `serde::Serialize` impls.
+    /// callable from within async response handlers.
+    ///
+    /// Compensates for pop_front rotations that may have occurred since the
+    /// snapshot was taken: each rotation shifts every item's index by -1, so
+    /// after `k` rotations the snapshot item at logical position `pos` sits at
+    /// current deque position `pos - k`. Items that have rotated out (the `k`
+    /// oldest) are simply omitted — `take` is reduced accordingly.
     pub fn read_batch(&self, start: usize, buf: &mut [HistorySample]) -> usize {
-        let take = buf.len().min(self.len.saturating_sub(start));
-        if take == 0 {
-            return 0;
-        }
-
         HISTORY.lock(|h| {
+            // Read rotation count inside the lock so it's consistent with the
+            // deque state we are about to observe.
+            let rotations = ROTATION_COUNT.load(Ordering::Relaxed)
+                .wrapping_sub(self.snapshot_rotation);
+
+            // How many snapshot items are still present in the deque.
+            let valid = self.len.saturating_sub(rotations);
+            let take = buf.len().min(valid.saturating_sub(start));
+            if take == 0 { return 0; }
+
             let h = h.borrow();
             let (slice1, slice2) = h.as_slices();
             for j in 0..take {
-                // Chronological position within snapshot (0 = oldest,
-                // self.len - 1 = newest at snapshot time).
-                let pos = self.len - 1 - start - j;
+                // Snapshot logical position (0 = oldest, len-1 = newest),
+                // shifted back by the number of rotations to get the current
+                // deque position. The take bound guarantees pos >= rotations.
+                let pos = self.len - 1 - rotations - start - j;
                 buf[j] = if pos < slice1.len() {
                     slice1[pos]
                 } else {
                     slice2[pos - slice1.len()]
                 };
             }
-        });
-        take
+            take
+        })
     }
 }
 
@@ -224,12 +245,10 @@ impl Snapshot {
 pub async fn snapshot() -> Snapshot {
     let gate_guard = DECIMATION_LOCK.lock().await;
     let snapshot_time = Instant::now();
-    let len = HISTORY.lock(|h| h.borrow().len());
-    Snapshot {
-        _gate_guard: gate_guard,
-        snapshot_time,
-        len,
-    }
+    let (len, snapshot_rotation) = HISTORY.lock(|h| {
+        (h.borrow().len(), ROTATION_COUNT.load(Ordering::Relaxed))
+    });
+    Snapshot { _gate_guard: gate_guard, snapshot_time, len, snapshot_rotation }
 }
 
 // ----- Private helpers -----
