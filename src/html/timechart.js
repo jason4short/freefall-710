@@ -103,7 +103,9 @@
     return { min: min - span * fraction, max: max + span * fraction };
   }
 
-  // Catmull-Rom cubic spline through pts [[x,y], ...]. Caller must have called beginPath().
+  // Monotone cubic Hermite (Fritsch–Carlson) through pts [[x,y], ...].
+  // Prevents overshoot at step changes while staying smooth elsewhere.
+  // Caller must have called beginPath().
   function smoothPath(ctx, pts) {
     if (pts.length === 0) return;
     ctx.moveTo(pts[0][0], pts[0][1]);
@@ -111,15 +113,35 @@
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       return;
     }
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[Math.max(0, i - 1)];
-      const p1 = pts[i];
-      const p2 = pts[i + 1];
-      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+
+    const n = pts.length;
+    const dx = new Array(n - 1);
+    const m  = new Array(n - 1);
+    for (let i = 0; i < n - 1; i++) {
+      dx[i] = pts[i + 1][0] - pts[i][0];
+      m[i]  = dx[i] !== 0 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0;
+    }
+
+    const t = new Array(n);
+    t[0]     = m[0];
+    t[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (m[i - 1] * m[i] <= 0) {
+        t[i] = 0;
+      } else {
+        t[i] = (m[i - 1] + m[i]) / 2;
+        const maxAbs = 3 * Math.min(Math.abs(m[i - 1]), Math.abs(m[i]));
+        if (Math.abs(t[i]) > maxAbs) t[i] = Math.sign(t[i]) * maxAbs;
+      }
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      const p1 = pts[i], p2 = pts[i + 1];
+      const h  = dx[i] / 3;
       ctx.bezierCurveTo(
-        p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
-        p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
-        p2[0], p2[1],
+        p1[0] + h, p1[1] + t[i]     * h,
+        p2[0] - h, p2[1] - t[i + 1] * h,
+        p2[0],     p2[1],
       );
     }
   }
