@@ -155,7 +155,7 @@ async fn main(spawner: Spawner) -> ! {
     info!("FreFall 800 firmware initialized!");
 
     loop {
-        //info!("Heap usage: {}", esp_alloc::HEAP.stats());
+        info!("Heap usage: {}", esp_alloc::HEAP.stats());
         Timer::after(Duration::from_secs(60)).await;
     }
 }
