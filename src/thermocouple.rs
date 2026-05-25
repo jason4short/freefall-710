@@ -9,6 +9,7 @@ use esp_hal::{
 };
 use esp32::spi2::RegisterBlock;
 use embassy_sync::signal::Signal;
+use embassy_time::Duration;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Vec;
 
@@ -62,7 +63,13 @@ impl<'d> Thermocouple<'d> {
     pub async fn read_sample(&mut self, is_first: bool) -> Option<i32> {
         // Wait for negedge on sda to start sample
         let mut sda = Input::new(self.sda_pin.reborrow(), InputConfig::default().with_pull(Pull::Up));
-        sda.wait_for_falling_edge().await;
+        match embassy_time::with_timeout(Duration::from_secs(1), sda.wait_for_falling_edge()).await {
+            Ok(()) => {},
+            Err(_) => {
+                error!("Trigger wait timeout");
+                return None;
+            }
+        }
 
         // Reconfigure sda_pin for use by SPI
         //self.spi = self.spi.with_sio0(unsafe { self.sda_pin.clone_unchecked() });
@@ -71,6 +78,7 @@ impl<'d> Thermocouple<'d> {
 
         // Setup for data phase
         self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(26) });
+        self.regs.mosi_dlen().write(|w| unsafe { w.usr_mosi_dbitlen().bits(26) });
         self.regs.user().modify(|_, w| {w
             .sio().set_bit()
             .usr_miso().set_bit()
@@ -82,9 +90,16 @@ impl<'d> Thermocouple<'d> {
         });
 
         // Start transfer
+        self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
         self.regs.cmd().modify(|_, w| w.usr().set_bit());
-        self.spi.flush_async().await.unwrap();
-        while self.regs.cmd().read().usr().bit_is_set() {}
+        match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
+            Ok(result) => { result.unwrap(); }
+            Err(_) => {
+                error!("SPI flush timeout (data phase)");
+                esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                return None;
+            }
+        }
         let value_unsigned = ((u32::from_be(self.regs.w(0).read().bits()) >> 6) & (0x7ffffff)) >> 2;
         let result = if value_unsigned == 0x7fffff {
             None
@@ -102,7 +117,7 @@ impl<'d> Thermocouple<'d> {
             });
             self.regs.w(0).write(|w| unsafe { w.bits(0x04cbu32) });
             self.regs.mosi_dlen().write(|w| unsafe { w.usr_mosi_dbitlen().bits(15) });
-            self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(0) });
+            self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(15) });
             self.regs.user().modify(|_, w| { w
                 .sio().set_bit()
                 .usr_mosi().set_bit()
@@ -114,8 +129,16 @@ impl<'d> Thermocouple<'d> {
             });
 
             // Start the transfer
+            self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
             self.regs.cmd().modify(|_, w| w.usr().set_bit());
-            self.spi.flush_async().await.unwrap();
+            match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
+                Ok(result) => { result.unwrap(); }
+                Err(_) => {
+                    error!("SPI flush timeout (first cmd phase)");
+                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                    return None;
+                }
+            }
             esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
         } else {
             self.regs.user2().modify(|_, w| unsafe { w
@@ -136,9 +159,18 @@ impl<'d> Thermocouple<'d> {
             });
 
             // Start the transfer
+            self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
             self.regs.cmd().modify(|_, w| w.usr().set_bit());
-            self.spi.flush_async().await.unwrap();
+            match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
+                Ok(result) => { result.unwrap(); }
+                Err(_) => {
+                    error!("SPI flush timeout (cmd phase)");
+                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                    return None;
+                }
+            }
             let _status = (u32::from_be(self.regs.w(0).read().bits()) >> 23) & 0xff;
+            esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
         }
 
         result

@@ -152,8 +152,10 @@ async fn main(spawner: Spawner) -> ! {
         _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
 
+    info!("FreFall 800 firmware initialized!");
+
     loop {
-        info!("Heap usage: {}", esp_alloc::HEAP.stats());
+        //info!("Heap usage: {}", esp_alloc::HEAP.stats());
         Timer::after(Duration::from_secs(60)).await;
     }
 }
