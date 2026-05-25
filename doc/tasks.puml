@@ -1,0 +1,80 @@
+@startuml
+title: FreeFall 800 - Tasks
+
+package "adc.rs" {
+    interface BUTTON_CHANNEL
+    interface BOARD_TEMP
+    interface PROBE_TEMPS
+    [ADC Task] --> BUTTON_CHANNEL
+    [ADC Task] -right-> BOARD_TEMP
+    [ADC Task] --> PROBE_TEMPS
+}
+
+package "thermocouple.rs" {
+    interface THERMOCOUPLE_VALUE
+    [Thermocouple Task] --> THERMOCOUPLE_VALUE
+}
+
+package "buzzer.rs" {
+    interface BUZZ_CMD
+    BUZZ_CMD --> [Buzzer Task]
+}
+
+package "encoder.rs" {
+    interface ENCODER_CHANNEL
+    [Encoder Task] --> ENCODER_CHANNEL
+}
+
+package "lid_switch.rs" {
+interface LID_STATE_SIGNAL
+    [Lid Switch Task] --> LID_STATE_SIGNAL
+}
+
+package "fan.rs" {
+interface FAN_DUT_STATE_UPDATE
+    [Fan Task] --> FAN_DUT_STATE_UPDATE
+}
+
+
+package "device_state.rs" {
+    interface DEVICE_STATE_CHANGE
+    interface HISTORY
+    [Device State Task] --> DEVICE_STATE_CHANGE
+    [Device State Task] --> HISTORY
+}
+
+
+package "lcd.rs" {
+    interface DISPLAY_STATE
+    DISPLAY_STATE --> [LCD Task]
+}
+
+package "ui_state.rs" {
+    interface UI_DEVICE_STATE_UPDATE
+    [UI Task] --> DISPLAY_STATE
+    [UI Task] --> UI_DEVICE_STATE_UPDATE
+    [UI Task] --> BUZZ_CMD
+}
+
+package "server.rs" {
+    interface SERVER_DEVICE_UPDATE
+    interface DEVICE_CONFIG_UPDATE
+    [Server Task] --> SERVER_DEVICE_UPDATE
+    [Server Task] --> DEVICE_CONFIG_UPDATE
+}
+
+    BOARD_TEMP -left-> [Thermocouple Task]
+    THERMOCOUPLE_VALUE --> [Device State Task]
+    PROBE_TEMPS --> [Device State Task]
+    LID_STATE_SIGNAL --> [Device State Task]
+    FAN_DUT_STATE_UPDATE --> [Device State Task]
+    UI_DEVICE_STATE_UPDATE --> [Device State Task]
+    SERVER_DEVICE_UPDATE --> [Device State Task]
+    DEVICE_CONFIG_UPDATE --> [Device State Task]
+    DEVICE_STATE_CHANGE --> [Server Task]
+    HISTORY --> [Server Task]
+    DEVICE_STATE_CHANGE --> [UI Task]
+    BUTTON_CHANNEL --> [UI Task]
+    ENCODER_CHANNEL --> [UI Task]
+    DEVICE_STATE_CHANGE --> [Fan Task]
+@enduml
