@@ -1,40 +1,48 @@
-@startuml Front Panel UI
+@startuml
+title FreeFall 800 - Front Panel UI
 
 [*] --> OFF
-ON --> OFF : Ok hold (3s)
+ON -left> OFF : Ok hold (3s)
 
 state ON {
     OFF --> IDLE : Ok
     state IDLE {
-        IDLE_TEMP ---> IDLE_TIMER : 10s | knob up
-        IDLE_TIMER ---> IDLE_TEMP : knob_down
-        IDLE_TIMER ---> IDLE_MP1_TEMP : 10s | knob up
-        IDLE_MP1_TEMP ---> IDLE_TIMER : knob_down
+        IDLE_TEMP ---> IDLE_MP1_TEMP : 10s | knob up
+        IDLE_MP1_TEMP ---> IDLE_TEMP : knob_down
         IDLE_MP1_TEMP ---> IDLE_MP2_TEMP : 10s | !en | knob up
         IDLE_MP2_TEMP ---> IDLE_MP1_TEMP : knob_down
         IDLE_MP2_TEMP ---> IDLE_MP3_TEMP : 10s | !en | knob up
         IDLE_MP3_TEMP ---> IDLE_MP2_TEMP : knob_down
         IDLE_MP3_TEMP ---> IDLE_MP4_TEMP : 10s | !en | knob up
         IDLE_MP4_TEMP ---> IDLE_MP3_TEMP : knob_down
-        IDLE_MP4_TEMP ---> IDLE_TEMP : 10s | !en | knob up
-        IDLE_TEMP ---> IDLE_MP4_TEMP : knob_down
+        IDLE_MP4_TEMP ---> IDLE_TIMER : 10s | !en | knob up
+        IDLE_TIMER ---> IDLE_MP4_TEMP : knob_down
+        IDLE_TIMER ---> IDLE_TEMP : 10s | knob up
+        IDLE_TEMP ---> IDLE_TIMER : knob_down
     }
     IDLE : Display cycles through temperatures and time
 
-    IDLE --> SET_TEMP : Temp push
-    SET_TEMP --> IDLE : Ok push
+    IDLE -left-> SET_TIMER : Time push
+    SET_TIMER -left-> IDLE : Ok push\n(apply)
+    SET_TIMER -left-> IDLE : Connect push\n(cancel)
+
+    IDLE -right-> SET_TEMP : Temp push
+    SET_TEMP -right-> IDLE : Ok push\n(apply)
+    SET_TEMP -right-> IDLE : Connect push\n(cancel)
 
     IDLE --> SET_MP1_TEMP : MP push
-    SET_MP1_TEMP --> IDLE : Ok push
+    SET_MP1_TEMP --> IDLE : Ok push\n(apply)
+    SET_MP1_TEMP --> IDLE : Connect push\n(cancel)
     SET_MP1_TEMP --> SET_MP2_TEMP : MP push
-    SET_MP2_TEMP --> IDLE : Ok push
+    SET_MP2_TEMP --> IDLE : Ok push\n(apply)
+    SET_MP2_TEMP --> IDLE : Connect push\n(cancel)
     SET_MP2_TEMP --> SET_MP3_TEMP : MP push
-    SET_MP3_TEMP --> IDLE : Ok push
+    SET_MP3_TEMP --> IDLE : Ok push\n(apply)
+    SET_MP3_TEMP --> IDLE : Connect push\n(cancel)
     SET_MP3_TEMP --> SET_MP4_TEMP : MP push
-    SET_MP4_TEMP --> IDLE : Ok push | MP push
+    SET_MP4_TEMP --> IDLE : Ok push\n(apply)
+    SET_MP4_TEMP --> IDLE : Connect push\n(cancel)
 
-    IDLE --> SET_TIMER : Time push
-    SET_TIMER --> IDLE : Ok push
 }
 
 @enduml

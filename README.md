@@ -113,9 +113,19 @@ espflash write-bin --port /dev/ttyUSB0 --baud 115200 --chip esp32 0 firmware_dum
 ```
 
 ## Architecture
+
+### Tasks
 FreeFall 800 firmware makes heavy use of the embassy async tasks for separation of components. This diagram shows the overall structure of the project with the communication channels between them:
+
 ```plantuml
 ::include{file=doc/tasks.puml}
+```
+
+### UI Interface State Machine
+The front panel UI roughly follows the state machine shown below. There are some implementation details that are not shown, just to make the diagram readable:
+
+```plantuml
+::include{file=doc/front_panel_ui.puml}
 ```
 
 
