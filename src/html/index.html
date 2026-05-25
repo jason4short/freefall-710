@@ -39,7 +39,7 @@
     header p { color: var(--muted); font-size: .85rem; margin-top: .4rem; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
       gap: 1rem;
       width: 100%;
       max-width: 900px;
@@ -106,6 +106,7 @@
       display: flex;
       flex-direction: column;
       gap: 0;
+      flex-shrink: 0;
       background: #0d1117;
       border: 1px solid var(--border);
       border-left: none;
@@ -134,9 +135,10 @@
     }
     .input-spinner button:last-child { border-bottom: none; }
     .input-spinner button:hover { background: rgba(88, 166, 255, 0.3); }
+    .time-input .input-wrapper { min-width: auto; }
     .time-input input {
       width: 100%;
-      min-width: 0;
+      min-width: calc(2ch + 1.4rem);
       flex: 1;
       padding: .45rem .6rem;
       font-size: 2.2rem;
@@ -145,7 +147,7 @@
       background: #0d1117;
       border: 1px solid var(--border);
       border-radius: 6px 0 0 6px;
-      text-align: center;
+      text-align: right;
       font-family: inherit;
     }
     .time-input {
@@ -609,13 +611,28 @@
       await updateConfig();
       setInterval(updateState, 5000);
 
-      ['setTempInput', 'timerHours', 'timerMinutes', 'probe0Input', 'probe1Input', 'probe2Input', 'probe3Input'].forEach(id => {
+      const applyHandlers = {
+        setTempInput:  applySetTemp,
+        timerHours:    applyTimer,
+        timerMinutes:  applyTimer,
+        probe0Input:  () => applyProbe(0),
+        probe1Input:  () => applyProbe(1),
+        probe2Input:  () => applyProbe(2),
+        probe3Input:  () => applyProbe(3),
+      };
+      for (const [id, apply] of Object.entries(applyHandlers)) {
         const input = document.getElementById(id);
         if (input) {
           input.addEventListener('input', () => markInputModified(id));
           input.addEventListener('change', () => markInputModified(id));
+          input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              apply();
+            }
+          });
         }
-      });
+      }
     }
     window.addEventListener('load', init);
   </script>
