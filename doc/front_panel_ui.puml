@@ -4,7 +4,7 @@
 ON --> OFF : Ok hold (3s)
 
 state ON {
-    OFF --> IDLE : Ok hold (3s)
+    OFF --> IDLE : Ok
     state IDLE {
         IDLE_TEMP ---> IDLE_TIMER : 10s | knob up
         IDLE_TIMER ---> IDLE_TEMP : knob_down
@@ -23,7 +23,7 @@ state ON {
 
     IDLE --> SET_TEMP : Temp push
     SET_TEMP --> IDLE : Ok push
-    
+
     IDLE --> SET_MP1_TEMP : MP push
     SET_MP1_TEMP --> IDLE : Ok push
     SET_MP1_TEMP --> SET_MP2_TEMP : MP push
@@ -32,7 +32,7 @@ state ON {
     SET_MP3_TEMP --> IDLE : Ok push
     SET_MP3_TEMP --> SET_MP4_TEMP : MP push
     SET_MP4_TEMP --> IDLE : Ok push | MP push
-    
+
     IDLE --> SET_TIMER : Time push
     SET_TIMER --> IDLE : Ok push
 }

@@ -3,7 +3,7 @@ Open source and stand alone firmware for MasterBuilt Gravity 800 charcoal smoker
 
 [[_TOC_]]
 
-This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services. 
+This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
 
 >>> [!caution] Caution - Pre-Alpha Firmware
 So far this project has mainly just been hacked together as a proof of concept. This shouldn't even be considered Alpha firmware:
@@ -80,7 +80,7 @@ The programming header is located on the back of the controller board with the f
 2. `TXD` - USART TX
 3. `BOOT` - Boot/Flash Mode, IO0 - Pull low for boot loader
 4. `GND`
-5. `+3.3V` 
+5. `+3.3V`
 
 Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT` directly to ground if you just want to program the controller, if you want serial debug while firmware is running, connect to `GND` with a switch.
 
@@ -111,6 +111,13 @@ If you would like to put the factory firmware back on your controller, run the f
 ```bash
 espflash write-bin --port /dev/ttyUSB0 --baud 115200 --chip esp32 0 firmware_dump.bin
 ```
+
+## Architecture
+FreeFall 800 firmware makes heavy use of the embassy async tasks for separation of components. This diagram shows the overall structure of the project with the communication channels between them:
+```plantuml
+::include{file=doc/tasks.puml}
+```
+
 
 ## License
 Licensed under the GNU General Public License v3.0 — see [LICENSE](LICENSE).
