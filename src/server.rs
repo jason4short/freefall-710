@@ -7,10 +7,11 @@ use esp_radio::wifi::{
 };
 use esp_hal::time::{Instant as HalInstant, Duration as HalDuration};
 
+use core::fmt;
 use static_cell::StaticCell;
 use serde::{Deserialize, Deserializer, Serialize};
 use alloc::string::String;
-use picoserve::{response::StatusCode, routing::{get, get_service}, Error as ServerError};
+use picoserve::{response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service}, Error as ServerError};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -209,10 +210,11 @@ impl HistoryResponseSample {
     }
 }
 
-// Wraps a history_store::Snapshot so it can be serialized as a JSON array of
-// HistoryResponseSample (newest-first). The Snapshot holds INTERVAL for its
-// lifetime, blocking decimation; each batch read inside Serialize briefly
-// acquires the (sync) HISTORY lock.
+// Streams the history as a JSON array of HistoryResponseSample (newest-first)
+// using HTTP chunked transfer encoding. Each 16-sample read batch becomes one
+// HTTP chunk, so we read each sample from HISTORY exactly once.
+//
+// The Snapshot holds DECIMATION_LOCK for its lifetime, blocking decimation.
 struct HistoryResponse {
     snapshot: history_store::Snapshot,
 }
@@ -223,28 +225,78 @@ impl HistoryResponse {
     }
 }
 
-impl Serialize for HistoryResponse {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
+// Hand-rolled JSON serialization for HistoryResponseSample. 
+// Using Serde serialization would force a heap allocation per sample, where as
+// if we manually implement our own serialization that can operate on a the ChunkWriter
+// the json data is writen directly into the reponse buffer with no allocation.
+impl fmt::Display for HistoryResponseSample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{{\"age\":{},\"current_temp_c\":", self.age)?;
+        match self.current_temp_c {
+            Some(t) => write!(f, "{t}")?,
+            None => write!(f, "null")?,
+        }
+        write!(f, ",\"probe_temp_c\":[")?;
+        for (i, p) in self.probe_temp_c.iter().enumerate() {
+            if i > 0 { write!(f, ",")?; }
+            match p {
+                Some(t) => write!(f, "{t}")?,
+                None => write!(f, "null")?,
+            }
+        }
+        write!(f, "],\"set_temp_c\":")?;
+        match self.set_temp_c {
+            Some(t) => write!(f, "{t}")?,
+            None => write!(f, "null")?,
+        }
+        write!(f, ",\"probe_set_temp_c\":[")?;
+        for (i, p) in self.probe_set_temp_c.iter().enumerate() {
+            if i > 0 { write!(f, ",")?; }
+            match p {
+                Some(t) => write!(f, "{t}")?,
+                None => write!(f, "null")?,
+            }
+        }
+        write!(f, "],\"fan_speed_pct\":{}}}", self.fan_speed_pct)
+    }
+}
 
-        let mut seq = serializer.serialize_seq(Some(self.snapshot.len))?;
+impl Chunks for HistoryResponse {
+    fn content_type(&self) -> &'static str {
+        "application/json"
+    }
 
+    async fn write_chunks<W: picoserve::io::Write>(
+        self,
+        mut writer: ChunkWriter<W>,
+    ) -> Result<ChunksWritten, W::Error> {
         const BATCH: usize = 16;
         let mut buf = [HistorySample::default(); BATCH];
+        let snapshot_time = self.snapshot.snapshot_time;
+        let len = self.snapshot.len;
 
+        let mut first = true;
         let mut start = 0;
-        while start < self.snapshot.len {
+
+        writer.write_chunk(b"[").await?;
+
+        while start < len {
             let n = self.snapshot.read_batch(start, &mut buf);
             if n == 0 { break; }
             for sample in &buf[..n] {
-                seq.serialize_element(
-                    &HistoryResponseSample::from_sample(*sample, self.snapshot.snapshot_time)
-                )?;
+                let s = HistoryResponseSample::from_sample(*sample, snapshot_time);
+                if first {
+                    writer.write_fmt(format_args!("{s}")).await?;
+                    first = false;
+                } else {
+                    writer.write_fmt(format_args!(",{s}")).await?;
+                }
             }
             start += n;
         }
 
-        seq.end()
+        writer.write_chunk(b"]").await?;
+        writer.finalize().await
     }
 }
 
@@ -253,15 +305,13 @@ async fn handle_options() -> impl picoserve::response::IntoResponse {
 }
 
 async fn handle_status() -> impl picoserve::response::IntoResponse {
-    let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
-    let state = receiver.try_get().unwrap_or(DeviceState::idle());
+    let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
 
     picoserve::response::Json(ApiStatusResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_control_get() -> impl picoserve::response::IntoResponse {
-    let mut receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
-    let state = receiver.try_get().unwrap_or(DeviceState::idle());
+    let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
 
     picoserve::response::Json(ApiControlResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
 }
@@ -317,7 +367,7 @@ async fn handle_control_post(picoserve::extract::Json(control): picoserve::extra
 }
 
 async fn handle_history() -> impl picoserve::response::IntoResponse {
-    picoserve::response::Json(HistoryResponse::new().await).into_response().with_headers(CORS_ORIGIN)
+    ChunkedResponse::new(HistoryResponse::new().await).into_response().with_headers(CORS_ORIGIN)
 }
 
 async fn handle_config_get() -> impl picoserve::response::IntoResponse {
@@ -364,8 +414,6 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
 
 #[embassy_executor::task]
 pub async fn l2_network_task(mut controller: WifiController<'static>) {
-    info!("[wifi] Starting connection task");
-
     loop {
         let wifi_config = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().wifi_config.unwrap();
         let client_cfg = WifiConfig::Station(
@@ -397,8 +445,6 @@ pub static STACK: StaticCell<Stack> = StaticCell::new();
 
 #[embassy_executor::task]
 pub async fn l3_network_task(net_stack: &'static Stack<'static>) {
-    info!("[server] Starting server task");
-
     loop {
         info!("[server] Waiting for IP address");
         net_stack.wait_config_up().await;
@@ -454,7 +500,7 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
 
     loop {
         let mut socket = TcpSocket::new(*net_stack, &mut rx_buf, &mut tx_buf);
-        socket.set_timeout(Some(Duration::from_secs(1)));
+        socket.set_timeout(Some(Duration::from_secs(30)));
 
         match socket.accept(80).await {
             Ok(()) => {
@@ -467,7 +513,9 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
                 .serve(socket)
                 .await {
                     Ok(_) => {},
-                    Err(ServerError::Read(TcpError::ConnectionReset)) => {}, // Ignore ConnectionReset error
+                    Err(ServerError::Read(TcpError::ConnectionReset)) => {},
+                    Err(ServerError::ReadTimeout(_)) => {},  // keep-alive idle close
+                    Err(ServerError::WriteTimeout(_)) => {}, // TCP shutdown flush
                     Err(e) => {
                         info!("[http] serve error: {:?}", e);
                     }
