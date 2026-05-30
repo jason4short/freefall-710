@@ -3,11 +3,14 @@ use esp_nvs::{Key, Nvs};
 use esp_radio::wifi::Ssid;
 use esp_storage::FlashStorage;
 use alloc::string::String;
+use alloc::vec::Vec;
+use libm::{expf, logf};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::{info, error};
 
 use crate::server;
+use crate::thermistor;
 
 pub static DEVICE_CONFIG: Watch<CriticalSectionRawMutex, DeviceConfig, 1> = Watch::new();
 
@@ -110,12 +113,18 @@ impl DeviceConfig {
     }
 
     pub fn initialize(nvs: &mut ConfigNvs) {
-        let config = if namespace_exists(nvs) {
+        let config = if namespace_exists(nvs, NAMESPACE) {
             Self::load_config(nvs)
         } else {
-            let default_config = Self::default();
-            default_config.save_config(nvs);
-            default_config
+            // Our DeviceConfig namespace doesn't exist, try to load from factory firmware,
+            // if that's not available, then initialize from defaults.
+            let config = if namespace_exists(nvs, MIGRATION_NAMESPACE) {
+                Self::migrate_config(nvs)
+            } else {
+                Self::default()
+            };
+            config.save_config(nvs);
+            config
         };
         DEVICE_CONFIG.sender().send(config);
     }
@@ -187,6 +196,44 @@ impl DeviceConfig {
             wifi_config,
         }
     }
+
+    /// Build a config by importing values from factory firmware
+    pub fn migrate_config(nvs: &mut ConfigNvs) -> DeviceConfig {
+        let mut config = DeviceConfig::default();
+        let old_ns = Key::from_str(MIGRATION_NAMESPACE);
+
+        // Seset: thermocouple offset stored as a whole-degree-F offset.
+        if let Ok(seset) = nvs.get::<i16>(&old_ns, &Key::from_str("Seset")) {
+            config.thermocouple_cal.offset = thermistor::f_offset_to_c(seset as f32);
+        }
+
+        // ofet1..ofet4: per-probe offset in degrees F. The old firmware applied
+        // it as a flat temperature offset.
+        for (i, cal) in config.probe_cal.iter_mut().enumerate() {
+            if let Ok(ofet) = nvs.get::<i16>(&old_ns, &Key::from_str(&alloc::format!("ofet{}", i + 1))) {
+                let offset_c = thermistor::f_offset_to_c(ofet as f32);
+                *cal = apply_temp_offset_to_thermistor_cal(*cal, offset_c);
+            }
+        }
+
+        // xssid/xpwd: wifi credentials stored as blobs. Only adopt them if both
+        // are present and non-empty (and the password fits).
+        if let (Some(ssid), Some(pwd)) = (
+            read_old_blob_string(nvs, &old_ns, "xssid"),
+            read_old_blob_string(nvs, &old_ns, "xpwd"),
+        ) {
+            if !ssid.is_empty() && !pwd.is_empty() {
+                if let Ok(password) = FixedStr::try_from(pwd.as_str()) {
+                    config.wifi_config = Some(WifiConfig {
+                        ssid: ssid.as_str().into(),
+                        password,
+                    });
+                }
+            }
+        }
+
+        config
+    }
 }
 
 impl ThermistorCalibration {
@@ -221,7 +268,11 @@ pub async fn device_config_task(mut nvs: ConfigNvs) {
 // Private code for managing storage keys
 // --------------------------------
 
+// Namespace we will use to hold our configuration parameters
 const NAMESPACE: &str = "freefall";
+
+// Namespace used when migrating from factory firmware
+const MIGRATION_NAMESPACE: &str = "storage";
 
 // NVS keys are limited to 15 bytes.
 const KEY_GAIN_P: &str = "gain_p";
@@ -252,8 +303,8 @@ const PROBE_KEYS: [ThermistorKeys; 4] = [
 
 const EMPTY_PASSWORD: FixedStr<256> = FixedStr { len: 0, buf: [0u8; 256] };
 
-fn namespace_exists(nvs: &ConfigNvs) -> bool {
-    nvs.namespaces().any(|ns| *ns == Key::from_str(NAMESPACE))
+fn namespace_exists(nvs: &ConfigNvs, namespace: &str) -> bool {
+    nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
 }
 
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
@@ -294,5 +345,48 @@ fn write_str(nvs: &mut ConfigNvs, key: &str, value: &str) {
 fn delete_key(nvs: &mut ConfigNvs, key: &str) {
     if let Err(e) = nvs.delete(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
         error!("Failed to delete {key} from NVS: {e:?}");
+    }
+}
+// Read a string the old firmware stored as a NUL-padded blob. Returns None if
+// the key is missing/unreadable or the bytes aren't valid UTF-8.
+fn read_old_blob_string(nvs: &mut ConfigNvs, namespace: &Key, key: &str) -> Option<String> {
+    let bytes = nvs.get::<Vec<u8>>(namespace, &Key::from_str(key)).ok()?;
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    core::str::from_utf8(&bytes[..end]).ok().map(String::from)
+}
+
+// Fold a flat temperature offset into a thermistor's Beta-model parameters.
+//
+// A constant temperature offset can't be represented exactly by the Beta model
+// (R = R0*exp(beta*(1/T - 1/T0))), so we do a two-point recalibration: take two
+// points on the current calibration curve at 25C and 100C, shift both
+// by the offset, and solve the linearized model 1/T = A + B*ln(R) exactly
+// through them. beta = 1/B and T0 are recovered from the fit; R0 is held fixed
+// because the Beta model has only two independent degrees of freedom (R0 is
+// just the reference anchor).
+fn apply_temp_offset_to_thermistor_cal(cal: ThermistorCalibration, offset_c: f32) -> ThermistorCalibration {
+    if offset_c == 0.0 {
+        return cal;
+    }
+
+    const KELVIN: f32 = 273.15;
+    const T1_C: f32 = 25.0;
+    const T2_C: f32 = 100.0;
+
+    let t0_k = cal.t0_c + KELVIN;
+    let r_at = |t_c: f32| cal.r0_ohm * expf(cal.beta * (1.0 / (t_c + KELVIN) - 1.0 / t0_k));
+    let (x1, x2) = (logf(r_at(T1_C)), logf(r_at(T2_C)));
+    let (y1, y2) = (1.0 / (T1_C + KELVIN + offset_c), 1.0 / (T2_C + KELVIN + offset_c));
+
+    // y = A + B*x, where B = 1/beta and A = 1/T0 - B*ln(R0).
+    let b = (y1 - y2) / (x1 - x2);
+    let a = y1 - b * x1;
+
+    let t0_new_k = 1.0 / (a + b * logf(cal.r0_ohm));
+
+    ThermistorCalibration {
+        t0_c: t0_new_k - KELVIN,
+        r0_ohm: cal.r0_ohm,
+        beta: 1.0 / b,
     }
 }

@@ -19,6 +19,12 @@ pub fn degrees_f_to_c(f: f32) -> f32 {
 
 }
 
+// Convert a temperature *offset* (delta) from degrees F to degrees C. Unlike an
+// absolute temperature this is a difference, so only the 5/9 scale applies.
+pub fn f_offset_to_c(f_offset: f32) -> f32 {
+    f_offset * 5.0 / 9.0
+}
+
 pub fn adc_to_degrees_c(adc_val: u16, therm_type: ThermistorType, cal: &ThermistorCalibration) -> f32 {
     // The high divider resistor is fixed hardware, distinct per sensor
     // circuit, so it stays a constant rather than a calibration parameter.
