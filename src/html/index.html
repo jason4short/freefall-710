@@ -49,7 +49,8 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 1.25rem 1.5rem;
-      align-self: start;
+      display: flex;
+      flex-direction: column;
     }
     .card-label {
       font-size: .7rem;
@@ -913,6 +914,30 @@
       </div>
       <div class="card-sub">Integral Limit</div>
     </div>
+    
+    <div class="card">
+      <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
+      <div class="card-value">
+        <div class="toggle-switch">
+          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(this.checked)">
+          <label for="configLidSwitchEnable" class="toggle-slider"></label>
+        </div>
+        <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
+      </div>
+      <div class="card-sub">Enable Lid Switch</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple Calibration</div>
+      <div class="card-value">
+        <input id="configTcScale" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Scale (&deg;C/LSB)</div>
+      <div class="card-value">
+        <input id="configTcOffset" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Offset (&deg;C)</div>
+    </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Board Temp Sensor Calibration</div>
@@ -931,7 +956,7 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F356; Probe 1 Calibration</div>
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1 Calibration</div>
       <div class="card-value">
         <input id="configProbe0T0" type="number" placeholder="--" step="any" class="config-input input-flex">
       </div>
@@ -947,7 +972,7 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F356; Probe 2 Calibration</div>
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2 Calibration</div>
       <div class="card-value">
         <input id="configProbe1T0" type="number" placeholder="--" step="any" class="config-input input-flex">
       </div>
@@ -963,7 +988,7 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F356; Probe 3 Calibration</div>
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3 Calibration</div>
       <div class="card-value">
         <input id="configProbe2T0" type="number" placeholder="--" step="any" class="config-input input-flex">
       </div>
@@ -979,7 +1004,7 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F356; Probe 4 Calibration</div>
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4 Calibration</div>
       <div class="card-value">
         <input id="configProbe3T0" type="number" placeholder="--" step="any" class="config-input input-flex">
       </div>
@@ -992,30 +1017,6 @@
         <input id="configProbe3Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
       </div>
       <div class="card-sub">Beta (K)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F525; Thermocouple Calibration</div>
-      <div class="card-value">
-        <input id="configTcScale" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Scale (&deg;C/LSB)</div>
-      <div class="card-value">
-        <input id="configTcOffset" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Offset (&deg;C)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
-      <div class="card-value">
-        <div class="toggle-switch">
-          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(this.checked)">
-          <label for="configLidSwitchEnable" class="toggle-slider"></label>
-        </div>
-        <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
-      </div>
-      <div class="card-sub">Enable Lid Switch</div>
     </div>
 
     <div class="card">
