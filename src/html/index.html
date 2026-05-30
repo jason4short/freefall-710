@@ -356,6 +356,7 @@
 
     async function refreshHistoryFromServer() {
       try {
+        timePlot.setEmptyMessage('Loading…');
         const samples = await fetch(`${apiBase}/history`).then(r => r.json());
         // Approximate server snapshot time as "now"; per-sample wall clock = snapshot - age.
         const snapshotTime = Date.now();
@@ -383,6 +384,8 @@
         }
       } catch (e) {
         console.error('Failed to fetch history:', e);
+      } finally {
+        timePlot.setEmptyMessage('No data');
       }
     }
 
@@ -586,11 +589,12 @@
         padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
         maxSamples:     10000,
 
-        font:           "0.7rem",  // any CSS font string
+        font:           "0.7rem sans-serif",  // any CSS font string (family required)
         background:     "#161b22",         // area outside the plot axes
         plotBackground: "#161b22",         // area inside the plot axes
         gridColor:      "#30363d",
         axisColor:      "#8b949e",
+        emptyMessage:   "Loading…",  // shown until the history endpoint responds
         series: {
            "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
            "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },

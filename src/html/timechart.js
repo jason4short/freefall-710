@@ -179,6 +179,7 @@
 
     clear()   { this._samples = []; this._draw(); }
     resize()  { this._draw(); }
+    setEmptyMessage(msg) { this._cfg.emptyMessage = msg; this._draw(); }
     destroy() { if (this._ro) this._ro.disconnect(); }
 
     // ── Config ─────────────────────────────────────────────────────────────────
@@ -220,6 +221,7 @@
         plotBackground: cfg.plotBackground || "#ffffff",
         gridColor:      cfg.gridColor      || "#e0e0e0",
         axisColor:      cfg.axisColor      || "#555555",
+        emptyMessage:   cfg.emptyMessage   || "No data",
       };
     }
 
@@ -408,16 +410,22 @@
     }
 
     _drawXAxis(ctx, tMin, tMax, spanMs, px0, px1, py0, py1, cfg) {
-      const targetTicks = Math.max(2, Math.floor((px1 - px0) / 80));
-      const interval    = niceInterval(spanMs, targetTicks);
-      const start       = Math.ceil(tMin / interval) * interval;
-      const tickLen     = 5;
-
       ctx.font         = cfg.font;
       ctx.fillStyle    = cfg.axisColor;
       ctx.textAlign    = "center";
       ctx.textBaseline = "top";
 
+      // Target a tick density based on label width, but niceInterval rounds to
+      // a "nice" step that may land finer than requested — so also guard each
+      // label at draw time and skip any that would collide with the previous.
+      const labelW      = ctx.measureText(formatTime(tMax, spanMs)).width;
+      const targetTicks = Math.max(2, Math.floor((px1 - px0) / (labelW + 24)));
+      const interval    = niceInterval(spanMs, targetTicks);
+      const start       = Math.ceil(tMin / interval) * interval;
+      const tickLen     = 5;
+      const minLabelGap = 12;
+
+      let lastLabelRight = -Infinity;
       for (let t = start; t <= tMax + interval * 0.001; t += interval) {
         const x = lerp(t, tMin, tMax, px0, px1);
         if (x < px0 - 1 || x > px1 + 1) continue;
@@ -430,7 +438,12 @@
         ctx.strokeStyle = cfg.axisColor;
         ctx.beginPath(); ctx.moveTo(x, py1); ctx.lineTo(x, py1 + tickLen); ctx.stroke();
 
-        ctx.fillText(formatTime(t, spanMs), x, py1 + tickLen + 3);
+        const label = formatTime(t, spanMs);
+        const halfW = ctx.measureText(label).width / 2;
+        if (x - halfW >= lastLabelRight + minLabelGap) {
+          ctx.fillText(label, x, py1 + tickLen + 3);
+          lastLabelRight = x + halfW;
+        }
       }
     }
 
@@ -485,13 +498,14 @@
     }
 
     _drawEmptyMessage(ctx, cx, cy, cfg) {
+      ctx.save();
       ctx.fillStyle    = cfg.axisColor;
-      ctx.font         = cfg.font;
+      ctx.font         = "bold 1.4rem sans-serif";
       ctx.textAlign    = "center";
       ctx.textBaseline = "middle";
-      ctx.globalAlpha  = 0.4;
-      ctx.fillText("No data", cx, cy);
-      ctx.globalAlpha  = 1;
+      ctx.globalAlpha  = 0.85;
+      ctx.fillText(cfg.emptyMessage, cx, cy);
+      ctx.restore();
     }
   }
 
