@@ -1,10 +1,8 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
-use embedded_storage::{ReadStorage, Storage};
-use esp_bootloader_esp_idf::partitions::FlashRegion;
+use esp_nvs::{Key, Nvs};
 use esp_radio::wifi::Ssid;
 use esp_storage::FlashStorage;
 use alloc::string::String;
-use core::mem;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::{info, error};
@@ -12,6 +10,9 @@ use log::{info, error};
 use crate::server;
 
 pub static DEVICE_CONFIG: Watch<CriticalSectionRawMutex, DeviceConfig, 1> = Watch::new();
+
+// Create alias for specifc NVS type for convenience
+pub type ConfigNvs = Nvs<&'static mut FlashStorage<'static>>;
 
 #[derive(Clone, Copy)]
 pub struct FixedStr<const N: usize> {
@@ -77,87 +78,134 @@ impl DeviceConfig {
         }
     }
 
-    pub fn initialize<S: Storage>(nvs_storage: &mut S) {
-        let flash_config = Self::load_config(nvs_storage);
-        match flash_config {
-            Some(config) => {
-                DEVICE_CONFIG.sender().send(config);
+    pub fn initialize(nvs: &mut ConfigNvs) {
+        let config = if namespace_exists(nvs) {
+            Self::load_config(nvs)
+        } else {
+            let default_config = Self::default();
+            default_config.save_config(nvs);
+            default_config
+        };
+        DEVICE_CONFIG.sender().send(config);
+    }
+
+    pub fn save_config(&self, nvs: &mut ConfigNvs) {
+        write_f32(nvs, KEY_GAIN_P, self.gain_p);
+        write_f32(nvs, KEY_GAIN_I, self.gain_i);
+        write_f32(nvs, KEY_GAIN_D, self.gain_d);
+        write_f32(nvs, KEY_INT_LIM, self.integral_limit);
+        write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
+
+        match &self.wifi_config {
+            Some(wifi) => {
+                write_str(nvs, KEY_WIFI_SSID, wifi.ssid.as_str());
+                write_str(nvs, KEY_WIFI_PWD, String::from(wifi.password).as_str());
             }
             None => {
-                let default_config = Self::default();
-                default_config.save_config(nvs_storage);
-                DEVICE_CONFIG.sender().send(default_config);
+                delete_key(nvs, KEY_WIFI_SSID);
+                delete_key(nvs, KEY_WIFI_PWD);
             }
         }
     }
 
-    pub fn save_config<S: Storage>(&self, storage: &mut S) {
-        let buf = self.serialize();
-        match storage.write(0, &buf) {
-            Ok(_) => {}
-            Err(_) => {
-                log::error!("Failed to write config to flash");
+    fn load_config(nvs: &mut ConfigNvs) -> DeviceConfig {
+        let defaults = DeviceConfig::default();
+
+        let wifi_config = match read_str(nvs, KEY_WIFI_SSID) {
+            Some(ssid) => {
+                let password = read_str(nvs, KEY_WIFI_PWD)
+                    .and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok())
+                    .unwrap_or(EMPTY_PASSWORD);
+                Some(WifiConfig {
+                    ssid: ssid.as_str().into(),
+                    password,
+                })
             }
+            // No SSID key means wifi was explicitly cleared
+            None => None,
+        };
+
+        DeviceConfig {
+            gain_p: read_f32(nvs, KEY_GAIN_P, defaults.gain_p),
+            gain_i: read_f32(nvs, KEY_GAIN_I, defaults.gain_i),
+            gain_d: read_f32(nvs, KEY_GAIN_D, defaults.gain_d),
+            integral_limit: read_f32(nvs, KEY_INT_LIM, defaults.integral_limit),
+            lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
+            wifi_config,
         }
     }
-
-    fn load_config<S: ReadStorage>(storage: &mut S) -> Option<DeviceConfig> {
-        let mut buf = [0u8; TOTAL_SIZE];
-        match storage.read(0, &mut buf) {
-            Ok(_) => DeviceConfig::deserialize(&buf),
-            Err(_) => None,
-        }
-    }
-
 }
 
 #[embassy_executor::task]
-pub async fn device_config_task(mut nvs_storage: FlashRegion<'static, FlashStorage<'static>>) {
+pub async fn device_config_task(mut nvs: ConfigNvs) {
     // Update flash on each config update
     let new_config_rcvr = server::DEVICE_CONFIG_UPDATE.receiver();
     loop {
         let config = new_config_rcvr.receive().await;
-        config.save_config(&mut nvs_storage);
+        config.save_config(&mut nvs);
         DEVICE_CONFIG.sender().send(config);
     }
 }
 
 
 //---------------------------------
-// Private code for managing low level flash layout below
+// Private code for managing storage keys
 // --------------------------------
 
+const NAMESPACE: &str = "freefall";
 
-const MAGIC_WORD_CODE: u32 = 0x1234_4567;
-const MAGIC_WORD_SIZE: usize = mem::size_of::<u32>();
-const CONFIG_SIZE: usize = mem::size_of::<DeviceConfig>();
-const TOTAL_SIZE: usize = MAGIC_WORD_SIZE + CONFIG_SIZE;
+// NVS keys are limited to 15 bytes.
+const KEY_GAIN_P: &str = "gain_p";
+const KEY_GAIN_I: &str = "gain_i";
+const KEY_GAIN_D: &str = "gain_d";
+const KEY_INT_LIM: &str = "int_lim";
+const KEY_LID_SW: &str = "lid_sw";
+const KEY_WIFI_SSID: &str = "wifi_ssid";
+const KEY_WIFI_PWD: &str = "wifi_pwd";
 
-impl DeviceConfig {
-    fn serialize(&self) -> [u8; TOTAL_SIZE] {
-        let mut buf = [0u8; TOTAL_SIZE];
+const EMPTY_PASSWORD: FixedStr<256> = FixedStr { len: 0, buf: [0u8; 256] };
 
-        // Magic word is located before config data
-        buf[..MAGIC_WORD_SIZE].copy_from_slice(&MAGIC_WORD_CODE.to_le_bytes());
+fn namespace_exists(nvs: &ConfigNvs) -> bool {
+    nvs.namespaces().any(|ns| *ns == Key::from_str(NAMESPACE))
+}
 
-        let config_bytes: &[u8] = unsafe {
-            core::slice::from_raw_parts(
-                self as *const DeviceConfig as *const u8,
-                CONFIG_SIZE,
-            )
-        };
-        buf[MAGIC_WORD_SIZE..].copy_from_slice(config_bytes);
-        buf
+// NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
+fn read_f32(nvs: &mut ConfigNvs, key: &str, default: f32) -> f32 {
+    match nvs.get::<u32>(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
+        Ok(bits) => f32::from_bits(bits),
+        Err(_) => default,
     }
+}
 
-    fn deserialize(buf: &[u8; TOTAL_SIZE]) -> Option<Self> {
-        let magic = u32::from_le_bytes(buf[..MAGIC_WORD_SIZE].try_into().unwrap());
-        if magic != MAGIC_WORD_CODE {
-            return None;
-        }
-        let config: DeviceConfig = unsafe {
-            core::ptr::read_unaligned(buf[MAGIC_WORD_SIZE..].as_ptr() as *const DeviceConfig)
-        };
-        Some(config)
+fn read_bool(nvs: &mut ConfigNvs, key: &str, default: bool) -> bool {
+    nvs.get::<bool>(&Key::from_str(NAMESPACE), &Key::from_str(key))
+        .unwrap_or(default)
+}
+
+fn read_str(nvs: &mut ConfigNvs, key: &str) -> Option<String> {
+    nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key)).ok()
+}
+
+fn write_f32(nvs: &mut ConfigNvs, key: &str, value: f32) {
+    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value.to_bits()) {
+        error!("Failed to write {key} to NVS: {e:?}");
+    }
+}
+
+fn write_bool(nvs: &mut ConfigNvs, key: &str, value: bool) {
+    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
+        error!("Failed to write {key} to NVS: {e:?}");
+    }
+}
+
+fn write_str(nvs: &mut ConfigNvs, key: &str, value: &str) {
+    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
+        error!("Failed to write {key} to NVS: {e:?}");
+    }
+}
+
+fn delete_key(nvs: &mut ConfigNvs, key: &str) {
+    if let Err(e) = nvs.delete(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
+        error!("Failed to delete {key} from NVS: {e:?}");
     }
 }

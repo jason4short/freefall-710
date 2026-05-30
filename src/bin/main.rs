@@ -75,18 +75,25 @@ async fn main(spawner: Spawner) -> ! {
     let flash = FLASH.init(FlashStorage::new(peripherals.FLASH));
     let pt_mem = PT_MEM.init([0u8; partitions::PARTITION_TABLE_MAX_LEN]);
 
-    // Locate the NVS partition from the on-chip partition table.
-    let pt = partitions::read_partition_table(flash, pt_mem)
-        .expect("Could not read partition table");
+    // Locate the NVS partition from the on-chip partition table. esp-nvs does
+    // its own partition-relative addressing, so we only need the absolute
+    // offset/size here and hand it the whole flash below.
+    let (nvs_offset, nvs_size) = {
+        let pt = partitions::read_partition_table(flash, pt_mem)
+            .expect("Could not read partition table");
 
-    let nvs_partition_entry = pt
-        .find_partition(partitions::PartitionType::Data(
-            partitions::DataPartitionSubType::Nvs,
-        ))
-        .expect("Partition table read error")
-        .expect("NVS partition not found");
+        let nvs_partition_entry = pt
+            .find_partition(partitions::PartitionType::Data(
+                partitions::DataPartitionSubType::Nvs,
+            ))
+            .expect("Partition table read error")
+            .expect("NVS partition not found");
 
-    let mut nvs = nvs_partition_entry.as_embedded_storage(flash);
+        (nvs_partition_entry.offset() as usize, nvs_partition_entry.len() as usize)
+    };
+
+    let mut nvs = esp_nvs::Nvs::new(nvs_offset, nvs_size, flash)
+        .expect("Failed to open NVS partition");
     device_config::DeviceConfig::initialize(&mut nvs);
 
     // Configure network stack
