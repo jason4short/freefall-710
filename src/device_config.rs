@@ -105,10 +105,13 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration { scale: 0.00390543072717 * 5.0 / 9.0, offset: 0.0 },
 
             lid_switch_enable: true,
-            wifi_config: Some(WifiConfig {
-                ssid: env!("DEFAULT_SSID").into(),
-                password: env!("DEFAULT_PASSWORD").try_into().unwrap(),
-            })
+            wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
+                (Some(ssid), Some(password)) => Some(WifiConfig {
+                    ssid: ssid.into(),
+                    password: password.try_into().unwrap(),
+                }),
+                _ => None
+            }
         }
     }
 
