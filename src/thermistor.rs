@@ -3,6 +3,8 @@ use libm::logf;
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
 
+use crate::device_config::ThermistorCalibration;
+
 pub enum ThermistorType {
     BoardNTC,
     Probe
@@ -17,15 +19,14 @@ pub fn degrees_f_to_c(f: f32) -> f32 {
 
 }
 
-pub fn adc_to_degrees_c(adc_val: u16, therm_type: ThermistorType) -> f32 {
-    match therm_type {
-        ThermistorType::BoardNTC => {
-            resistance_to_c(adc_to_resistance(adc_val, 10000.0), 4104.0, 25.0, 10000.0)
-        },
-        ThermistorType::Probe => {
-            resistance_to_c(adc_to_resistance(adc_val, 47000.0), 4331.0, -13.33, 1592000.0)
-        }
-    }
+pub fn adc_to_degrees_c(adc_val: u16, therm_type: ThermistorType, cal: &ThermistorCalibration) -> f32 {
+    // The high divider resistor is fixed hardware, distinct per sensor
+    // circuit, so it stays a constant rather than a calibration parameter.
+    let r_high = match therm_type {
+        ThermistorType::BoardNTC => 10000.0,
+        ThermistorType::Probe => 47000.0,
+    };
+    resistance_to_c(adc_to_resistance(adc_val, r_high), cal.beta, cal.t0_c, cal.r0_ohm)
 }
 
 fn adc_to_resistance(adc_val: u16, r_high: f32) -> f32 {
