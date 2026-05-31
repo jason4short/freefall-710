@@ -165,7 +165,7 @@ impl <'a> UIState<'a> {
                                     let time_remaining = dur - time_elapsed;
                                     disp.set_characters_time(
                                         time_remaining.as_hours() as u8,
-                                        (time_remaining - HalDuration::from_hours(time_remaining.as_hours())).as_minutes() as u8,
+                                        (time_remaining - HalDuration::from_hours(time_remaining.as_hours())).as_millis().div_ceil(60000) as u8,
                                         false, lcd::SegmentState::On, [false; 4]);
                                 } else {
                                     disp.set_characters_time(0, 0, false, lcd::SegmentState::On, [false; 4]);
@@ -294,8 +294,14 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                         if let Some((_, start)) = state.device_state.timer {
                             state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(None, start)).await;
                         }
+                    } else {
+                        for (i, &active) in state.probe_alarm_active.iter().enumerate() {
+                            if active {
+                                state.device_state_update_sender.send(UIDeviceStateUpdate::SetProbeTemp(i as u8, None)).await;
+                                break;
+                            }
+                        }
                     }
-                    state.probe_alarm_active = [false; 4];
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Timer) {
                     state.on_state = UIOnState::SetTimer;
                     state.set_timer_cur = if let Some((dur, start)) = state.device_state.timer {
@@ -416,7 +422,7 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Timer;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(Some(state.set_timer_cur + HalDuration::from_secs(59)), HalInstant::now())).await;
+                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(Some(state.set_timer_cur), HalInstant::now())).await;
                 } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Connect) {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
