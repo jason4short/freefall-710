@@ -12,6 +12,7 @@ use heapless::Vec;
 use log::info;
 
 use crate::thermistor;
+use crate::device_config::{self, DeviceConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Button {
@@ -120,6 +121,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
 
     let button_sender = BUTTON_CHANNEL.sender();
 
+    let mut config_rcvr = device_config::DEVICE_CONFIG.anon_receiver();
+
     // Thermistor sample buffers
     let mut board_temp_samples = Vec::<u16, 10>::new();
     let mut probe_temp_samples  = Vec::<[Option<u16>; 4], 10>::new();
@@ -180,6 +183,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     button_timeout = false;
                                 }
 
+                                let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
+
                                 // Push the latest board NTC sample into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
                                 _ = board_temp_samples.push(parsed_data.board_temp);
                                 if board_temp_samples.is_full() {
@@ -187,7 +192,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                         (min.min(v), max.max(v), sum + v as u32)
                                     });
                                     let avg = ((sum - min as u32 - max as u32) / (board_temp_samples.len() as u32 - 2)) as u16;
-                                    BOARD_TEMP.lock(|temp| temp.replace(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::BoardNTC)));
+                                    BOARD_TEMP.lock(|temp| temp.replace(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::BoardNTC, &config.board_ntc_cal)));
                                     board_temp_samples.clear();
                                 }
 
@@ -205,10 +210,11 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                         acc
                                     });
 
-                                    let probe_temps_c = res.map(|(min, max, sum)| {
+                                    let probe_temps_c = core::array::from_fn(|probe| {
+                                        let (min, max, sum) = res[probe];
                                         if let Some(sum) = sum {
                                             let avg = ((sum - min as u32 - max as u32) / (probe_temp_samples.len() as u32 - 2)) as u16;
-                                            Some(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::Probe))
+                                            Some(thermistor::adc_to_degrees_c(avg, thermistor::ThermistorType::Probe, &config.probe_cal[probe]))
                                         } else {
                                             None
                                         }

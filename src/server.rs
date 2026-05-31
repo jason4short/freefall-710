@@ -49,13 +49,53 @@ pub struct ApiWifiConfig {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct ApiThermistorCalibration {
+    pub t0_c: f32,
+    pub r0_ohm: f32,
+    pub beta: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ApiThermocoupleCalibration {
+    pub scale: f32,
+    pub offset: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ApiDeviceConfig {
     pub gain_p: f32,
     pub gain_i: f32,
     pub gain_d: f32,
     pub integral_limit: f32,
+    pub board_ntc_cal: ApiThermistorCalibration,
+    pub probe_cal: [ApiThermistorCalibration; 4],
+    pub thermocouple_cal: ApiThermocoupleCalibration,
     pub lid_switch_enable: bool,
     pub wifi_config: Option<ApiWifiConfig>,
+}
+
+impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
+    fn from(c: device_config::ThermistorCalibration) -> Self {
+        ApiThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
+    }
+}
+
+impl From<ApiThermistorCalibration> for device_config::ThermistorCalibration {
+    fn from(c: ApiThermistorCalibration) -> Self {
+        device_config::ThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
+    }
+}
+
+impl From<device_config::ThermocoupleCalibration> for ApiThermocoupleCalibration {
+    fn from(c: device_config::ThermocoupleCalibration) -> Self {
+        ApiThermocoupleCalibration { scale: c.scale, offset: c.offset }
+    }
+}
+
+impl From<ApiThermocoupleCalibration> for device_config::ThermocoupleCalibration {
+    fn from(c: ApiThermocoupleCalibration) -> Self {
+        device_config::ThermocoupleCalibration { scale: c.scale, offset: c.offset }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -179,10 +219,13 @@ impl From<DeviceState> for ApiControlResponse {
 impl From<DeviceConfig> for ApiDeviceConfig {
     fn from(config: DeviceConfig) -> Self {
         ApiDeviceConfig {
-            gain_p: config.gain_p,
-            gain_i: config.gain_i,
-            gain_d: config.gain_d,
-            integral_limit: config.integral_limit,
+            gain_p: config.pid_config.gain_p,
+            gain_i: config.pid_config.gain_i,
+            gain_d: config.pid_config.gain_d,
+            integral_limit: config.pid_config.integral_limit,
+            board_ntc_cal: config.board_ntc_cal.into(),
+            probe_cal: config.probe_cal.map(Into::into),
+            thermocouple_cal: config.thermocouple_cal.into(),
             lid_switch_enable: config.lid_switch_enable,
             wifi_config: config.wifi_config.map(|wifi| ApiWifiConfig {
                 ssid: String::from(wifi.ssid.as_str()),
@@ -405,12 +448,17 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
     };
 
     DEVICE_CONFIG_UPDATE.dyn_sender().send(device_config::DeviceConfig {
-        gain_p: config.gain_p,
-        gain_i: config.gain_i,
-        gain_d: config.gain_d,
-        integral_limit: config.integral_limit,
+        pid_config: device_config::PIDConfig {
+            gain_p: config.gain_p,
+            gain_i: config.gain_i,
+            gain_d: config.gain_d,
+            integral_limit: config.integral_limit,
+        },
+        board_ntc_cal: config.board_ntc_cal.into(),
+        probe_cal: config.probe_cal.map(Into::into),
+        thermocouple_cal: config.thermocouple_cal.into(),
         lid_switch_enable: config.lid_switch_enable,
-        wifi_config: wifi_config
+        wifi_config,
     }).await;
 
     picoserve::response::Response::ok("")

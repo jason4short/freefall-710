@@ -49,7 +49,8 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 1.25rem 1.5rem;
-      align-self: start;
+      display: flex;
+      flex-direction: column;
     }
     .card-label {
       font-size: .7rem;
@@ -539,6 +540,20 @@
       input.type = input.type === 'password' ? 'text' : 'password';
     }
 
+    function readThermistorCal(prefix) {
+      return {
+        t0_c: parseNumberOr(document.getElementById('config' + prefix + 'T0').value, 0.0),
+        r0_ohm: parseNumberOr(document.getElementById('config' + prefix + 'R0').value, 0.0),
+        beta: parseNumberOr(document.getElementById('config' + prefix + 'Beta').value, 0.0),
+      };
+    }
+
+    function setThermistorCal(prefix, cal) {
+      document.getElementById('config' + prefix + 'T0').value = cal.t0_c;
+      document.getElementById('config' + prefix + 'R0').value = cal.r0_ohm;
+      document.getElementById('config' + prefix + 'Beta').value = cal.beta;
+    }
+
     async function saveConfig() {
       try {
         const payload = {
@@ -546,6 +561,12 @@
           gain_i: parseNumberOr(document.getElementById('configPIDGainI').value, 0.0),
           gain_d: parseNumberOr(document.getElementById('configPIDGainD').value, 0.0),
           integral_limit: parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0),
+          board_ntc_cal: readThermistorCal('Ntc'),
+          probe_cal: [0, 1, 2, 3].map(i => readThermistorCal('Probe' + i)),
+          thermocouple_cal: {
+            scale: parseNumberOr(document.getElementById('configTcScale').value, 0.0),
+            offset: parseNumberOr(document.getElementById('configTcOffset').value, 0.0),
+          },
           lid_switch_enable: document.getElementById('configLidSwitchEnable').checked
         };
 
@@ -583,6 +604,10 @@
         document.getElementById('configPIDGainI').value = configData.gain_i.toFixed(1);
         document.getElementById('configPIDGainD').value = configData.gain_d.toFixed(1);
         document.getElementById('configPIDIntegralLimit').value = configData.integral_limit.toFixed(1);
+        setThermistorCal('Ntc', configData.board_ntc_cal);
+        configData.probe_cal.forEach((cal, i) => setThermistorCal('Probe' + i, cal));
+        document.getElementById('configTcScale').value = configData.thermocouple_cal.scale;
+        document.getElementById('configTcOffset').value = configData.thermocouple_cal.offset;
         setLidSwitchMode(!!configData.lid_switch_enable);
         setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
       } catch (e) {
@@ -898,7 +923,7 @@
       </div>
       <div class="card-sub">Integral Limit</div>
     </div>
-
+    
     <div class="card">
       <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
       <div class="card-value">
@@ -909,6 +934,98 @@
         <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
       </div>
       <div class="card-sub">Enable Lid Switch</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple Calibration</div>
+      <div class="card-value">
+        <input id="configTcScale" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Scale (&deg;C/LSB)</div>
+      <div class="card-value">
+        <input id="configTcOffset" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Offset (&deg;C)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Board Temp Sensor Calibration</div>
+      <div class="card-value">
+        <input id="configNtcT0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">T&#8320; (&deg;C)</div>
+      <div class="card-value">
+        <input id="configNtcR0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">R&#8320; (&Omega;)</div>
+      <div class="card-value">
+        <input id="configNtcBeta" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Beta (K)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1 Calibration</div>
+      <div class="card-value">
+        <input id="configProbe0T0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">T&#8320; (&deg;C)</div>
+      <div class="card-value">
+        <input id="configProbe0R0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">R&#8320; (&Omega;)</div>
+      <div class="card-value">
+        <input id="configProbe0Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Beta (K)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2 Calibration</div>
+      <div class="card-value">
+        <input id="configProbe1T0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">T&#8320; (&deg;C)</div>
+      <div class="card-value">
+        <input id="configProbe1R0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">R&#8320; (&Omega;)</div>
+      <div class="card-value">
+        <input id="configProbe1Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Beta (K)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3 Calibration</div>
+      <div class="card-value">
+        <input id="configProbe2T0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">T&#8320; (&deg;C)</div>
+      <div class="card-value">
+        <input id="configProbe2R0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">R&#8320; (&Omega;)</div>
+      <div class="card-value">
+        <input id="configProbe2Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Beta (K)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4 Calibration</div>
+      <div class="card-value">
+        <input id="configProbe3T0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">T&#8320; (&deg;C)</div>
+      <div class="card-value">
+        <input id="configProbe3R0" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">R&#8320; (&Omega;)</div>
+      <div class="card-value">
+        <input id="configProbe3Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
+      </div>
+      <div class="card-sub">Beta (K)</div>
     </div>
 
     <div class="card">

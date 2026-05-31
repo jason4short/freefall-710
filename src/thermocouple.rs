@@ -17,6 +17,7 @@ use heapless::Vec;
 use log::{info, error};
 
 use crate::adc;
+use crate::device_config::{self, DeviceConfig, ThermocoupleCalibration};
 pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
 
 
@@ -176,10 +177,8 @@ impl<'d> Thermocouple<'d> {
         result
     }
 
-    fn value_to_degrees_c(value: i32, cold_temp: f32) -> f32 {
-        // The value of 0.00390543072717 scaling comes from reverse engineered firmware. The units should be degress F per LSB
-        // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
-        let uncorrected_temp_c = (value as f32 * 0.00390543072717 * 5.0 / 9.0) + cold_temp;
+    fn value_to_degrees_c(value: i32, cold_temp: f32, cal: &ThermocoupleCalibration) -> f32 {
+        let uncorrected_temp_c = (value as f32 * cal.scale) + cal.offset + cold_temp;
 
         // The reverse engineered firmware applies a piecewise linear correction function
         match uncorrected_temp_c {
@@ -198,6 +197,10 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     let mut is_first = true;
     let mut samples = Vec::<i32, 12>::new();
     let mut last_sample_bad = false;
+
+    // Latest device config, read fresh on each calculation so calibration
+    // changes take effect without restarting the task.
+    let mut config_rcvr = device_config::DEVICE_CONFIG.anon_receiver();
     loop {
         match thermo.read_sample(is_first).await {
             Some(sample) => {
@@ -219,7 +222,8 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
                 (min.min(v), max.max(v), sum + v as i64)
             });
             let avg = ((sum - min as i64 - max as i64) / (samples.len() as i64 - 2)) as i32;
-            let grill_temp = Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()));
+            let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
+            let grill_temp = Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()), &config.thermocouple_cal);
             THERMOCOUPLE_VALUE.signal(Some(grill_temp));
             samples.clear();
         }

@@ -8,10 +8,9 @@ This firmware replaces the factory firmware on the Gravity 800 smoker controller
 >>> [!caution] Caution - Pre-Alpha Firmware
 So far this project has mainly just been hacked together as a proof of concept. This shouldn't even be considered Alpha firmware:
 
-1. It will wipe the flash on your controller, so keep a backup, and know what you are doing.
-2. No thought has been put into security or authentication.
-3. Do not expose this device to the internet. Even outside the lack of authentication, I cannot promise it is safe in any other way.
-4. No guarantee this will not break your hardware. It seems to work, and match the factory behavior... mostly, but there could be bugs that affect hardware.
+1. No thought has been put into security or authentication.
+2. Do not expose this device to the internet. Even outside the lack of authentication, I cannot promise it is safe in any other way.
+3. No guarantee this will not break your hardware. It seems to work, and match the factory behavior... mostly, but there could be bugs that affect hardware.
 >>>
 
 The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary MCU. The control board exposes an easily accessible UART programming header, and neither the MCU nor the factory firmware enable any flash-read or secure-boot protection — so we are free to load our own firmware. You just need the right firmware, and that is **FreeFall 800**.
@@ -30,16 +29,17 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
   - Logging and plotting measured and set temperatures and fan speed
   - Control all set temperatures and timer
   - Configure PID gains, enable/disable lid switch, WiFi settings
+- [x] Compatable NVS storage format with factory firmware.
+- [x] Load calibration values from factory firmware when first loaded
+- [x] Thermocouple and thermistor calibration, exposed in API, UI, and stored in NVS.
 
 ### To Do
 - [ ] OTA firmware upgrading
-- [ ] Load calibration values from factory firmware when first loaded
-- [ ] Generally better NVS storage support, make sure writes are reliable.
 - [ ] Enable mDNS to simplify connecting to device
 - [ ] Support for access point WiFi mode, for initial setup or standalone operation
 - [ ] Ability to download temperature history
-- [ ] Thermocouple and thermistor calibration, exposed in API, UI, and stored in NVS.
 - [ ] Interface refinements
+- [ ] Calibration interface
 
 ## Building
 Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
@@ -88,7 +88,7 @@ Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT
 
 
 >>> [!warning] Warning - Always back Up Your Firmware
-Flashing your controller with FreeFall 800 will clear the non-volatile storage, of your controller, including all calibration paramters, device keys, network configuration, etc. If you don't save a flash dump, you will not be able to restore these paramters.
+This is pre-alpha firmware. There are likely bugs, it very well may corrupt NVS storage used to hold calibration values, tuning paramters, and keys. If you don't save a flash dump, you will not be able to restore factory firmware in case of failure.
 >>>
 
 1. Install espflash:
