@@ -311,10 +311,11 @@
     }
 
     function formatTimer(duration_s) {
-      if (duration_s === null || duration_s === undefined) return '--:--';
+      if (duration_s === null || duration_s === undefined) return '--:--:--';
       const hours = Math.floor(duration_s / 3600);
       const minutes = Math.floor((duration_s % 3600) / 60);
-      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+      const seconds = Math.floor(duration_s % 60);
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
     }
 
     function parseNumberOr(value, defaultValue = null) {
@@ -345,7 +346,7 @@
 
       const totalMinutes = controlData.timer_duration_s != null && Number.isFinite(controlData.timer_duration_s) ? Math.round(controlData.timer_duration_s / 60) : null;
       updateUnmodifiedInput('timerHours', totalMinutes !== null ? Math.floor(totalMinutes / 60) : '');
-      updateUnmodifiedInput('timerMinutes', totalMinutes !== null ? totalMinutes % 60 : '');
+      updateUnmodifiedInput('timerMinutes', totalMinutes !== null ? String(totalMinutes % 60).padStart(2, '0') : '');
 
       for (let i = 0; i < 4; i++) {
         const probeValue = controlData.probe_set_temp_c[i];
@@ -453,6 +454,14 @@
 
     async function togglePower() {
       await sendControlUpdate({ power_on: document.getElementById('powerToggle').checked });
+    }
+
+    function stepTimerMinutes(delta) {
+      const input = document.getElementById('timerMinutes');
+      const val = parseInt(input.value) || 0;
+      const newVal = Math.max(0, Math.min(59, val + delta));
+      input.value = String(newVal).padStart(2, '0');
+      markInputModified('timerMinutes');
     }
 
     async function applyTimer() {
@@ -680,7 +689,7 @@
 
     <div class="card">
       <div class="card-label">&#x23F0; Timer</div>
-      <div class="card-value"><span id="timer">--:--</span></div>
+      <div class="card-value"><span id="timer">--:--:--</span></div>
       <div class="card-sub">Cook timer</div>
     </div>
 
@@ -749,10 +758,10 @@
           </div>
           <span>:</span>
           <div class="input-wrapper">
-            <input id="timerMinutes" type="number" placeholder="--" class="input-flex" min="0">
+            <input id="timerMinutes" type="text" inputmode="numeric" placeholder="--" class="input-flex">
             <div class="input-spinner">
-              <button type="button" onclick="document.getElementById('timerMinutes').stepUp(); markInputModified('timerMinutes');">+</button>
-              <button type="button" onclick="document.getElementById('timerMinutes').stepDown(); markInputModified('timerMinutes');">−</button>
+              <button type="button" onclick="stepTimerMinutes(1)">+</button>
+              <button type="button" onclick="stepTimerMinutes(-1)">−</button>
             </div>
           </div>
         </div>
