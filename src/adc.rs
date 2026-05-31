@@ -90,12 +90,13 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     // Figure out which button is pressed, by mapping the values into buckets by switch.
     // See [button_multipexing_calc.ods] for derivation of the thresholds.
     let button_state = match channel_values[0] {
-        3951.. => ButtonState::None,
-        3432..3951 => ButtonState::Timer,
-        2355..3432 => ButtonState::Probe,
-        1292..2355 => ButtonState::Temp,
-        594..1292 => ButtonState::Enter,
-        0..594 => ButtonState::Connect,
+        3971.. => ButtonState::None,
+        3452..3931 => ButtonState::Timer,
+        2375..3412 => ButtonState::Probe,
+        1312..2335 => ButtonState::Temp,
+        624..1272 => ButtonState::Enter,
+        0..574 => ButtonState::Connect,
+        _ => ButtonState::None
     };
 
     let probe_samples: [u16; 4] = channel_values[1..5].try_into().unwrap();
@@ -114,6 +115,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
 
     // Button state tracking
     let mut prev_button_state = ButtonState::None;
+    let mut prev_button_sample = ButtonState::None;
     let mut last_button_change = Instant::now();
     let mut button_timeout = false;
 
@@ -154,7 +156,14 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     false
                                 };
 
-                                if timeout || ((prev_button_state != parsed_data.button_state) && !button_timeout) {
+                                let button_state = if prev_button_sample == parsed_data.button_state {
+                                    parsed_data.button_state
+                                } else {
+                                    prev_button_state
+                                };
+                                prev_button_sample = parsed_data.button_state;
+
+                                if timeout || ((prev_button_state != button_state) && !button_timeout) {
                                     if let Some(button) = Option::<Button>::from(prev_button_state) {
                                         let event = ButtonEvent {
                                             button,
@@ -164,12 +173,12 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     }
                                 }
 
-                                if  prev_button_state != parsed_data.button_state {
-                                    if let Some(button) = Option::<Button>::from(parsed_data.button_state) {
+                                if  prev_button_state != button_state {
+                                    if let Some(button) = Option::<Button>::from(button_state) {
                                         button_sender.send(ButtonEvent { button, event_type: ButtonEventType::Down }).await;
                                     }
 
-                                    prev_button_state = parsed_data.button_state;
+                                    prev_button_state = button_state;
                                     last_button_change = Instant::now();
                                     button_timeout = false;
                                 }

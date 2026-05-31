@@ -83,21 +83,35 @@ pub async fn device_state_task() {
                 ui_state::UIDeviceStateUpdate::Power(on) => {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
+                        record_now = true;
                     } else if !on && state.power_on {
-                        // Powering off, clear history
+                        // Powering off:
+                        // - Clear history
+                        // - Disable timer
+                        // - Clear probe set temperatures
+                        // - Disable set temperature
                         history_store::clear().await;
+                        state.timer = None;
+                        state.probe_set_temp = [None; 4];
+                        state.set_temp = None;
                     }
                     state.power_on = on;
-                    state.set_temp = None;
-                    state.timer = None;
-                    state.probe_set_temp = [None; 4];
                 },
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
                 },
-                ui_state::UIDeviceStateUpdate::SetTime(dur) => {
-                    state.timer = dur.map(|d| (d, HalInstant::now()));
+                ui_state::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
+                    Some(d) => {
+                        if state.timer.map_or(true, |(_, s)| instant > s) {
+                            state.timer = Some((d, instant));
+                        }
+                    },
+                    None => {
+                        if let Some((_, current_start)) = state.timer && current_start == instant {
+                            state.timer = None;
+                        }
+                    }
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
@@ -108,21 +122,35 @@ pub async fn device_state_task() {
                 server::ServerDeviceStateUpdate::Power(on) => {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
+                        record_now = true;
                     } else if !on && state.power_on {
-                        // Powering off, clear history
+                        // Powering off:
+                        // - Clear history
+                        // - Disable timer
+                        // - Clear probe set temperatures
+                        // - Disable set temperature
                         history_store::clear().await;
+                        state.timer = None;
+                        state.probe_set_temp = [None; 4];
+                        state.set_temp = None;
                     }
                     state.power_on = on;
-                    state.set_temp = None;
-                    state.timer = None;
-                    state.probe_set_temp = [None; 4];
                 },
                 server::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
                 },
-                server::ServerDeviceStateUpdate::SetTime(dur) => {
-                    state.timer = dur.map(|d| (d, HalInstant::now()));
+                server::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
+                    Some(d) => {
+                        if state.timer.map_or(true, |(_, s)| instant > s) {
+                            state.timer = Some((d, instant));
+                        }
+                    },
+                    None => {
+                        if let Some((_, current_start)) = state.timer && current_start == instant {
+                            state.timer = None;
+                        }
+                    }
                 },
                 server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;

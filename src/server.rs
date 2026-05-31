@@ -36,7 +36,7 @@ const CORS_PREFLIGHT: &[(&str, &str)] = &[
 pub enum ServerDeviceStateUpdate {
     Power(bool),
     SetTemp(Option<f32>),
-    SetTime(Option<HalDuration>),
+    SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
 }
 pub static SERVER_DEVICE_STATE_UPDATE : Channel<CriticalSectionRawMutex, ServerDeviceStateUpdate, 2> = Channel::new();
@@ -376,9 +376,15 @@ async fn handle_control_post(picoserve::extract::Json(control): picoserve::extra
 
     match control.timer_duration_s {
         OptionalField::Value(duration_s) => sender.send(ServerDeviceStateUpdate::SetTime(
-            Some(HalDuration::from_secs(duration_s))
+            Some(HalDuration::from_secs(duration_s)),
+            HalInstant::now()
         )).await,
-        OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetTime(None)).await,
+        OptionalField::Null => {
+            let current_state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
+            if let Some((_, start)) = current_state.timer {
+                sender.send(ServerDeviceStateUpdate::SetTime(None, start)).await;
+            }
+        },
         OptionalField::Missing => {}
     }
 
