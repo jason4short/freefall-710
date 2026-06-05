@@ -1,7 +1,6 @@
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
-use esp_nvs::{Key, Nvs};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, watch::Watch};
+use esp_nvs::Key;
 use esp_radio::wifi::Ssid;
-use esp_storage::FlashStorage;
 use alloc::string::String;
 use alloc::vec::Vec;
 use libm::{expf, logf};
@@ -10,12 +9,11 @@ use libm::{expf, logf};
 use log::{info, error};
 
 use crate::server;
+use crate::shared_flash;
+use crate::shared_flash::SharedFlash;
 use crate::thermistor;
 
 pub static DEVICE_CONFIG: Watch<CriticalSectionRawMutex, DeviceConfig, 1> = Watch::new();
-
-// Create alias for specifc NVS type for convenience
-pub type ConfigNvs = Nvs<&'static mut FlashStorage<'static>>;
 
 #[derive(Clone, Copy)]
 pub struct FixedStr<const N: usize> {
@@ -115,7 +113,7 @@ impl DeviceConfig {
         }
     }
 
-    pub fn initialize(nvs: &mut ConfigNvs) {
+    pub fn initialize(nvs: &mut shared_flash::FlashNvs) {
         let config = if namespace_exists(nvs, NAMESPACE) {
             Self::load_config(nvs)
         } else {
@@ -132,7 +130,7 @@ impl DeviceConfig {
         DEVICE_CONFIG.sender().send(config);
     }
 
-    pub fn save_config(&self, nvs: &mut ConfigNvs) {
+    pub fn save_config(&self, nvs: &mut shared_flash::FlashNvs) {
         write_f32(nvs, KEY_GAIN_P, self.pid_config.gain_p);
         write_f32(nvs, KEY_GAIN_I, self.pid_config.gain_i);
         write_f32(nvs, KEY_GAIN_D, self.pid_config.gain_d);
@@ -160,7 +158,7 @@ impl DeviceConfig {
         }
     }
 
-    fn load_config(nvs: &mut ConfigNvs) -> DeviceConfig {
+    fn load_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
         let defaults = DeviceConfig::default();
 
         let wifi_config = match read_str(nvs, KEY_WIFI_SSID) {
@@ -201,7 +199,7 @@ impl DeviceConfig {
     }
 
     /// Build a config by importing values from factory firmware
-    pub fn migrate_config(nvs: &mut ConfigNvs) -> DeviceConfig {
+    pub fn migrate_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
         let mut config = DeviceConfig::default();
         let old_ns = Key::from_str(MIGRATION_NAMESPACE);
 
@@ -240,13 +238,13 @@ impl DeviceConfig {
 }
 
 impl ThermistorCalibration {
-    fn save(&self, nvs: &mut ConfigNvs, keys: &ThermistorKeys) {
+    fn save(&self, nvs: &mut shared_flash::FlashNvs, keys: &ThermistorKeys) {
         write_f32(nvs, keys.t0, self.t0_c);
         write_f32(nvs, keys.r0, self.r0_ohm);
         write_f32(nvs, keys.beta, self.beta);
     }
 
-    fn load(nvs: &mut ConfigNvs, keys: &ThermistorKeys, default: ThermistorCalibration) -> Self {
+    fn load(nvs: &mut shared_flash::FlashNvs, keys: &ThermistorKeys, default: ThermistorCalibration) -> Self {
         ThermistorCalibration {
             t0_c: read_f32(nvs, keys.t0, default.t0_c),
             r0_ohm: read_f32(nvs, keys.r0, default.r0_ohm),
@@ -256,12 +254,16 @@ impl ThermistorCalibration {
 }
 
 #[embassy_executor::task]
-pub async fn device_config_task(mut nvs: ConfigNvs) {
-    // Update flash on each config update
+pub async fn device_config_task(flash: &'static Mutex<CriticalSectionRawMutex, SharedFlash<'static>>) -> ! {
+    // Update flash on each config update.
+    // Requires locking shared flash object if OTA write is writing image
     let new_config_rcvr = server::DEVICE_CONFIG_UPDATE.receiver();
     loop {
         let config = new_config_rcvr.receive().await;
-        config.save_config(&mut nvs);
+        {
+            let mut f = flash.lock().await;
+            config.save_config(f.nvs());
+        }
         DEVICE_CONFIG.sender().send(config);
     }
 }
@@ -306,53 +308,53 @@ const PROBE_KEYS: [ThermistorKeys; 4] = [
 
 const EMPTY_PASSWORD: FixedStr<256> = FixedStr { len: 0, buf: [0u8; 256] };
 
-fn namespace_exists(nvs: &ConfigNvs, namespace: &str) -> bool {
+fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &str) -> bool {
     nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
 }
 
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
-fn read_f32(nvs: &mut ConfigNvs, key: &str, default: f32) -> f32 {
+fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &str, default: f32) -> f32 {
     match nvs.get::<u32>(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
         Ok(bits) => f32::from_bits(bits),
         Err(_) => default,
     }
 }
 
-fn read_bool(nvs: &mut ConfigNvs, key: &str, default: bool) -> bool {
+fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
     nvs.get::<bool>(&Key::from_str(NAMESPACE), &Key::from_str(key))
         .unwrap_or(default)
 }
 
-fn read_str(nvs: &mut ConfigNvs, key: &str) -> Option<String> {
+fn read_str(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<String> {
     nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key)).ok()
 }
 
-fn write_f32(nvs: &mut ConfigNvs, key: &str, value: f32) {
+fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &str, value: f32) {
     if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value.to_bits()) {
         error!("Failed to write {key} to NVS: {e:?}");
     }
 }
 
-fn write_bool(nvs: &mut ConfigNvs, key: &str, value: bool) {
+fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &str, value: bool) {
     if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
         error!("Failed to write {key} to NVS: {e:?}");
     }
 }
 
-fn write_str(nvs: &mut ConfigNvs, key: &str, value: &str) {
+fn write_str(nvs: &mut shared_flash::FlashNvs, key: &str, value: &str) {
     if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
         error!("Failed to write {key} to NVS: {e:?}");
     }
 }
 
-fn delete_key(nvs: &mut ConfigNvs, key: &str) {
+fn delete_key(nvs: &mut shared_flash::FlashNvs, key: &str) {
     if let Err(e) = nvs.delete(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
         error!("Failed to delete {key} from NVS: {e:?}");
     }
 }
 // Read a string the old firmware stored as a NUL-padded blob. Returns None if
 // the key is missing/unreadable or the bytes aren't valid UTF-8.
-fn read_old_blob_string(nvs: &mut ConfigNvs, namespace: &Key, key: &str) -> Option<String> {
+fn read_old_blob_string(nvs: &mut shared_flash::FlashNvs, namespace: &Key, key: &str) -> Option<String> {
     let bytes = nvs.get::<Vec<u8>>(namespace, &Key::from_str(key)).ok()?;
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     core::str::from_utf8(&bytes[..end]).ok().map(String::from)

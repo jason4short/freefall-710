@@ -10,11 +10,12 @@
 use embassy_executor::Spawner;
 use embassy_net::{Stack, StackResources};
 use embassy_time::{Duration, Timer};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
 use esp_storage::FlashStorage;
-use esp_bootloader_esp_idf::partitions;
 use static_cell::StaticCell;
 
 use log::info;
@@ -32,6 +33,7 @@ use freefall_800_fw::{
     device_state,
     ui_state,
     server,
+    shared_flash,
 };
 
 #[panic_handler]
@@ -68,33 +70,15 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Embassy initialized!");
 
-    // Load device configuration from flash using static storage
-    static FLASH: StaticCell<FlashStorage> = StaticCell::new();
-    static PT_MEM: StaticCell<[u8; partitions::PARTITION_TABLE_MAX_LEN]> = StaticCell::new();
+    // Flash is owned by SharedFlash, which keeps the NVS index open and lends
+    // the raw flash to OTA updates on demand. It lives behind an async mutex so
+    // the config task and the OTA endpoint can share it a whole operation at a time.
+    static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash>> = StaticCell::new();
 
-    let flash = FLASH.init(FlashStorage::new(peripherals.FLASH));
-    let pt_mem = PT_MEM.init([0u8; partitions::PARTITION_TABLE_MAX_LEN]);
+    let flash = FLASH.init(Mutex::new(shared_flash::SharedFlash::new(FlashStorage::new(peripherals.FLASH))));
+    device_config::DeviceConfig::initialize(flash.lock().await.nvs());
 
-    // Locate the NVS partition from the on-chip partition table. esp-nvs does
-    // its own partition-relative addressing, so we only need the absolute
-    // offset/size here and hand it the whole flash below.
-    let (nvs_offset, nvs_size) = {
-        let pt = partitions::read_partition_table(flash, pt_mem)
-            .expect("Could not read partition table");
-
-        let nvs_partition_entry = pt
-            .find_partition(partitions::PartitionType::Data(
-                partitions::DataPartitionSubType::Nvs,
-            ))
-            .expect("Partition table read error")
-            .expect("NVS partition not found");
-
-        (nvs_partition_entry.offset() as usize, nvs_partition_entry.len() as usize)
-    };
-
-    let mut nvs = esp_nvs::Nvs::new(nvs_offset, nvs_size, flash)
-        .expect("Failed to open NVS partition");
-    device_config::DeviceConfig::initialize(&mut nvs);
+    // Initial config load (open / migrate / default) under the flash lock.
 
     // Configure network stack
     let (wifi_controller, interfaces) =
@@ -148,7 +132,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
     _ = spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
     _ = spawner.spawn(ui_state::ui_task().unwrap());
-    _ = spawner.spawn(device_config::device_config_task(nvs).unwrap());
+    _ = spawner.spawn(device_config::device_config_task(flash).unwrap());
     _ = spawner.spawn(device_state::device_state_task().unwrap());
 
     // Spawn network stack processes

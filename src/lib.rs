@@ -10,6 +10,7 @@ pub mod thermistor;
 pub mod thermocouple;
 pub mod fan;
 
+pub mod shared_flash;
 pub mod device_config;
 pub mod device_state;
 pub mod history_store;
