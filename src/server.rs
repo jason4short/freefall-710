@@ -11,7 +11,8 @@ use core::fmt;
 use static_cell::StaticCell;
 use serde::{Deserialize, Deserializer, Serialize};
 use alloc::string::String;
-use picoserve::{response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service}, Error as ServerError};
+use picoserve::{response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service, post}, Error as ServerError};
+use core::sync::atomic::Ordering;
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
 use log::info;
@@ -21,6 +22,7 @@ use crate::{
     device_state::{self, DeviceState},
     history_store::{self, HistorySample},
     lid_switch::LidState,
+    ota,
 };
 
 pub const MAX_CONNECTIONS: usize = 3;
@@ -347,6 +349,60 @@ async fn handle_options() -> impl picoserve::response::IntoResponse {
     picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
 }
 
+/// Extractor that streams the request body (a firmware image) straight into the
+/// inactive OTA slot. The whole update happens in `from_request`, where the body
+/// reader is available; the outcome is turned into a response by the handler.
+struct OtaUpload(Result<(), (StatusCode, &'static str)>);
+
+impl<'r, State> picoserve::extract::FromRequest<'r, State> for OtaUpload {
+    type Rejection = core::convert::Infallible;
+
+    async fn from_request<R: picoserve::io::Read>(
+        _state: &'r State,
+        _request_parts: picoserve::request::RequestParts<'r>,
+        request_body: picoserve::request::RequestBody<'r, R>,
+    ) -> Result<Self, Self::Rejection> {
+        let len = request_body.content_length();
+        let reader = request_body.reader();
+
+        let outcome = match ota::OTA.try_lock() {
+            Err(_) => Err((StatusCode::CONFLICT, "OTA update already in progress")),
+            Ok(mut guard) => match guard.as_mut() {
+                None => Err((StatusCode::SERVICE_UNAVAILABLE, "OTA subsystem unavailable")),
+                Some(ctx) => match ctx.run_update(reader, len).await {
+                    Ok(()) => {
+                        ota::REBOOT_PENDING.store(true, Ordering::Release);
+                        Ok(())
+                    }
+                    Err(e) => Err(ota_error_response(e)),
+                },
+            },
+        };
+        Ok(OtaUpload(outcome))
+    }
+}
+
+fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
+    use ota::OtaError::*;
+    match e {
+        TooSmall => (StatusCode::BAD_REQUEST, "image too small to be valid"),
+        TooLarge => (StatusCode::BAD_REQUEST, "image larger than OTA partition"),
+        ShortBody => (StatusCode::BAD_REQUEST, "upload ended before Content-Length"),
+        BadMagic => (StatusCode::BAD_REQUEST, "not a valid esp32 application image"),
+        ShaMismatch => (StatusCode::BAD_REQUEST, "image SHA-256 mismatch"),
+        Read => (StatusCode::BAD_REQUEST, "error reading upload"),
+        Flash | Bootloader => (StatusCode::INTERNAL_SERVER_ERROR, "flash error"),
+    }
+}
+
+async fn handle_ota_post(OtaUpload(outcome): OtaUpload) -> impl picoserve::response::IntoResponse {
+    match outcome {
+        Ok(()) => picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting"),
+        Err((status, msg)) => picoserve::response::Response::new(status, msg),
+    }
+    .with_headers(CORS_ORIGIN)
+}
+
 async fn handle_status() -> impl picoserve::response::IntoResponse {
     let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
 
@@ -546,6 +602,9 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
         .route("/api/config",
             get(handle_config_get)
             .post(handle_config_post)
+            .options(handle_options))
+        .route("/api/ota",
+            post(handle_ota_post)
             .options(handle_options));
 
     let mut rx_buf  = [0u8; 1536];
@@ -578,6 +637,12 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
             Err(e) => {
                 info!("[http] accept error: {:?}", e);
             }
+        }
+
+        // A successful OTA arms a reboot; do it once the response has flushed.
+        if ota::REBOOT_PENDING.load(Ordering::Acquire) {
+            Timer::after(Duration::from_millis(500)).await;
+            esp_hal::system::software_reset();
         }
     }
 }

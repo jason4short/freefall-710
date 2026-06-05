@@ -15,6 +15,7 @@ use embassy_sync::mutex::Mutex;
 use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
+use esp_bootloader_esp_idf::partitions::PARTITION_TABLE_MAX_LEN;
 use esp_storage::FlashStorage;
 use static_cell::StaticCell;
 
@@ -34,6 +35,7 @@ use freefall_800_fw::{
     ui_state,
     server,
     shared_flash,
+    ota,
 };
 
 #[panic_handler]
@@ -70,15 +72,16 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Embassy initialized!");
 
-    // Flash is owned by SharedFlash, which keeps the NVS index open and lends
-    // the raw flash to OTA updates on demand. It lives behind an async mutex so
-    // the config task and the OTA endpoint can share it a whole operation at a time.
+    static PT_MEM: StaticCell<[u8; PARTITION_TABLE_MAX_LEN]> = StaticCell::new();
     static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash>> = StaticCell::new();
 
-    let flash = FLASH.init(Mutex::new(shared_flash::SharedFlash::new(FlashStorage::new(peripherals.FLASH))));
+    let flash = FLASH.init(Mutex::new(shared_flash::SharedFlash::new(FlashStorage::new(peripherals.FLASH), PT_MEM.init([0; PARTITION_TABLE_MAX_LEN]))));
     device_config::DeviceConfig::initialize(flash.lock().await.nvs());
 
-    // Initial config load (open / migrate / default) under the flash lock.
+    ota::OTA
+        .lock()
+        .await
+        .replace(ota::OtaContext::new(flash, peripherals.SHA));
 
     // Configure network stack
     let (wifi_controller, interfaces) =
@@ -142,6 +145,9 @@ async fn main(spawner: Spawner) -> ! {
     for _ in 0..server::MAX_CONNECTIONS-1 {
         _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
+
+    // After an OTA, confirm the new firmware once healthy or roll back on timeout.
+    _ = spawner.spawn(ota::boot_check_task(net_stack).unwrap());
 
     info!("FreFall 800 firmware initialized!");
 
