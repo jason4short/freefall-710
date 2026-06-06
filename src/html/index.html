@@ -682,6 +682,10 @@
         document.getElementById('configTcOffset').value = configData.thermocouple_cal.offset;
         setLidSwitchMode(!!configData.lid_switch_enable);
         setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
+        document.getElementById('buildVersion').textContent = configData.version || '--';
+        document.getElementById('buildBranch').textContent = configData.build_branch || '--';
+        document.getElementById('buildSha').textContent = configData.build_sha || '--';
+        document.getElementById('buildTime').textContent = configData.build_time || '--';
       } catch (e) {
         showGlobalStatus('Failed to fetch config: ' + e, 'error');
       }
@@ -1122,13 +1126,20 @@
       <div class="card-sub">Network Password</div>
     </div>
     <div class="card">
-      <div class="card-label">&#x1F4E6; Over-the-Air Update</div>
-      <div class="file-picker">
+      <div class="card-label">&#x1F4BE; Firmware</div>
+      <div class="card-sub" style="margin-top:.25rem">
+        <div>Version: <code id="buildVersion">--</code></div>
+        <div>Branch: <code id="buildBranch">--</code></div>
+        <div>Commit: <code id="buildSha">--</code></div>
+        <div>Built: <code id="buildTime">--</code></div>
+      </div>
+      <div class="card-sub" style="margin-top:2rem">Update Firmware:</div>
+      <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
+      <div class="file-picker" style="margin-top:.75rem">
         <input id="firmwareFile" type="file" accept=".bin" hidden onchange="updateFirmwareFileName()">
         <label for="firmwareFile" class="file-button">Choose File</label>
         <span id="firmwareFileName" class="file-name">No file chosen</span>
       </div>
-      <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
       <div id="firmwareProgress" class="card-sub"></div>
       <div class="control-row">
         <button type="button" id="firmwareUploadBtn" onclick="uploadFirmware()">Upload &amp; Install</button>

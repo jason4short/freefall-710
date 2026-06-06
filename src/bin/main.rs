@@ -142,7 +142,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
     _ = spawner.spawn(server::l3_network_task(net_stack).unwrap());
     _ = spawner.spawn(server::l4_network_task(runner).unwrap());
-    for _ in 0..server::MAX_CONNECTIONS-1 {
+    for _ in 0..server::MAX_CONNECTIONS {
         _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
 

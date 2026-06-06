@@ -1,7 +1,5 @@
 extern crate alloc;
 
-use core::sync::atomic::AtomicBool;
-
 use alloc::vec;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -23,6 +21,9 @@ use crate::{device_config, device_state};
 
 /// Flash sector / erase granularity.
 const SECTOR: usize = 4096;
+/// Flash write granularity (word size). Write lengths must be a multiple of
+/// this; the final (partial) sector is padded up to it. Power of two.
+const WRITE_ALIGN: usize = 4;
 /// esp-idf application image magic byte (first byte of the image header).
 const IMAGE_MAGIC: u8 = 0xE9;
 /// Length of the SHA-256 digest appended to the image.
@@ -36,9 +37,6 @@ const MIN_IMAGE_LEN: usize = 1024;
 /// The OTA subsystem, initialized once at boot and reachable by the HTTP
 /// endpoint and the boot-confirmation watchdog. `try_lock` enforces single-flight.
 pub static OTA: Mutex<CriticalSectionRawMutex, Option<OtaContext>> = Mutex::new(None);
-
-/// Set by a successful update; the HTTP task reboots once the response is flushed.
-pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
 pub enum OtaError {
@@ -56,6 +54,9 @@ pub enum OtaError {
     Flash,
     /// An esp-idf bootloader / otadata operation failed.
     Bootloader,
+    /// The running image is still on trial (not yet confirmed). Starting an
+    /// update now would erase the rollback slot before this image is committed.
+    NotConfirmed,
     /// Reading the request body failed.
     Read,
 }
@@ -94,6 +95,16 @@ impl OtaContext {
         let current = {
             let ota_data_region = otadata.as_embedded_storage(flash);
             let mut ota_data = Ota::new(ota_data_region, OTA_SLOTS).map_err(|_| OtaError::Bootloader)?;
+            // Refuse to update while the running image is still on trial. The
+            // inactive slot holds the last known-good firmware; overwriting it
+            // before this image is confirmed (or rolled back) would leave no
+            // valid fallback if the new upload turns out bad.
+            if matches!(
+                ota_data.current_ota_state(),
+                Ok(OtaImageState::New) | Ok(OtaImageState::PendingVerify)
+            ) {
+                return Err(OtaError::NotConfirmed);
+            }
             ota_data.current_app_partition().map_err(|_| OtaError::Bootloader)?
         };
         let (target_sub, target_part) = match current {
@@ -125,8 +136,15 @@ impl OtaContext {
                 region
                     .erase(pos as u32, (pos + SECTOR) as u32)
                     .map_err(|_| OtaError::Flash)?;
+                // Flash write lengths must be a multiple of WRITE_ALIGN. The
+                // final sector can be partial (image length need not be
+                // word-aligned), so round the write up and pad the tail with
+                // 0xFF: that matches the just-erased flash, so it's a no-op
+                // write and the bytes past the image stay erased.
+                let write_len = (filled + WRITE_ALIGN - 1) & !(WRITE_ALIGN - 1);
+                sector[filled..write_len].fill(0xFF);
                 region
-                    .write(pos as u32, &sector[..filled])
+                    .write(pos as u32, &sector[..write_len])
                     .map_err(|_| OtaError::Flash)?;
                 pos += filled;
                 // Let Wi-Fi / TCP run between sectors.
@@ -223,8 +241,13 @@ impl OtaContext {
         let Ok(mut ota) = Ota::new(region, OTA_SLOTS) else {
             return false;
         };
+        let state = ota.current_ota_state();
+        // Diagnostic: after an OTA the bootloader promotes New -> PendingVerify
+        // only when app rollback is enabled. So `PendingVerify` here proves the
+        // bootloader's rollback is active; `New` means it is not.
+        info!("[ota] boot OtaImageState = {:?}", state);
         matches!(
-            ota.current_ota_state(),
+            state,
             Ok(OtaImageState::New) | Ok(OtaImageState::PendingVerify)
         )
     }

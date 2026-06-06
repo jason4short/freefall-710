@@ -7,15 +7,15 @@ use esp_radio::wifi::{
 };
 use esp_hal::time::{Instant as HalInstant, Duration as HalDuration};
 
+use core::cell::Cell;
 use core::fmt;
 use static_cell::StaticCell;
 use serde::{Deserialize, Deserializer, Serialize};
 use alloc::string::String;
-use picoserve::{response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service, post}, Error as ServerError};
-use core::sync::atomic::Ordering;
+use picoserve::{extract::State, response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service, post}, Error as ServerError};
 
 #[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
-use log::info;
+use log::{info, error};
 
 use crate::{
     device_config::{self, DeviceConfig, FixedStr},
@@ -74,6 +74,16 @@ pub struct ApiDeviceConfig {
     pub thermocouple_cal: ApiThermocoupleCalibration,
     pub lid_switch_enable: bool,
     pub wifi_config: Option<ApiWifiConfig>,
+    // Build metadata, output-only (populated from build.rs env vars on GET,
+    // ignored on POST).
+    #[serde(skip_deserializing)]
+    pub version: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_sha: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_branch: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_time: &'static str,
 }
 
 impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
@@ -233,6 +243,10 @@ impl From<DeviceConfig> for ApiDeviceConfig {
                 ssid: String::from(wifi.ssid.as_str()),
                 password: wifi.password.into(),
             }),
+            version: env!("CARGO_PKG_VERSION"),
+            build_sha: env!("GIT_SHA"),
+            build_branch: env!("GIT_BRANCH"),
+            build_time: env!("BUILD_TIME"),
         }
     }
 }
@@ -270,7 +284,7 @@ impl HistoryResponse {
     }
 }
 
-// Hand-rolled JSON serialization for HistoryResponseSample. 
+// Hand-rolled JSON serialization for HistoryResponseSample.
 // Using Serde serialization would force a heap allocation per sample, where as
 // if we manually implement our own serialization that can operate on a the ChunkWriter
 // the json data is writen directly into the reponse buffer with no allocation.
@@ -370,10 +384,7 @@ impl<'r, State> picoserve::extract::FromRequest<'r, State> for OtaUpload {
             Ok(mut guard) => match guard.as_mut() {
                 None => Err((StatusCode::SERVICE_UNAVAILABLE, "OTA subsystem unavailable")),
                 Some(ctx) => match ctx.run_update(reader, len).await {
-                    Ok(()) => {
-                        ota::REBOOT_PENDING.store(true, Ordering::Release);
-                        Ok(())
-                    }
+                    Ok(()) => Ok(()),
                     Err(e) => Err(ota_error_response(e)),
                 },
             },
@@ -391,13 +402,20 @@ fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
         BadMagic => (StatusCode::BAD_REQUEST, "not a valid esp32 application image"),
         ShaMismatch => (StatusCode::BAD_REQUEST, "image SHA-256 mismatch"),
         Read => (StatusCode::BAD_REQUEST, "error reading upload"),
+        NotConfirmed => (StatusCode::CONFLICT, "current firmware not yet confirmed; retry after it is committed or rolled back"),
         Flash | Bootloader => (StatusCode::INTERNAL_SERVER_ERROR, "flash error"),
     }
 }
 
-async fn handle_ota_post(OtaUpload(outcome): OtaUpload) -> impl picoserve::response::IntoResponse {
+async fn handle_ota_post(
+    State(reboot_pending): State<&Cell<bool>>,
+    OtaUpload(outcome): OtaUpload,
+) -> impl picoserve::response::IntoResponse {
     match outcome {
-        Ok(()) => picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting"),
+        Ok(()) => {
+            reboot_pending.set(true);
+            picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting")
+        }
         Err((status, msg)) => picoserve::response::Response::new(status, msg),
     }
     .with_headers(CORS_ORIGIN)
@@ -525,7 +543,13 @@ async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract
 #[embassy_executor::task]
 pub async fn l2_network_task(mut controller: WifiController<'static>) {
     loop {
-        let wifi_config = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().wifi_config.unwrap();
+        let wifi_config = match device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().wifi_config {
+            Some(cfg) => cfg,
+            None => {
+                error!("[wifi] Default AP mode not supported yet");
+                return;
+            }
+        };
         let client_cfg = WifiConfig::Station(
             StationConfig::default()
                 .with_ssid(wifi_config.ssid)
@@ -587,6 +611,8 @@ static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
+    let reboot_pending: Cell<bool> = Cell::new(false);
+
     let app = picoserve::Router::new()
         .route("/", get_service(picoserve::response::File::with_content_type_and_headers(
                 picoserve::response::File::MIME_HTML,
@@ -605,7 +631,8 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
             .options(handle_options))
         .route("/api/ota",
             post(handle_ota_post)
-            .options(handle_options));
+            .options(handle_options))
+            .with_state(&reboot_pending);
 
     let mut rx_buf  = [0u8; 1536];
     let mut tx_buf  = [0u8; 1536];
@@ -639,8 +666,8 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
             }
         }
 
-        // A successful OTA arms a reboot; do it once the response has flushed.
-        if ota::REBOOT_PENDING.load(Ordering::Acquire) {
+        // If we've just done a OTA update, issue a reboot from the thread that handled the OTA request
+        if reboot_pending.get() {
             Timer::after(Duration::from_millis(500)).await;
             esp_hal::system::software_reset();
         }
