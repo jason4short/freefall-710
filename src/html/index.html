@@ -174,7 +174,7 @@
     }
     .control-row button,
     .grid > button,
-    #firmwareFile::file-selector-button {
+    .file-button {
       flex: 1;
       background: var(--accent);
       border: none;
@@ -184,9 +184,22 @@
       font-size: .95rem;
       padding: .75rem 1rem;
     }
-    #firmwareFile::file-selector-button {
-      margin-right: .75rem;
-      padding: .25rem;  
+    .file-picker {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      margin-top: .5rem;
+    }
+    .file-button { flex: 0 0 auto; padding: .5rem .9rem; font-size: .9rem; }
+    .file-name {
+      flex: 1 1 8rem;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--green);
+      font-size: .85rem;
     }
     .control-row label {
       display: block;
@@ -602,6 +615,14 @@
       }
     }
 
+    function updateFirmwareFileName() {
+      const input = document.getElementById('firmwareFile');
+      const file = input.files && input.files[0];
+      const el = document.getElementById('firmwareFileName');
+      el.textContent = file ? file.name : 'No file chosen';
+      el.title = file ? file.name : '';
+    }
+
     async function uploadFirmware() {
       const input = document.getElementById('firmwareFile');
       const file = input.files && input.files[0];
@@ -625,8 +646,13 @@
           };
           xhr.upload.onload = () => { progress.textContent = 'Verifying image…'; };
           xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) resolve();
-            else reject(new Error(`${xhr.status} ${(xhr.responseText || '').trim()}`));
+            if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+            // The device replies with a short text/plain (or no) body; surface that,
+            // but not HTML error pages from a proxy / static dev server / wrong host.
+            const ct = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
+            const body = (xhr.responseText || '').trim();
+            const detail = body && (ct === '' || ct.startsWith('text/plain')) ? `: ${body}` : '';
+            reject(new Error(`HTTP ${xhr.status}${detail}`));
           };
           xhr.onerror = () => reject(new Error('connection lost during upload'));
           xhr.send(file);
@@ -1097,8 +1123,10 @@
     </div>
     <div class="card">
       <div class="card-label">&#x1F4E6; Over-the-Air Update</div>
-      <div class="card-value">
-        <input id="firmwareFile" type="file" accept=".bin" class="config-input input-flex">
+      <div class="file-picker">
+        <input id="firmwareFile" type="file" accept=".bin" hidden onchange="updateFirmwareFileName()">
+        <label for="firmwareFile" class="file-button">Choose File</label>
+        <span id="firmwareFileName" class="file-name">No file chosen</span>
       </div>
       <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
       <div id="firmwareProgress" class="card-sub"></div>
