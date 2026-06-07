@@ -293,10 +293,10 @@ pub async fn boot_check_task(net_stack: &'static Stack<'static>) {
     match select(await_healthy(net_stack), Timer::after(TRIAL_TIMEOUT)).await {
         Either::First(()) => {
             info!("[ota] firmware healthy, committing update");
-            if let Some(ctx) = OTA.lock().await.as_mut() {
-                if let Err(e) = ctx.confirm_valid().await {
-                    error!("[ota] failed to mark firmware valid: {:?}", e);
-                }
+            if let Some(ctx) = OTA.lock().await.as_mut()
+                && let Err(e) = ctx.confirm_valid().await
+            {
+                error!("[ota] failed to mark firmware valid: {:?}", e);
             }
         }
         Either::Second(_) => {
@@ -327,10 +327,10 @@ async fn await_healthy(net_stack: &'static Stack<'static>) {
 /// Resolve once the device state has reported a thermocouple temperature.
 async fn await_thermocouple() {
     loop {
-        if let Some(state) = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get() {
-            if state.current_temp.is_some() {
-                return;
-            }
+        if let Some(state) = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get()
+            && state.current_temp.is_some()
+        {
+            return;
         }
         Timer::after(Duration::from_millis(250)).await;
     }
