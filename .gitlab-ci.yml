@@ -1,0 +1,50 @@
+stages:
+  #- lint
+  - build
+
+variables:
+  # Keep cargo's registry/cache inside the project dir so GitLab can cache it.
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
+  CARGO_TERM_COLOR: always
+  # The "esp" toolchain is installed for the image's "esp" user. Pin RUSTUP_HOME
+  # so rustup finds it regardless of which user the runner executes as.
+  RUSTUP_HOME: "/home/esp/.rustup"
+
+default:
+  image: espressif/idf-rust:esp32_latest
+  cache:
+    # Invalidate the cache when dependencies change.
+    key:
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+      - .cargo-home/git/db/
+      - target/
+  before_script:
+    # Puts the xtensa-esp-elf GCC linker (used for the final link) on PATH.
+    # The image only sources this from .bashrc, which CI's non-interactive
+    # shell does not read.
+    - . /home/esp/export-esp.sh
+    - rustc --version
+    - cargo --version
+
+#fmt:
+#  stage: lint
+#  script:
+#    - cargo fmt --all -- --check
+#
+#clippy:
+#  stage: lint
+#  script:
+#    - cargo clippy --all-targets -- -D warnings
+
+build:
+  stage: build
+  script:
+    - cargo build --release
+  artifacts:
+    paths:
+      - target/xtensa-esp32-none-elf/release/freefall_800_fw
+    expire_in: 1 week
