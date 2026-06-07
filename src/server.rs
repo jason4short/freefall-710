@@ -611,8 +611,11 @@ static CONFIG: picoserve::Config = picoserve::Config::new(
     picoserve::Timeouts {
         start_read_request: Duration::from_secs(5),
         persistent_start_read_request: Duration::from_millis(500),
-        read_request: Duration::from_secs(3),
-        write: Duration::from_secs(1),
+        // OTA uploads stream a full firmware image to flash (upload + erase + write + SHA verify),
+        // which can take well over a minute. This timeout covers the entire request body read,
+        // so it must be long enough for the slowest plausible OTA transfer.
+        read_request: Duration::from_secs(120),
+        write: Duration::from_secs(5),
     }
 ).keep_connection_alive();
 static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
@@ -651,7 +654,7 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
 
     loop {
         let mut socket = TcpSocket::new(*net_stack, &mut rx_buf, &mut tx_buf);
-        socket.set_timeout(Some(Duration::from_secs(30)));
+        socket.set_timeout(Some(Duration::from_secs(150)));
 
         match socket.accept(80).await {
             Ok(()) => {

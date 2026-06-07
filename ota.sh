@@ -18,7 +18,12 @@ cargo build --release
 
 echo "Creating OTA image..."
 espflash save-image --chip "$CHIP" "$ELF" "$IMAGE"
-echo "OTA image: $IMAGE ($(stat -c%s "$IMAGE") bytes)"
+
+# Append the SHA-256 digest of the image as raw bytes. The firmware verifier
+# reads the last 32 bytes and compares them against its own hash of everything
+# before them, so this must be the final step before upload.
+openssl dgst -sha256 -binary "$IMAGE" >> "$IMAGE"
+echo "OTA image: $IMAGE ($(stat -c%s "$IMAGE") bytes, SHA-256 appended)"
 
 # No device host given: stop after creating the image.
 if [ "$#" -lt 1 ]; then
