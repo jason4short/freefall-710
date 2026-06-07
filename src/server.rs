@@ -173,17 +173,12 @@ struct ApiControlProbeRequest {
     probe_3: OptionalField<f32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 enum OptionalField<T> {
+    #[default]
     Missing,
     Null,
     Value(T),
-}
-
-impl<T> Default for OptionalField<T> {
-    fn default() -> Self {
-        OptionalField::Missing
-    }
 }
 
 impl<T> From<Option<T>> for OptionalField<T> {
@@ -528,16 +523,13 @@ async fn handle_config_post(
 ) -> impl picoserve::response::IntoResponse {
     // Try to capture the wifi_config, but this can fail
     let wifi_config = if let Some(wifi) = config.wifi_config {
-        let ssid: Ssid = match wifi.ssid.try_into() {
-            Ok(s) => s,
-            Err(_) => {
-                return picoserve::response::Response::new(
-                    StatusCode::BAD_REQUEST,
-                    "SSID too long",
-                )
+        // `Ssid` silently truncates at 32 bytes, so reject over-length SSIDs up front
+        // to surface a real error to the client instead of saving a mangled value.
+        if wifi.ssid.len() > 32 {
+            return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "SSID too long")
                 .with_headers(CORS_ORIGIN);
-            }
-        };
+        }
+        let ssid: Ssid = wifi.ssid.into();
         let password: FixedStr<256> = match wifi.password.as_str().try_into() {
             Ok(s) => s,
             Err(_) => {

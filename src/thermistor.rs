@@ -45,7 +45,7 @@ pub fn adc_to_degrees_c(
 }
 
 fn adc_to_resistance(adc_val: u16, r_high: f32) -> f32 {
-    ((r_high * adc_val as f32) / (((adc_val as i32) - 4096) as f32)) * -1.0
+    -((r_high * adc_val as f32) / (((adc_val as i32) - 4096) as f32))
 }
 
 fn resistance_to_c(r: f32, beta: f32, t0: f32, r0: f32) -> f32 {

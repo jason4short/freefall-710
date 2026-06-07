@@ -88,8 +88,8 @@ pub struct DeviceConfig {
     pub wifi_config: Option<WifiConfig>,
 }
 
-impl DeviceConfig {
-    pub fn default() -> Self {
+impl Default for DeviceConfig {
+    fn default() -> Self {
         DeviceConfig {
             pid_config: PIDConfig {
                 gain_p: 1.0,
@@ -117,7 +117,7 @@ impl DeviceConfig {
             // Default scale calibration value of 0.00390543072717 (deg F/LSB) scaling comes from reverse engineered firmware.
             // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
             thermocouple_cal: ThermocoupleCalibration {
-                scale: 0.00390543072717 * 5.0 / 9.0,
+                scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
             },
 
@@ -131,7 +131,9 @@ impl DeviceConfig {
             },
         }
     }
+}
 
+impl DeviceConfig {
     pub fn initialize(nvs: &mut ConfigNvs) {
         let config = if namespace_exists(nvs, NAMESPACE) {
             Self::load_config(nvs)
@@ -243,15 +245,14 @@ impl DeviceConfig {
         if let (Some(ssid), Some(pwd)) = (
             read_old_blob_string(nvs, &old_ns, "xssid"),
             read_old_blob_string(nvs, &old_ns, "xpwd"),
-        ) {
-            if !ssid.is_empty() && !pwd.is_empty() {
-                if let Ok(password) = FixedStr::try_from(pwd.as_str()) {
-                    config.wifi_config = Some(WifiConfig {
-                        ssid: ssid.as_str().into(),
-                        password,
-                    });
-                }
-            }
+        ) && !ssid.is_empty()
+            && !pwd.is_empty()
+            && let Ok(password) = FixedStr::try_from(pwd.as_str())
+        {
+            config.wifi_config = Some(WifiConfig {
+                ssid: ssid.as_str().into(),
+                password,
+            });
         }
 
         config

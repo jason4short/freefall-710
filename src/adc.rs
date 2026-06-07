@@ -154,135 +154,124 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
         match embassy_time::with_timeout(Duration::from_millis(10), adc_uart.read_async(&mut buf))
             .await
         {
-            Ok(adc_rslt) => match adc_rslt {
-                Ok(_) => {
-                    if buf_pos < adc_mesg_raw.len() {
-                        adc_mesg_raw[buf_pos] = buf[0];
-                        buf_pos = buf_pos + 1;
+            Ok(adc_rslt) => {
+                // Ignore RX errors; only accumulate bytes on a successful read
+                if adc_rslt.is_ok() && buf_pos < adc_mesg_raw.len() {
+                    adc_mesg_raw[buf_pos] = buf[0];
+                    buf_pos += 1;
 
-                        if buf_pos == adc_mesg_raw.len() {
-                            if let Some(parsed_data) = parse_adc_data(&adc_mesg_raw) {
-                                // Generate button update events
-                                let timeout = if !button_timeout
-                                    && ((Instant::now() - last_button_change)
-                                        > Duration::from_secs(3))
-                                {
-                                    button_timeout = true;
-                                    true
+                    if buf_pos == adc_mesg_raw.len()
+                        && let Some(parsed_data) = parse_adc_data(&adc_mesg_raw)
+                    {
+                        // Generate button update events
+                        let timeout = if !button_timeout
+                            && ((Instant::now() - last_button_change) > Duration::from_secs(3))
+                        {
+                            button_timeout = true;
+                            true
+                        } else {
+                            false
+                        };
+
+                        let button_state = if prev_button_sample == parsed_data.button_state {
+                            parsed_data.button_state
+                        } else {
+                            prev_button_state
+                        };
+                        prev_button_sample = parsed_data.button_state;
+
+                        if (timeout || ((prev_button_state != button_state) && !button_timeout))
+                            && let Some(button) = Option::<Button>::from(prev_button_state)
+                        {
+                            let event = ButtonEvent {
+                                button,
+                                event_type: if timeout {
+                                    ButtonEventType::Hold
                                 } else {
-                                    false
-                                };
+                                    ButtonEventType::Up
+                                },
+                            };
+                            button_sender.send(event).await;
+                        }
 
-                                let button_state = if prev_button_sample == parsed_data.button_state
-                                {
-                                    parsed_data.button_state
-                                } else {
-                                    prev_button_state
-                                };
-                                prev_button_sample = parsed_data.button_state;
-
-                                if timeout
-                                    || ((prev_button_state != button_state) && !button_timeout)
-                                {
-                                    if let Some(button) = Option::<Button>::from(prev_button_state)
-                                    {
-                                        let event = ButtonEvent {
-                                            button,
-                                            event_type: if timeout {
-                                                ButtonEventType::Hold
-                                            } else {
-                                                ButtonEventType::Up
-                                            },
-                                        };
-                                        button_sender.send(event).await;
-                                    }
-                                }
-
-                                if prev_button_state != button_state {
-                                    if let Some(button) = Option::<Button>::from(button_state) {
-                                        button_sender
-                                            .send(ButtonEvent {
-                                                button,
-                                                event_type: ButtonEventType::Down,
-                                            })
-                                            .await;
-                                    }
-
-                                    prev_button_state = button_state;
-                                    last_button_change = Instant::now();
-                                    button_timeout = false;
-                                }
-
-                                let config =
-                                    config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
-
-                                // Push the latest board NTC sample into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
-                                _ = board_temp_samples.push(parsed_data.board_temp);
-                                if board_temp_samples.is_full() {
-                                    let (min, max, sum) = board_temp_samples.iter().fold(
-                                        (u16::MAX, 0u16, 0u32),
-                                        |(min, max, sum), &v| {
-                                            (min.min(v), max.max(v), sum + v as u32)
-                                        },
-                                    );
-                                    let avg = ((sum - min as u32 - max as u32)
-                                        / (board_temp_samples.len() as u32 - 2))
-                                        as u16;
-                                    BOARD_TEMP.lock(|temp| {
-                                        temp.replace(thermistor::adc_to_degrees_c(
-                                            avg,
-                                            thermistor::ThermistorType::BoardNTC,
-                                            &config.board_ntc_cal,
-                                        ))
-                                    });
-                                    board_temp_samples.clear();
-                                }
-
-                                // Push the latest probe samples into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
-                                // To simplify the signaling to other components, all four channels are accumulated together
-                                _ = probe_temp_samples.push(parsed_data.probe_temp);
-                                if probe_temp_samples.is_full() {
-                                    let res = probe_temp_samples.iter().fold(
-                                        [(u16::MAX, 0u16, Some(0u32)); 4],
-                                        |mut acc, &v| {
-                                            for probe in 0..4 {
-                                                acc[probe] = match (v[probe], acc[probe]) {
-                                                    (Some(val), (min, max, Some(sum))) => (
-                                                        min.min(val),
-                                                        max.max(val),
-                                                        Some(sum + val as u32),
-                                                    ),
-                                                    (_, (min, max, _)) => (min, max, None),
-                                                }
-                                            }
-                                            acc
-                                        },
-                                    );
-
-                                    let probe_temps_c = core::array::from_fn(|probe| {
-                                        let (min, max, sum) = res[probe];
-                                        if let Some(sum) = sum {
-                                            let avg = ((sum - min as u32 - max as u32)
-                                                / (probe_temp_samples.len() as u32 - 2))
-                                                as u16;
-                                            Some(thermistor::adc_to_degrees_c(
-                                                avg,
-                                                thermistor::ThermistorType::Probe,
-                                                &config.probe_cal[probe],
-                                            ))
-                                        } else {
-                                            None
-                                        }
-                                    });
-                                    PROBE_TEMPS.signal(probe_temps_c);
-                                    probe_temp_samples.clear();
-                                }
+                        if prev_button_state != button_state {
+                            if let Some(button) = Option::<Button>::from(button_state) {
+                                button_sender
+                                    .send(ButtonEvent {
+                                        button,
+                                        event_type: ButtonEventType::Down,
+                                    })
+                                    .await;
                             }
+
+                            prev_button_state = button_state;
+                            last_button_change = Instant::now();
+                            button_timeout = false;
+                        }
+
+                        let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
+
+                        // Push the latest board NTC sample into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
+                        _ = board_temp_samples.push(parsed_data.board_temp);
+                        if board_temp_samples.is_full() {
+                            let (min, max, sum) = board_temp_samples
+                                .iter()
+                                .fold((u16::MAX, 0u16, 0u32), |(min, max, sum), &v| {
+                                    (min.min(v), max.max(v), sum + v as u32)
+                                });
+                            let avg = ((sum - min as u32 - max as u32)
+                                / (board_temp_samples.len() as u32 - 2))
+                                as u16;
+                            BOARD_TEMP.lock(|temp| {
+                                temp.replace(thermistor::adc_to_degrees_c(
+                                    avg,
+                                    thermistor::ThermistorType::BoardNTC,
+                                    &config.board_ntc_cal,
+                                ))
+                            });
+                            board_temp_samples.clear();
+                        }
+
+                        // Push the latest probe samples into the buffer, then, if the buffer is full, calculate the NTC temperature and clear the buffer
+                        // To simplify the signaling to other components, all four channels are accumulated together
+                        _ = probe_temp_samples.push(parsed_data.probe_temp);
+                        if probe_temp_samples.is_full() {
+                            let res = probe_temp_samples.iter().fold(
+                                [(u16::MAX, 0u16, Some(0u32)); 4],
+                                |mut acc, &v| {
+                                    for probe in 0..4 {
+                                        acc[probe] = match (v[probe], acc[probe]) {
+                                            (Some(val), (min, max, Some(sum))) => {
+                                                (min.min(val), max.max(val), Some(sum + val as u32))
+                                            }
+                                            (_, (min, max, _)) => (min, max, None),
+                                        }
+                                    }
+                                    acc
+                                },
+                            );
+
+                            let probe_temps_c = core::array::from_fn(|probe| {
+                                let (min, max, sum) = res[probe];
+                                if let Some(sum) = sum {
+                                    let avg = ((sum - min as u32 - max as u32)
+                                        / (probe_temp_samples.len() as u32 - 2))
+                                        as u16;
+                                    Some(thermistor::adc_to_degrees_c(
+                                        avg,
+                                        thermistor::ThermistorType::Probe,
+                                        &config.probe_cal[probe],
+                                    ))
+                                } else {
+                                    None
+                                }
+                            });
+                            PROBE_TEMPS.signal(probe_temps_c);
+                            probe_temp_samples.clear();
                         }
                     }
                 }
-                Err(_) => {} // RX error, just ignore it and wait for the next iteration
-            },
+            }
             Err(_) => {
                 // Timeout error, clear buffer position
                 buf_pos = 0;

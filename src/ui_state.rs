@@ -401,25 +401,21 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     }
                 } else if (button_event.event_type == ButtonEventType::Down)
                     && (button_event.button == Button::Probe)
-                {
-                    if let Some(first_enabled_probe) = state
+                    && let Some(first_enabled_probe) = state
                         .device_state
                         .probe_temp
                         .iter()
                         .position(|p| p.is_some())
+                {
+                    state.on_state = UIOnState::SetProbeTemp(first_enabled_probe as u8);
+                    if let Some(set_temp) = state.device_state.probe_set_temp[first_enabled_probe] {
+                        state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
+                    } else if let Some(cur_temp) =
+                        state.device_state.probe_temp[first_enabled_probe]
                     {
-                        state.on_state = UIOnState::SetProbeTemp(first_enabled_probe as u8);
-                        if let Some(set_temp) =
-                            state.device_state.probe_set_temp[first_enabled_probe]
-                        {
-                            state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
-                        } else if let Some(cur_temp) =
-                            state.device_state.probe_temp[first_enabled_probe]
-                        {
-                            state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
-                        } else {
-                            state.set_mp_cur = 100;
-                        }
+                        state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
+                    } else {
+                        state.set_mp_cur = 100;
                     }
                 }
             }
@@ -475,12 +471,12 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 state.timer_alarm_active = new_timer_alarm_active;
                 state.probe_alarm_active = new_probe_alarm_active;
 
-                if let UIIdleState::ProbeTemp(probe) = state.idle_state {
-                    if state.device_state.probe_temp[probe as usize].is_none() {
-                        state.idle_state = state
-                            .idle_state
-                            .next_state(&state.device_state, EncoderEventType::Up);
-                    }
+                if let UIIdleState::ProbeTemp(probe) = state.idle_state
+                    && state.device_state.probe_temp[probe as usize].is_none()
+                {
+                    state.idle_state = state
+                        .idle_state
+                        .next_state(&state.device_state, EncoderEventType::Up);
                 }
                 if state.idle_state == UIIdleState::Timer && state.device_state.timer.is_none() {
                     state.idle_state = state
@@ -671,8 +667,7 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
                         EncoderEventType::Up => 1,
                         EncoderEventType::Down => -1,
                     })
-                .min(800)
-                .max(0) as u16;
+                .clamp(0, 800) as u16;
             }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
@@ -774,8 +769,7 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
                         EncoderEventType::Up => 1,
                         EncoderEventType::Down => -1,
                     })
-                .min(800)
-                .max(0) as u16;
+                .clamp(0, 800) as u16;
             }
             Either3::Third(new_state) => {
                 state.device_state = new_state;

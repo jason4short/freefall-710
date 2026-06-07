@@ -50,7 +50,7 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
 
     let mut device_state_receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
     let mut device_state = device_state_receiver.get().await;
-    while let None = device_state.set_temp {
+    while device_state.set_temp.is_none() {
         device_state = device_state_receiver.changed().await;
     }
     let mut prev_temp = device_state.current_temp.unwrap();
@@ -79,12 +79,11 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
         if let (Some(set_temp), Some(current_temp)) =
             (device_state.set_temp, device_state.current_temp)
             && ((device_state.lid_state == LidState::Closed)
-                || (device_config::DEVICE_CONFIG
+                || (!device_config::DEVICE_CONFIG
                     .anon_receiver()
                     .try_get()
                     .unwrap()
-                    .lid_switch_enable
-                    == false))
+                    .lid_switch_enable))
         {
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;

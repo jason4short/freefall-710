@@ -35,10 +35,10 @@ fmt:
   script:
     - cargo fmt --all -- --check
 
-#clippy:
-#  stage: lint
-#  script:
-#    - cargo clippy --all-targets -- -D warnings
+clippy:
+  stage: lint
+  script:
+    - cargo clippy --all-targets -- -D warnings
 
 build:
   stage: build

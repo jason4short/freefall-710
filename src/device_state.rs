@@ -105,7 +105,7 @@ pub async fn device_state_task() {
                 }
                 ui_state::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.map_or(true, |(_, s)| instant > s) {
+                        if state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }
@@ -146,7 +146,7 @@ pub async fn device_state_task() {
                 }
                 server::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.map_or(true, |(_, s)| instant > s) {
+                        if state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }

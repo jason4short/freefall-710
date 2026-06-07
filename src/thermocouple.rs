@@ -62,11 +62,7 @@ impl<'d> Thermocouple<'d> {
         regs.user1().reset(); // zero dummy cycle count
         regs.user2().reset(); // zero command phase length/value
 
-        Self {
-            spi,
-            regs,
-            sda_pin: sda_pin,
-        }
+        Self { spi, regs, sda_pin }
     }
 
     pub async fn read_sample(&mut self, is_first: bool) -> Option<i32> {
@@ -86,8 +82,8 @@ impl<'d> Thermocouple<'d> {
 
         // Reconfigure sda_pin for use by SPI
         //self.spi = self.spi.with_sio0(unsafe { self.sda_pin.clone_unchecked() });
-        esp_hal::gpio::InputSignal::HSPID.connect_to(&mut self.sda_pin);
-        esp_hal::gpio::OutputSignal::HSPID.connect_to(&mut self.sda_pin);
+        esp_hal::gpio::InputSignal::HSPID.connect_to(&self.sda_pin);
+        esp_hal::gpio::OutputSignal::HSPID.connect_to(&self.sda_pin);
 
         // Setup for data phase
         self.regs
@@ -122,7 +118,7 @@ impl<'d> Thermocouple<'d> {
             }
             Err(_) => {
                 error!("SPI flush timeout (data phase)");
-                esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&self.sda_pin);
                 return None;
             }
         }
@@ -173,11 +169,11 @@ impl<'d> Thermocouple<'d> {
                 }
                 Err(_) => {
                     error!("SPI flush timeout (first cmd phase)");
-                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&self.sda_pin);
                     return None;
                 }
             }
-            esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+            esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&self.sda_pin);
         } else {
             self.regs.user2().modify(|_, w| unsafe {
                 w.usr_command_bitlen().bits(1).usr_command_value().bits(0)
@@ -215,12 +211,12 @@ impl<'d> Thermocouple<'d> {
                 }
                 Err(_) => {
                     error!("SPI flush timeout (cmd phase)");
-                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+                    esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&self.sda_pin);
                     return None;
                 }
             }
             let _status = (u32::from_be(self.regs.w(0).read().bits()) >> 23) & 0xff;
-            esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
+            esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&self.sda_pin);
         }
 
         result
@@ -276,7 +272,7 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
             let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
             let grill_temp = Thermocouple::value_to_degrees_c(
                 avg,
-                adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()),
+                adc::BOARD_TEMP.lock(|temp| *temp.borrow()),
                 &config.thermocouple_cal,
             );
             THERMOCOUPLE_VALUE.signal(Some(grill_temp));

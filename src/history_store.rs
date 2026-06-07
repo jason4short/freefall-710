@@ -235,12 +235,12 @@ impl Snapshot {
 
             let h = h.borrow();
             let (slice1, slice2) = h.as_slices();
-            for j in 0..take {
+            for (j, buf_item) in buf.iter_mut().enumerate().take(take) {
                 // Snapshot logical position (0 = oldest, len-1 = newest),
                 // shifted back by the number of rotations to get the current
                 // deque position. The take bound guarantees pos >= rotations.
                 let pos = self.len - 1 - rotations - start - j;
-                buf[j] = if pos < slice1.len() {
+                *buf_item = if pos < slice1.len() {
                     slice1[pos]
                 } else {
                     slice2[pos - slice1.len()]

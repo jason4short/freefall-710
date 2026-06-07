@@ -51,6 +51,12 @@ impl SegmentState {
     }
 }
 
+impl Default for DisplayState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DisplayState {
     pub fn new() -> Self {
         Self {
@@ -180,7 +186,7 @@ impl DisplayState {
             }
         }
 
-        return bytes;
+        bytes
     }
 
     pub fn set_characters(&mut self, chars: [char; 4], blink: [bool; 4]) {
@@ -256,7 +262,6 @@ impl DisplayState {
                     },
                 ),
             ];
-            return;
         } else {
             for (i, ch) in self.characters.iter_mut().enumerate() {
                 *ch = (
@@ -322,7 +327,7 @@ impl DisplayState {
             ];
         } else {
             self.characters[0] = (
-                (b'0' + (minutes % 10) as u8) as char,
+                (b'0' + (minutes % 10)) as char,
                 if segment_blink[0] {
                     SegmentState::Blink
                 } else {
@@ -330,7 +335,7 @@ impl DisplayState {
                 },
             );
             self.characters[1] = (
-                (b'0' + (minutes / 10) as u8) as char,
+                (b'0' + (minutes / 10)) as char,
                 if segment_blink[1] {
                     SegmentState::Blink
                 } else {
@@ -338,7 +343,7 @@ impl DisplayState {
                 },
             );
             self.characters[2] = (
-                (b'0' + (hours % 10) as u8) as char,
+                (b'0' + (hours % 10)) as char,
                 if segment_blink[2] {
                     SegmentState::Blink
                 } else {
@@ -347,7 +352,7 @@ impl DisplayState {
             );
             if leading_zero || (hours >= 10) {
                 self.characters[3] = (
-                    (b'0' + (hours / 10) as u8) as char,
+                    (b'0' + (hours / 10)) as char,
                     if segment_blink[3] {
                         SegmentState::Blink
                     } else {

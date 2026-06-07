@@ -136,22 +136,22 @@ async fn main(spawner: Spawner) -> ! {
 
     // Spawn tasks and enable interrupts
     encoder.enable_interrupt();
-    _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
-    _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
-    _ = spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
-    _ = spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
-    _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
-    _ = spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
-    _ = spawner.spawn(ui_state::ui_task().unwrap());
-    _ = spawner.spawn(device_config::device_config_task(nvs).unwrap());
-    _ = spawner.spawn(device_state::device_state_task().unwrap());
+    spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+    spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
+    spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
+    spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
+    spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
+    spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
+    spawner.spawn(ui_state::ui_task().unwrap());
+    spawner.spawn(device_config::device_config_task(nvs).unwrap());
+    spawner.spawn(device_state::device_state_task().unwrap());
 
     // Spawn network stack processes
-    _ = spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
-    _ = spawner.spawn(server::l3_network_task(net_stack).unwrap());
-    _ = spawner.spawn(server::l4_network_task(runner).unwrap());
+    spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
+    spawner.spawn(server::l3_network_task(net_stack).unwrap());
+    spawner.spawn(server::l4_network_task(runner).unwrap());
     for _ in 0..server::MAX_CONNECTIONS - 1 {
-        _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
+        spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
 
     info!("FreFall 800 firmware initialized!");

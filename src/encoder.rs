@@ -101,34 +101,34 @@ impl Encoder<'static> {
 #[ram]
 fn interrupt_handler() {
     ENCODER_PERIPH.lock(|unit| {
-        if let Some(periph) = unit.borrow_mut().as_mut() {
-            if periph.pcnt.unit0.interrupt_is_set() {
-                let events = periph.pcnt.unit0.events();
-                if events.threshold0 | events.threshold1 {
-                    let speed = match (Instant::now() - periph.last_count).as_millis() {
-                        0..50 => EncoderSpeed::Fast,
-                        50..200 => EncoderSpeed::Medium,
-                        200.. => EncoderSpeed::Slow,
-                    };
+        if let Some(periph) = unit.borrow_mut().as_mut()
+            && periph.pcnt.unit0.interrupt_is_set()
+        {
+            let events = periph.pcnt.unit0.events();
+            if events.threshold0 | events.threshold1 {
+                let speed = match (Instant::now() - periph.last_count).as_millis() {
+                    0..50 => EncoderSpeed::Fast,
+                    50..200 => EncoderSpeed::Medium,
+                    200.. => EncoderSpeed::Slow,
+                };
 
-                    if periph.pcnt.unit0.value() == 2 {
-                        _ = periph.sender.try_send(EncoderEvent {
-                            event_type: EncoderEventType::Up,
-                            speed,
-                        });
-                        periph.last_count = Instant::now();
-                        periph.pcnt.unit0.clear();
-                    } else if periph.pcnt.unit0.value() == -2 {
-                        _ = periph.sender.try_send(EncoderEvent {
-                            event_type: EncoderEventType::Down,
-                            speed,
-                        });
-                        periph.last_count = Instant::now();
-                        periph.pcnt.unit0.clear();
-                    }
+                if periph.pcnt.unit0.value() == 2 {
+                    _ = periph.sender.try_send(EncoderEvent {
+                        event_type: EncoderEventType::Up,
+                        speed,
+                    });
+                    periph.last_count = Instant::now();
+                    periph.pcnt.unit0.clear();
+                } else if periph.pcnt.unit0.value() == -2 {
+                    _ = periph.sender.try_send(EncoderEvent {
+                        event_type: EncoderEventType::Down,
+                        speed,
+                    });
+                    periph.last_count = Instant::now();
+                    periph.pcnt.unit0.clear();
                 }
-                periph.pcnt.unit0.reset_interrupt();
             }
+            periph.pcnt.unit0.reset_interrupt();
         }
     });
 }
