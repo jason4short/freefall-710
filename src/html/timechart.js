@@ -180,6 +180,7 @@
     clear()   { this._samples = []; this._draw(); }
     resize()  { this._draw(); }
     setEmptyMessage(msg) { this._cfg.emptyMessage = msg; this._draw(); }
+    setShowLegend(show) { this._cfg.showLegend = !!show; this._draw(); }
     destroy() { if (this._ro) this._ro.disconnect(); }
 
     // ── Config ─────────────────────────────────────────────────────────────────
@@ -222,6 +223,7 @@
         gridColor:      cfg.gridColor      || "#e0e0e0",
         axisColor:      cfg.axisColor      || "#555555",
         emptyMessage:   cfg.emptyMessage   || "No data",
+        showLegend:     cfg.showLegend !== false,
       };
     }
 
@@ -259,10 +261,12 @@
       // Compute how many rows the legend needs, then fold that height into pad.bottom
       // so the plot area automatically shrinks to make room.
       const seriesNames = Object.keys(cfg.series);
-      const legendRows  = this._buildLegendRows(ctx, seriesNames, cfg, W, cfg.padding);
+      const legendRows  = cfg.showLegend
+        ? this._buildLegendRows(ctx, seriesNames, cfg, W, cfg.padding)
+        : [];
       const pad = {
         ...cfg.padding,
-        bottom: cfg.padding.bottom + legendRows.length * 16 + 4,
+        bottom: cfg.padding.bottom + (legendRows.length ? legendRows.length * 16 + 4 : 0),
       };
 
       const px0 = pad.left, py0 = pad.top;
@@ -379,7 +383,7 @@
 
       ctx.setLineDash([]);
 
-      this._drawLegend(ctx, seriesNames, cfg, W, H, pad);
+      if (cfg.showLegend) this._drawLegend(ctx, seriesNames, cfg, W, H, pad);
     }
 
     _drawYAxis(ctx, ticks, range, px0, px1, py0, py1, side, cfg) {

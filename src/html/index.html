@@ -269,12 +269,23 @@
       border-color: var(--accent);
     }
 
+    /* Chart + tabs stay pinned to the top of the viewport while the page
+       content scrolls underneath. */
+    .sticky-top {
+      position: sticky;
+      top: 0;
+      z-index: 900;
+      width: 100%;
+      max-width: 900px;
+      background: var(--bg);
+      margin-bottom: 1rem;
+    }
     .chart-card {
       background: #161b22;
       border: 1px solid #21262d;
       border-radius: 6px;
       padding: 12px 12px 8px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
     }
     .chart-card h2 {
       font-size: 11px;
@@ -288,6 +299,52 @@
       display: block;
       width: 100%;
       height: 400px;
+      transition: height .2s ease;
+    }
+    .sticky-top.scrolled canvas {
+      /* Roughly a quarter of the viewport, never taller than the initial. */
+      height: min(400px, 25vh);
+    }
+    /* Suppress the height animation while a tab click snaps the chart to its
+       final size, so scrollIntoView targets the settled layout. */
+    .sticky-top.no-anim canvas { transition: none; }
+
+    .tab-bar {
+      display: flex;
+      gap: .25rem;
+      width: 100%;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      flex: 1;
+      background: transparent;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 8px 8px 0 0;
+      color: var(--muted);
+      cursor: pointer;
+      font-family: inherit;
+      font-size: .8rem;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      padding: .7rem .5rem;
+      margin-bottom: -1px;
+      transition: background .2s, color .2s, border-color .2s;
+    }
+    .tab:hover { color: var(--text); background: var(--surface); }
+    .tab.active {
+      background: var(--surface);
+      color: var(--accent);
+      border-color: var(--border);
+      border-bottom-color: var(--surface);
+    }
+    .page-section {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      scroll-margin-top: 3rem;
     }
 
   </style>
@@ -706,6 +763,79 @@
       }
     }
 
+    function setupTabs() {
+      const tabBar = document.getElementById('tabBar');
+      const tabs = Array.from(tabBar.querySelectorAll('.tab'));
+      const sections = tabs.map(t => document.getElementById(t.dataset.target));
+      const stickyTop = document.querySelector('.sticky-top');
+      const canvas = document.getElementById('chart');
+
+      tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => {
+          // Snap the chart to its shrunk size before scrolling so
+          // scrollIntoView targets the settled layout instead of a height
+          // that's still animating (which would land the section off by the
+          // amount the chart shrinks). Re-enable the animation afterwards.
+          stickyTop.classList.add('no-anim');
+          applyScrolled(true);
+          canvas.getBoundingClientRect(); // force reflow so the snap applies
+          timePlot.resize();
+          syncScrollMargin();
+          sections[i].scrollIntoView({ behavior: 'smooth', block: 'start' });
+          requestAnimationFrame(() => stickyTop.classList.remove('no-anim'));
+        });
+      });
+
+      // In the shrunk state the chart gives up the legend to keep the plot
+      // readable; at the top of the page it's shown again. Guarded so a
+      // stream of scroll events doesn't force a chart redraw on every tick.
+      let isScrolled = null;
+      function applyScrolled(scrolled) {
+        if (scrolled === isScrolled) return;
+        isScrolled = scrolled;
+        stickyTop.classList.toggle('scrolled', scrolled);
+        timePlot.setShowLegend(!scrolled);
+      }
+
+      // Shrink the chart once the page is scrolled away from the very top.
+      function syncChartSize() {
+        applyScrolled(window.scrollY > 8);
+      }
+
+      // Keep each section's scroll-margin-top equal to the pinned region's
+      // (chart + tab bar) actual height so a clicked section lands flush
+      // against its bottom edge. If this is larger than the region, the
+      // scrollspy below never sees the section cross the threshold and the
+      // tab won't switch.
+      function syncScrollMargin() {
+        const h = stickyTop.getBoundingClientRect().height;
+        sections.forEach(s => { s.style.scrollMarginTop = h + 'px'; });
+      }
+
+      // Scrollspy: highlight the tab for the lowest section whose top has
+      // scrolled past the bottom of the sticky tab bar.
+      function syncActiveTab() {
+        const offset = tabBar.getBoundingClientRect().bottom + 1;
+        let activeIndex = 0;
+        for (let i = 0; i < sections.length; i++) {
+          if (sections[i].getBoundingClientRect().top <= offset) {
+            activeIndex = i;
+          }
+        }
+        tabs.forEach((t, i) => t.classList.toggle('active', i === activeIndex));
+      }
+
+      // Redraw the chart and refresh the scroll margin whenever the canvas
+      // resizes (window resize, or the scroll-driven shrink/grow animation).
+      new ResizeObserver(() => { timePlot.resize(); syncScrollMargin(); }).observe(canvas);
+
+      window.addEventListener('scroll', () => { syncChartSize(); syncActiveTab(); }, { passive: true });
+      window.addEventListener('resize', () => { syncScrollMargin(); syncActiveTab(); });
+      syncChartSize();
+      syncScrollMargin();
+      syncActiveTab();
+    }
+
     async function init() {
       timePlot = new TimeChart(document.getElementById('chart'), {
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
@@ -741,6 +871,8 @@
       await updateConfig();
       setInterval(updateState, 5000);
 
+      setupTabs();
+
       const applyHandlers = {
         setTempInput:  applySetTemp,
         timerHours:    applyTimer,
@@ -772,11 +904,19 @@
     <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
   </header>
 
+  <div class="sticky-top">
   <div class="grid chart-card">
     <canvas id="chart"></canvas>
   </div>
 
+  <nav class="tab-bar" id="tabBar">
+    <button type="button" class="tab" data-target="section-status">Status</button>
+    <button type="button" class="tab" data-target="section-controls">Controls</button>
+    <button type="button" class="tab" data-target="section-config">Configuration</button>
+  </nav>
+  </div>
 
+  <section id="section-status" class="page-section">
   <header><h2>Status</h2></header>
   <div class="grid">
     <div class="card">
@@ -839,7 +979,9 @@
       <div class="card-sub">Blower fan speed</div>
     </div>
   </div>
+  </section>
 
+  <section id="section-controls" class="page-section">
   <header><h2>Controls</h2></header>
   <div class="grid">
     <div class="card">
@@ -965,7 +1107,9 @@
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
   </div>
+  </section>
 
+  <section id="section-config" class="page-section">
   <header><h2>Configuration</h2></header>
   <div class="grid">
     <div class="card">
@@ -1165,6 +1309,7 @@
     </div>
     <button type="button" style="grid-column: 1/-1" onclick="saveConfig()">Save</button>
   </div>
+  </section>
 
   <div id="globalStatus" class="global-status-bar hidden"></div>
 </body>
