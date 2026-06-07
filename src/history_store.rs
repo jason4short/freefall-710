@@ -35,7 +35,8 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant};
 use heapless::Deque;
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
 use log::info;
 
 use crate::device_state::DeviceState;
@@ -104,8 +105,8 @@ impl From<DeviceState> for HistorySample {
 
 // ----- Private state -----
 
-static HISTORY: BlockingMutex<CriticalSectionRawMutex, RefCell<Deque<HistorySample, CAPACITY>>>
-    = BlockingMutex::new(RefCell::new(Deque::new()));
+static HISTORY: BlockingMutex<CriticalSectionRawMutex, RefCell<Deque<HistorySample, CAPACITY>>> =
+    BlockingMutex::new(RefCell::new(Deque::new()));
 
 /// Current sampling interval in seconds. Lock-free reads via atomic load.
 /// Only written under DECIMATION_LOCK.
@@ -165,7 +166,14 @@ pub async fn record(state: &DeviceState) {
         });
     } else {
         decimate_with_yields().await;
-        INTERVAL_SECS.store(if current < 40 { current * 2 } else { MAX_INTERVAL_SECS }, Ordering::Release);
+        INTERVAL_SECS.store(
+            if current < 40 {
+                current * 2
+            } else {
+                MAX_INTERVAL_SECS
+            },
+            Ordering::Release,
+        );
         // Intentionally do *not* push the current sample. It would land at
         // the old (pre-decimation) interval spacing, breaking the new uniform
         // cadence. Wait for the next periodic tick at the new interval.
@@ -214,22 +222,25 @@ impl Snapshot {
         HISTORY.lock(|h| {
             // Read rotation count inside the lock so it's consistent with the
             // deque state we are about to observe.
-            let rotations = ROTATION_COUNT.load(Ordering::Relaxed)
+            let rotations = ROTATION_COUNT
+                .load(Ordering::Relaxed)
                 .wrapping_sub(self.snapshot_rotation);
 
             // How many snapshot items are still present in the deque.
             let valid = self.len.saturating_sub(rotations);
             let take = buf.len().min(valid.saturating_sub(start));
-            if take == 0 { return 0; }
+            if take == 0 {
+                return 0;
+            }
 
             let h = h.borrow();
             let (slice1, slice2) = h.as_slices();
-            for j in 0..take {
+            for (j, buf_item) in buf.iter_mut().enumerate().take(take) {
                 // Snapshot logical position (0 = oldest, len-1 = newest),
                 // shifted back by the number of rotations to get the current
                 // deque position. The take bound guarantees pos >= rotations.
                 let pos = self.len - 1 - rotations - start - j;
-                buf[j] = if pos < slice1.len() {
+                *buf_item = if pos < slice1.len() {
                     slice1[pos]
                 } else {
                     slice2[pos - slice1.len()]
@@ -245,10 +256,14 @@ impl Snapshot {
 pub async fn snapshot() -> Snapshot {
     let gate_guard = DECIMATION_LOCK.lock().await;
     let snapshot_time = Instant::now();
-    let (len, snapshot_rotation) = HISTORY.lock(|h| {
-        (h.borrow().len(), ROTATION_COUNT.load(Ordering::Relaxed))
-    });
-    Snapshot { _gate_guard: gate_guard, snapshot_time, len, snapshot_rotation }
+    let (len, snapshot_rotation) =
+        HISTORY.lock(|h| (h.borrow().len(), ROTATION_COUNT.load(Ordering::Relaxed)));
+    Snapshot {
+        _gate_guard: gate_guard,
+        snapshot_time,
+        len,
+        snapshot_rotation,
+    }
 }
 
 // ----- Private helpers -----
@@ -283,9 +298,9 @@ async fn decimate_with_yields() {
 
 fn avg_f32(a: f32, b: f32) -> f32 {
     match (a.is_nan(), b.is_nan()) {
-        (true,  true)  => f32::NAN,
-        (true,  false) => b,
-        (false, true)  => a,
+        (true, true) => f32::NAN,
+        (true, false) => b,
+        (false, true) => a,
         (false, false) => (a + b) * 0.5,
     }
 }

@@ -1,20 +1,23 @@
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::{Channel, DynamicSender, DynamicReceiver};
-use embassy_sync::watch::DynReceiver;
 use embassy_futures::select::{Either, Either3, Either4, select, select3, select4};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::{Channel, DynamicReceiver, DynamicSender};
+use embassy_sync::watch::DynReceiver;
 use embassy_time::{Duration, Instant, Timer};
-use esp_hal::time::{
-    Duration as HalDuration,
-    Instant as HalInstant
-};
+use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
 use log::info;
 
 use crate::buzzer;
 use crate::lid_switch::LidState;
 use crate::thermistor::degrees_c_to_f;
-use crate::{adc::{self, Button, ButtonEventType}, device_state::{self, DeviceState}, encoder::{self, EncoderEventType, EncoderSpeed}, lcd, thermistor};
+use crate::{
+    adc::{self, Button, ButtonEventType},
+    device_state::{self, DeviceState},
+    encoder::{self, EncoderEventType, EncoderSpeed},
+    lcd, thermistor,
+};
 
 #[derive(Clone)]
 pub enum UIDeviceStateUpdate {
@@ -23,12 +26,13 @@ pub enum UIDeviceStateUpdate {
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
 }
-pub static UI_DEVICE_STATE_UPDATE : Channel<CriticalSectionRawMutex, UIDeviceStateUpdate, 4> = Channel::new();
+pub static UI_DEVICE_STATE_UPDATE: Channel<CriticalSectionRawMutex, UIDeviceStateUpdate, 4> =
+    Channel::new();
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UIPowerState {
     Off,
-    On
+    On,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,20 +54,24 @@ impl UIIdleState {
     pub fn next_state(self, device_state: &DeviceState, event_type: EncoderEventType) -> Self {
         match event_type {
             EncoderEventType::Up => match self {
-                UIIdleState::Timer => {
-                    UIIdleState::Temp
-                },
+                UIIdleState::Timer => UIIdleState::Temp,
                 UIIdleState::Temp => {
-                    if let Some(first_enabled_probe) = device_state.probe_temp.iter().position(|p| p.is_some()) {
+                    if let Some(first_enabled_probe) =
+                        device_state.probe_temp.iter().position(|p| p.is_some())
+                    {
                         UIIdleState::ProbeTemp(first_enabled_probe as u8)
                     } else if device_state.timer.is_some() {
                         UIIdleState::Timer
                     } else {
                         UIIdleState::Temp
                     }
-                },
+                }
                 UIIdleState::ProbeTemp(probe) => {
-                    if let Some(next_enabled_probe_offset) = device_state.probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
+                    if let Some(next_enabled_probe_offset) = device_state.probe_temp
+                        [probe as usize + 1..4]
+                        .iter()
+                        .position(|p: &Option<f32>| p.is_some())
+                    {
                         UIIdleState::ProbeTemp(next_enabled_probe_offset as u8 + probe + 1)
                     } else if device_state.timer.is_some() {
                         UIIdleState::Timer
@@ -74,30 +82,44 @@ impl UIIdleState {
             },
             EncoderEventType::Down => match self {
                 UIIdleState::Timer => {
-                    if let Some(last_enabled_probe_offset) = device_state.probe_temp.iter().rev().position(|p| p.is_some()) {
+                    if let Some(last_enabled_probe_offset) = device_state
+                        .probe_temp
+                        .iter()
+                        .rev()
+                        .position(|p| p.is_some())
+                    {
                         UIIdleState::ProbeTemp(3 - last_enabled_probe_offset as u8)
                     } else {
                         UIIdleState::Temp
                     }
-                },
+                }
                 UIIdleState::Temp => {
                     if device_state.timer.is_some() {
                         UIIdleState::Timer
-                    } else if let Some(last_enabled_probe_offset) = device_state.probe_temp.iter().rev().position(|p| p.is_some()) {
+                    } else if let Some(last_enabled_probe_offset) = device_state
+                        .probe_temp
+                        .iter()
+                        .rev()
+                        .position(|p| p.is_some())
+                    {
                         UIIdleState::ProbeTemp(3 - last_enabled_probe_offset as u8)
                     } else {
                         UIIdleState::Temp
                     }
-                },
+                }
                 UIIdleState::ProbeTemp(probe) => {
-                    if let Some(next_enabled_probe_offset) = device_state.probe_temp[0..probe as usize].iter().rev().position(|p| p.is_some()) {
+                    if let Some(next_enabled_probe_offset) = device_state.probe_temp
+                        [0..probe as usize]
+                        .iter()
+                        .rev()
+                        .position(|p| p.is_some())
+                    {
                         UIIdleState::ProbeTemp(probe - next_enabled_probe_offset as u8 - 1)
                     } else {
                         UIIdleState::Temp
                     }
                 }
-
-            }
+            },
         }
     }
 }
@@ -115,10 +137,10 @@ pub struct UIState<'a> {
     button_subscriber: DynamicReceiver<'a, adc::ButtonEvent>,
     encoder_subscriber: DynamicReceiver<'a, encoder::EncoderEvent>,
     device_state_receiver: DynReceiver<'a, device_state::DeviceState>,
-    device_state_update_sender: DynamicSender<'a, UIDeviceStateUpdate>
+    device_state_update_sender: DynamicSender<'a, UIDeviceStateUpdate>,
 }
 
-impl <'a> UIState<'a> {
+impl<'a> UIState<'a> {
     pub fn idle() -> Self {
         UIState {
             power_state: UIPowerState::Off,
@@ -133,7 +155,7 @@ impl <'a> UIState<'a> {
             button_subscriber: adc::BUTTON_CHANNEL.dyn_receiver(),
             encoder_subscriber: encoder::ENCODER_CHANNEL.dyn_receiver(),
             device_state_receiver: device_state::DEVICE_STATE_CHANGE.dyn_receiver().unwrap(),
-            device_state_update_sender: UI_DEVICE_STATE_UPDATE.dyn_sender()
+            device_state_update_sender: UI_DEVICE_STATE_UPDATE.dyn_sender(),
         }
     }
 
@@ -152,10 +174,14 @@ impl <'a> UIState<'a> {
                     UIIdleState::Temp => {
                         disp.set_temp(lcd::SegmentState::On);
                         match self.device_state.current_temp {
-                            Some (temp) => disp.set_characters_number(thermistor::degrees_c_to_f(temp) as u16, false, [false; 4]),
-                            None => disp.set_characters(['E', 'R', 'R', '0'], [true; 4])
+                            Some(temp) => disp.set_characters_number(
+                                thermistor::degrees_c_to_f(temp) as u16,
+                                false,
+                                [false; 4],
+                            ),
+                            None => disp.set_characters(['E', 'R', 'R', '0'], [true; 4]),
                         }
-                    },
+                    }
                     UIIdleState::Timer => {
                         disp.set_time(lcd::SegmentState::On);
                         match self.device_state.timer {
@@ -165,36 +191,64 @@ impl <'a> UIState<'a> {
                                     let time_remaining = dur - time_elapsed;
                                     disp.set_characters_time(
                                         time_remaining.as_hours() as u8,
-                                        (time_remaining - HalDuration::from_hours(time_remaining.as_hours())).as_millis().div_ceil(60000) as u8,
-                                        false, lcd::SegmentState::On, [false; 4]);
+                                        (time_remaining
+                                            - HalDuration::from_hours(time_remaining.as_hours()))
+                                        .as_millis()
+                                        .div_ceil(60000)
+                                            as u8,
+                                        false,
+                                        lcd::SegmentState::On,
+                                        [false; 4],
+                                    );
                                 } else {
-                                    disp.set_characters_time(0, 0, false, lcd::SegmentState::On, [false; 4]);
+                                    disp.set_characters_time(
+                                        0,
+                                        0,
+                                        false,
+                                        lcd::SegmentState::On,
+                                        [false; 4],
+                                    );
                                 }
-                            },
+                            }
                             None => {
-                                disp.set_characters_time(0, 0, false, lcd::SegmentState::On, [false; 4]);
+                                disp.set_characters_time(
+                                    0,
+                                    0,
+                                    false,
+                                    lcd::SegmentState::On,
+                                    [false; 4],
+                                );
                             }
                         }
-                    },
+                    }
                     UIIdleState::ProbeTemp(probe) => {
                         disp.set_probe(probe, lcd::SegmentState::On);
                         match self.device_state.probe_temp[probe as usize] {
-                            Some(temp) => disp.set_characters_number(thermistor::degrees_c_to_f(temp) as u16, false, [false; 4]),
-                            None => disp.set_characters(['E', 'R', 'R', '1'], [true; 4])
+                            Some(temp) => disp.set_characters_number(
+                                thermistor::degrees_c_to_f(temp) as u16,
+                                false,
+                                [false; 4],
+                            ),
+                            None => disp.set_characters(['E', 'R', 'R', '1'], [true; 4]),
                         };
                     }
                 },
                 UIOnState::SetTemp => {
                     disp.set_temp(lcd::SegmentState::Blink);
                     disp.set_characters_number(self.set_temp_cur, false, [false; 4]);
-                },
+                }
                 UIOnState::SetTimer => {
                     disp.set_time(lcd::SegmentState::Blink);
                     disp.set_characters_time(
                         self.set_timer_cur.as_hours() as u8,
-                        (self.set_timer_cur - HalDuration::from_hours(self.set_timer_cur.as_hours())).as_minutes() as u8,
-                        false, lcd::SegmentState::Blink, [false; 4]);
-                },
+                        (self.set_timer_cur
+                            - HalDuration::from_hours(self.set_timer_cur.as_hours()))
+                        .as_minutes() as u8,
+                        false,
+                        lcd::SegmentState::Blink,
+                        [false; 4],
+                    );
+                }
                 UIOnState::SetProbeTemp(probe) => {
                     disp.set_probe(probe, lcd::SegmentState::Blink);
                     disp.set_characters_number(self.set_mp_cur, false, [false; 4]);
@@ -222,7 +276,7 @@ pub async fn ui_task() {
     loop {
         state = match state.power_state {
             UIPowerState::Off => ui_power_state_off(state).await,
-            UIPowerState::On => ui_power_state_on(state).await
+            UIPowerState::On => ui_power_state_on(state).await,
         };
     }
 }
@@ -231,17 +285,23 @@ async fn ui_power_state_off<'a>(mut state: UIState<'a>) -> UIState<'a> {
     while state.power_state == UIPowerState::Off {
         let event = select(
             state.button_subscriber.receive(),
-            state.device_state_receiver.changed()
-        ).await;
+            state.device_state_receiver.changed(),
+        )
+        .await;
         match event {
             Either::First(button_event) => {
-                if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Enter)
+                {
                     state.power_state = UIPowerState::On;
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(true)).await;
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::Power(true))
+                        .await;
                 }
-            },
+            }
             Either::Second(new_state) => {
                 if new_state.power_on {
                     state.power_state = UIPowerState::On;
@@ -250,7 +310,7 @@ async fn ui_power_state_off<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 }
 
                 state.device_state = new_state;
-             }
+            }
         };
 
         lcd::DISPLAY_STATE.signal(state.to_display_state());
@@ -278,31 +338,47 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
             state.button_subscriber.receive(),
             state.encoder_subscriber.receive(),
             state.device_state_receiver.changed(),
-            Timer::at(idle_change_time + Duration::from_secs(10))
-        ).await;
+            Timer::at(idle_change_time + Duration::from_secs(10)),
+        )
+        .await;
 
         match event {
             Either4::First(button_event) => {
-                if (button_event.event_type == ButtonEventType::Hold) && (button_event.button == Button::Enter) {
+                if (button_event.event_type == ButtonEventType::Hold)
+                    && (button_event.button == Button::Enter)
+                {
                     state.power_state = UIPowerState::Off;
                     state.timer_alarm_active = false;
                     state.probe_alarm_active = [false; 4];
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(false)).await;
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::Power(false))
+                        .await;
                     buzzer::set_state(false);
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Enter)
+                {
                     if state.timer_alarm_active {
                         if let Some((_, start)) = state.device_state.timer {
-                            state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(None, start)).await;
+                            state
+                                .device_state_update_sender
+                                .send(UIDeviceStateUpdate::SetTime(None, start))
+                                .await;
                         }
                     } else {
                         for (i, &active) in state.probe_alarm_active.iter().enumerate() {
                             if active {
-                                state.device_state_update_sender.send(UIDeviceStateUpdate::SetProbeTemp(i as u8, None)).await;
+                                state
+                                    .device_state_update_sender
+                                    .send(UIDeviceStateUpdate::SetProbeTemp(i as u8, None))
+                                    .await;
                                 break;
                             }
                         }
                     }
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Timer) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Timer)
+                {
                     state.on_state = UIOnState::SetTimer;
                     state.set_timer_cur = if let Some((dur, start)) = state.device_state.timer {
                         let time_elapsed = HalInstant::now() - start;
@@ -314,51 +390,76 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     } else {
                         HalDuration::from_minutes(0)
                     };
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Temp) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Temp)
+                {
                     state.on_state = UIOnState::SetTemp;
                     state.set_temp_cur = if let Some(temp) = state.device_state.set_temp {
                         degrees_c_to_f(temp) as u16
                     } else {
                         250
                     }
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Probe) {
-                    if let Some(first_enabled_probe) = state.device_state.probe_temp.iter().position(|p| p.is_some()) {
-                        state.on_state = UIOnState::SetProbeTemp(first_enabled_probe as u8);
-                        if let Some(set_temp) = state.device_state.probe_set_temp[first_enabled_probe] {
-                            state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
-                        } else if let Some(cur_temp) = state.device_state.probe_temp[first_enabled_probe] {
-                            state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
-                        } else {
-                            state.set_mp_cur = 100;
-                        }
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Probe)
+                    && let Some(first_enabled_probe) = state
+                        .device_state
+                        .probe_temp
+                        .iter()
+                        .position(|p| p.is_some())
+                {
+                    state.on_state = UIOnState::SetProbeTemp(first_enabled_probe as u8);
+                    if let Some(set_temp) = state.device_state.probe_set_temp[first_enabled_probe] {
+                        state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
+                    } else if let Some(cur_temp) =
+                        state.device_state.probe_temp[first_enabled_probe]
+                    {
+                        state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
+                    } else {
+                        state.set_mp_cur = 100;
                     }
                 }
-            },
+            }
             Either4::Second(encoder_event) => {
-                state.idle_state = state.idle_state.next_state(&state.device_state, encoder_event.event_type);
+                state.idle_state = state
+                    .idle_state
+                    .next_state(&state.device_state, encoder_event.event_type);
                 idle_change_time = Instant::now();
-            },
+            }
             Either4::Third(new_state) => {
                 if new_state.lid_state != state.device_state.lid_state {
                     buzzer::beep_once(Duration::from_millis(50));
                 }
 
-                let alarm_active = state.probe_alarm_active.iter().any(|&a| a) || state.timer_alarm_active;
+                let alarm_active =
+                    state.probe_alarm_active.iter().any(|&a| a) || state.timer_alarm_active;
                 let mut new_alarm_active = false;
                 let mut new_probe_alarm_active = [false; 4];
-                for (i, (set_temp, cur_temp)) in new_state.probe_set_temp.iter().zip(new_state.probe_temp.iter()).enumerate().rev() {
-                    new_probe_alarm_active[i] = if let (Some(set), Some(cur)) = (set_temp, cur_temp) && cur >= set {
+                for (i, (set_temp, cur_temp)) in new_state
+                    .probe_set_temp
+                    .iter()
+                    .zip(new_state.probe_temp.iter())
+                    .enumerate()
+                    .rev()
+                {
+                    new_probe_alarm_active[i] = if let (Some(set), Some(cur)) = (set_temp, cur_temp)
+                        && cur >= set
+                    {
                         state.idle_state = UIIdleState::ProbeTemp(i as u8);
                         new_alarm_active |= true;
                         true
-                    } else { false }
+                    } else {
+                        false
+                    }
                 }
                 let new_timer_alarm_active = if let Some((timer_dur, timer_start)) = new_state.timer
-                    && (HalInstant::now() - timer_start) >= timer_dur {
+                    && (HalInstant::now() - timer_start) >= timer_dur
+                {
                     state.idle_state = UIIdleState::Timer;
                     new_alarm_active |= true;
                     true
-                } else { false };
+                } else {
+                    false
+                };
 
                 if new_alarm_active && !alarm_active {
                     buzzer::beep_continuous(Duration::from_millis(500), Duration::from_millis(500));
@@ -370,13 +471,17 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 state.timer_alarm_active = new_timer_alarm_active;
                 state.probe_alarm_active = new_probe_alarm_active;
 
-                if let UIIdleState::ProbeTemp(probe) = state.idle_state {
-                    if state.device_state.probe_temp[probe as usize].is_none() {
-                        state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
-                    }
+                if let UIIdleState::ProbeTemp(probe) = state.idle_state
+                    && state.device_state.probe_temp[probe as usize].is_none()
+                {
+                    state.idle_state = state
+                        .idle_state
+                        .next_state(&state.device_state, EncoderEventType::Up);
                 }
                 if state.idle_state == UIIdleState::Timer && state.device_state.timer.is_none() {
-                    state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
+                    state.idle_state = state
+                        .idle_state
+                        .next_state(&state.device_state, EncoderEventType::Up);
                 }
 
                 if !new_state.power_on {
@@ -387,10 +492,12 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     state.probe_alarm_active = [false; 4];
                     buzzer::set_state(false);
                 }
-            },
+            }
             Either4::Fourth(()) => {
                 if !(state.probe_alarm_active.iter().any(|&a| a) || state.timer_alarm_active) {
-                    state.idle_state = state.idle_state.next_state(&state.device_state, EncoderEventType::Up);
+                    state.idle_state = state
+                        .idle_state
+                        .next_state(&state.device_state, EncoderEventType::Up);
                 }
                 idle_change_time = Instant::now();
             }
@@ -409,50 +516,81 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
             state.button_subscriber.receive(),
             state.encoder_subscriber.receive(),
             state.device_state_receiver.changed(),
-        ).await;
+        )
+        .await;
 
         match event {
             Either3::First(button_event) => {
-                if (button_event.event_type == ButtonEventType::Hold) && (button_event.button == Button::Enter) {
+                if (button_event.event_type == ButtonEventType::Hold)
+                    && (button_event.button == Button::Enter)
+                {
                     state.power_state = UIPowerState::Off;
                     state.timer_alarm_active = false;
                     state.probe_alarm_active = [false; 4];
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(false)).await;
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::Power(false))
+                        .await;
                     buzzer::set_state(false);
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Enter)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Timer;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(Some(state.set_timer_cur), HalInstant::now())).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Connect) {
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::SetTime(
+                            Some(state.set_timer_cur),
+                            HalInstant::now(),
+                        ))
+                        .await;
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Connect)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
                     if let Some(start) = screen_enter_start {
-                        state.device_state_update_sender.send(UIDeviceStateUpdate::SetTime(None, start)).await;
+                        state
+                            .device_state_update_sender
+                            .send(UIDeviceStateUpdate::SetTime(None, start))
+                            .await;
                     }
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Timer) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Timer)
+                {
                     state.on_state = UIOnState::Idle;
-                    state.idle_state = if state.device_state.timer.is_some() { UIIdleState::Timer } else { UIIdleState::Temp };
+                    state.idle_state = if state.device_state.timer.is_some() {
+                        UIIdleState::Timer
+                    } else {
+                        UIIdleState::Temp
+                    };
                 }
-            },
+            }
             Either3::Second(encoder_event) => {
                 let change = match encoder_event.speed {
-                        EncoderSpeed::Fast => HalDuration::from_hours(1),
-                        EncoderSpeed::Medium => HalDuration::from_minutes(10),
-                        EncoderSpeed::Slow => HalDuration::from_minutes(1),
+                    EncoderSpeed::Fast => HalDuration::from_hours(1),
+                    EncoderSpeed::Medium => HalDuration::from_minutes(10),
+                    EncoderSpeed::Slow => HalDuration::from_minutes(1),
                 };
                 state.set_timer_cur = match encoder_event.event_type {
-                    EncoderEventType::Up => if (state.set_timer_cur + change) > (HalDuration::from_hours(99) + HalDuration::from_minutes(59)) {
-                        HalDuration::from_hours(99) + HalDuration::from_minutes(59)
-                    } else {
-                        state.set_timer_cur + change
-                    },
-                    EncoderEventType::Down => if state.set_timer_cur > change {
-                        state.set_timer_cur - change
-                    } else {
-                        HalDuration::from_minutes(0)
+                    EncoderEventType::Up => {
+                        if (state.set_timer_cur + change)
+                            > (HalDuration::from_hours(99) + HalDuration::from_minutes(59))
+                        {
+                            HalDuration::from_hours(99) + HalDuration::from_minutes(59)
+                        } else {
+                            state.set_timer_cur + change
+                        }
+                    }
+                    EncoderEventType::Down => {
+                        if state.set_timer_cur > change {
+                            state.set_timer_cur - change
+                        } else {
+                            HalDuration::from_minutes(0)
+                        }
                     }
                 };
-            },
+            }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
                 if !new_state.power_on {
@@ -477,34 +615,60 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
             state.button_subscriber.receive(),
             state.encoder_subscriber.receive(),
             state.device_state_receiver.changed(),
-        ).await;
+        )
+        .await;
 
         match event {
             Either3::First(button_event) => {
-                if (button_event.event_type == ButtonEventType::Hold) && (button_event.button == Button::Enter) {
+                if (button_event.event_type == ButtonEventType::Hold)
+                    && (button_event.button == Button::Enter)
+                {
                     state.power_state = UIPowerState::Off;
                     state.timer_alarm_active = false;
                     state.probe_alarm_active = [false; 4];
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(false)).await;
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::Power(false))
+                        .await;
                     buzzer::set_state(false);
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Enter)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetTemp(Some(thermistor::degrees_f_to_c(state.set_temp_cur as f32)))).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Connect) {
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::SetTemp(Some(
+                            thermistor::degrees_f_to_c(state.set_temp_cur as f32),
+                        )))
+                        .await;
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Connect)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetTemp(None)).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Temp) {
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::SetTemp(None))
+                        .await;
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Temp)
+                {
                     state.on_state = UIOnState::Idle;
                 }
-            },
+            }
             Either3::Second(encoder_event) => {
-                state.set_temp_cur = (state.set_temp_cur as i16 +
-                    match encoder_event.speed { EncoderSpeed::Fast => 100, EncoderSpeed::Medium => 10, EncoderSpeed::Slow => 1 } *
-                    match encoder_event.event_type { EncoderEventType::Up => 1, EncoderEventType::Down => -1 }
-                ).min(800).max(0) as u16;
-            },
+                state.set_temp_cur = (state.set_temp_cur as i16
+                    + match encoder_event.speed {
+                        EncoderSpeed::Fast => 100,
+                        EncoderSpeed::Medium => 10,
+                        EncoderSpeed::Slow => 1,
+                    } * match encoder_event.event_type {
+                        EncoderEventType::Up => 1,
+                        EncoderEventType::Down => -1,
+                    })
+                .clamp(0, 800) as u16;
+            }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
                 if !new_state.power_on {
@@ -524,35 +688,67 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
 }
 
 async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UIState<'a> {
-    while (state.power_state == UIPowerState::On) && state.on_state == UIOnState::SetProbeTemp(probe) {
+    while (state.power_state == UIPowerState::On)
+        && state.on_state == UIOnState::SetProbeTemp(probe)
+    {
         let event = select3(
             state.button_subscriber.receive(),
             state.encoder_subscriber.receive(),
             state.device_state_receiver.changed(),
-        ).await;
+        )
+        .await;
 
         match event {
             Either3::First(button_event) => {
-                if (button_event.event_type == ButtonEventType::Hold) && (button_event.button == Button::Enter) {
+                if (button_event.event_type == ButtonEventType::Hold)
+                    && (button_event.button == Button::Enter)
+                {
                     state.power_state = UIPowerState::Off;
                     state.timer_alarm_active = false;
                     state.probe_alarm_active = [false; 4];
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::Power(false)).await;
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::Power(false))
+                        .await;
                     buzzer::set_state(false);
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Enter) {
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Enter)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::ProbeTemp(probe);
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetProbeTemp(probe, Some(thermistor::degrees_f_to_c(state.set_mp_cur as f32)))).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Connect) {
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::SetProbeTemp(
+                            probe,
+                            Some(thermistor::degrees_f_to_c(state.set_mp_cur as f32)),
+                        ))
+                        .await;
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Connect)
+                {
                     state.on_state = UIOnState::Idle;
                     state.idle_state = UIIdleState::Temp;
-                    state.device_state_update_sender.send(UIDeviceStateUpdate::SetProbeTemp(probe, None)).await;
-                } else if (button_event.event_type == ButtonEventType::Down) && (button_event.button == Button::Probe) {
-                    if let Some(next_enabled_probe_offset) = state.device_state.probe_temp[probe as usize + 1..4].iter().position(|p: &Option<f32>| p.is_some()) {
-                        state.on_state = UIOnState::SetProbeTemp(next_enabled_probe_offset as u8 + probe + 1);
-                        if let Some(set_temp) = state.device_state.probe_set_temp[next_enabled_probe_offset + probe as usize + 1] {
+                    state
+                        .device_state_update_sender
+                        .send(UIDeviceStateUpdate::SetProbeTemp(probe, None))
+                        .await;
+                } else if (button_event.event_type == ButtonEventType::Down)
+                    && (button_event.button == Button::Probe)
+                {
+                    if let Some(next_enabled_probe_offset) = state.device_state.probe_temp
+                        [probe as usize + 1..4]
+                        .iter()
+                        .position(|p: &Option<f32>| p.is_some())
+                    {
+                        state.on_state =
+                            UIOnState::SetProbeTemp(next_enabled_probe_offset as u8 + probe + 1);
+                        if let Some(set_temp) = state.device_state.probe_set_temp
+                            [next_enabled_probe_offset + probe as usize + 1]
+                        {
                             state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
-                        } else if let Some(cur_temp) = state.device_state.probe_temp[next_enabled_probe_offset + probe as usize + 1] {
+                        } else if let Some(cur_temp) = state.device_state.probe_temp
+                            [next_enabled_probe_offset + probe as usize + 1]
+                        {
                             state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
                         } else {
                             state.set_mp_cur = 100;
@@ -562,13 +758,19 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
                         state.idle_state = UIIdleState::Temp;
                     }
                 }
-            },
+            }
             Either3::Second(encoder_event) => {
-                state.set_mp_cur = (state.set_mp_cur as i16 +
-                    match encoder_event.speed { EncoderSpeed::Fast => 100, EncoderSpeed::Medium => 10, EncoderSpeed::Slow => 1 } *
-                    match encoder_event.event_type { EncoderEventType::Up => 1, EncoderEventType::Down => -1 }
-                ).min(800).max(0) as u16;
-            },
+                state.set_mp_cur = (state.set_mp_cur as i16
+                    + match encoder_event.speed {
+                        EncoderSpeed::Fast => 100,
+                        EncoderSpeed::Medium => 10,
+                        EncoderSpeed::Slow => 1,
+                    } * match encoder_event.event_type {
+                        EncoderEventType::Up => 1,
+                        EncoderEventType::Down => -1,
+                    })
+                .clamp(0, 800) as u16;
+            }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
                 if !new_state.power_on {
@@ -589,7 +791,3 @@ async fn ui_on_state_set_mp_temp<'a>(mut state: UIState<'a>, probe: u8) -> UISta
     }
     state
 }
-
-
-
-

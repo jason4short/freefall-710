@@ -8,13 +8,14 @@ use esp_hal::gpio::AnyPin;
 use esp_hal::pcnt::{Pcnt, channel as pcnt_channel};
 use esp_hal::ram;
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
 use log::info;
 
 #[derive(Clone, Debug)]
 pub enum EncoderEventType {
     Up,
-    Down
+    Down,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,21 +28,26 @@ pub enum EncoderSpeed {
 #[derive(Clone, Debug)]
 pub struct EncoderEvent {
     pub event_type: EncoderEventType,
-    pub speed: EncoderSpeed
+    pub speed: EncoderSpeed,
 }
 
-pub static ENCODER_CHANNEL : Channel<CriticalSectionRawMutex, EncoderEvent, 2> = Channel::new();
+pub static ENCODER_CHANNEL: Channel<CriticalSectionRawMutex, EncoderEvent, 2> = Channel::new();
 
 pub struct Encoder<'a> {
     pcnt: Pcnt<'a>,
     last_count: Instant,
-    sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 2>
+    sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 2>,
 }
 
-static ENCODER_PERIPH: Mutex<CriticalSectionRawMutex, RefCell<Option<Encoder>>> = Mutex::new(RefCell::new(None));
+static ENCODER_PERIPH: Mutex<CriticalSectionRawMutex, RefCell<Option<Encoder>>> =
+    Mutex::new(RefCell::new(None));
 
-impl <'a> Encoder<'a> {
-    pub fn new(pcnt_peripheral: esp_hal::peripherals::PCNT<'a>, pin_a: AnyPin, pin_b: AnyPin) -> Self {
+impl<'a> Encoder<'a> {
+    pub fn new(
+        pcnt_peripheral: esp_hal::peripherals::PCNT<'a>,
+        pin_a: AnyPin,
+        pin_b: AnyPin,
+    ) -> Self {
         // Initialize Pulse Counter (PCNT) unit with limits and filter settings
         let pcnt = Pcnt::new(pcnt_peripheral);
 
@@ -55,13 +61,19 @@ impl <'a> Encoder<'a> {
         // Set up channel 0 to use input pins
         pcnt.unit0.channel0.set_ctrl_signal(pin_a);
         pcnt.unit0.channel0.set_edge_signal(pin_b);
-        pcnt.unit0.channel0.set_ctrl_mode(pcnt_channel::CtrlMode::Reverse, pcnt_channel::CtrlMode::Keep);
-        pcnt.unit0.channel0.set_input_mode(pcnt_channel::EdgeMode::Increment, pcnt_channel::EdgeMode::Decrement);
+        pcnt.unit0.channel0.set_ctrl_mode(
+            pcnt_channel::CtrlMode::Reverse,
+            pcnt_channel::CtrlMode::Keep,
+        );
+        pcnt.unit0.channel0.set_input_mode(
+            pcnt_channel::EdgeMode::Increment,
+            pcnt_channel::EdgeMode::Decrement,
+        );
 
         Encoder {
             pcnt,
             last_count: Instant::now(),
-            sender: ENCODER_CHANNEL.sender()
+            sender: ENCODER_CHANNEL.sender(),
         }
     }
 }
@@ -78,7 +90,6 @@ impl Encoder<'static> {
             periph.replace(Some(self));
             periph.borrow().as_ref().unwrap().pcnt.unit0.listen();
         });
-
     }
 
     pub fn disable_interrupt() -> Option<Self> {
@@ -90,28 +101,34 @@ impl Encoder<'static> {
 #[ram]
 fn interrupt_handler() {
     ENCODER_PERIPH.lock(|unit| {
-        if let Some(periph) = unit.borrow_mut().as_mut() {
-            if periph.pcnt.unit0.interrupt_is_set() {
-                let events = periph.pcnt.unit0.events();
-                if events.threshold0 | events.threshold1 {
-                    let speed = match (Instant::now() - periph.last_count).as_millis() {
-                        0..50 => EncoderSpeed::Fast,
-                        50..200 => EncoderSpeed::Medium,
-                        200.. => EncoderSpeed::Slow
-                    };
+        if let Some(periph) = unit.borrow_mut().as_mut()
+            && periph.pcnt.unit0.interrupt_is_set()
+        {
+            let events = periph.pcnt.unit0.events();
+            if events.threshold0 | events.threshold1 {
+                let speed = match (Instant::now() - periph.last_count).as_millis() {
+                    0..50 => EncoderSpeed::Fast,
+                    50..200 => EncoderSpeed::Medium,
+                    200.. => EncoderSpeed::Slow,
+                };
 
-                    if periph.pcnt.unit0.value() == 2 {
-                        _ = periph.sender.try_send(EncoderEvent { event_type: EncoderEventType::Up, speed });
-                        periph.last_count = Instant::now();
-                        periph.pcnt.unit0.clear();
-                    } else if periph.pcnt.unit0.value() == -2 {
-                        _ = periph.sender.try_send(EncoderEvent { event_type: EncoderEventType::Down, speed});
-                        periph.last_count = Instant::now();
-                        periph.pcnt.unit0.clear();
-                    }
+                if periph.pcnt.unit0.value() == 2 {
+                    _ = periph.sender.try_send(EncoderEvent {
+                        event_type: EncoderEventType::Up,
+                        speed,
+                    });
+                    periph.last_count = Instant::now();
+                    periph.pcnt.unit0.clear();
+                } else if periph.pcnt.unit0.value() == -2 {
+                    _ = periph.sender.try_send(EncoderEvent {
+                        event_type: EncoderEventType::Down,
+                        speed,
+                    });
+                    periph.last_count = Instant::now();
+                    periph.pcnt.unit0.clear();
                 }
-                periph.pcnt.unit0.reset_interrupt();
             }
+            periph.pcnt.unit0.reset_interrupt();
         }
     });
 }
