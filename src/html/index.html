@@ -286,6 +286,7 @@
       border-radius: 6px;
       padding: 12px 12px 8px;
       margin-bottom: 12px;
+      display: block;
     }
     .chart-card h2 {
       font-size: 11px;
@@ -295,6 +296,17 @@
       margin-bottom: 10px;
       font-weight: normal;
     }
+    .chart-download {
+      display: block;
+      text-align: right;
+      font-size: .7rem;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .chart-download:hover { color: var(--accent); }
     canvas {
       display: block;
       width: 100%;
@@ -464,6 +476,44 @@
       } finally {
         timePlot.setEmptyMessage('No data');
       }
+    }
+
+    function downloadChartData() {
+      const samples = timePlot.getSamples();
+      if (!samples.length) {
+        showGlobalStatus('No chart data to download yet.', 'error');
+        return;
+      }
+      const series = timePlot.getSeriesNames();
+
+      // Quote a CSV field only when it contains a comma, quote, or newline.
+      const escape = (v) => {
+        const s = String(v);
+        return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+
+      // All temperature series are plotted in °F; fan speed is a percentage.
+      const unitFor = (name) => name === 'Fan Speed' ? ' (%)' : ' (°F)';
+      const rows = [['Time', ...series.map(n => n + unitFor(n))].map(escape).join(',')];
+      for (const sample of samples) {
+        const cells = [new Date(sample.time).toISOString()];
+        for (const name of series) {
+          const v = sample[name];
+          cells.push(v == null ? '' : v);
+        }
+        rows.push(cells.map(escape).join(','));
+      }
+
+      const blob = new Blob([rows.join('\r\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `freefall800-${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     }
 
     async function updateState() {
@@ -795,6 +845,7 @@
         isScrolled = scrolled;
         stickyTop.classList.toggle('scrolled', scrolled);
         timePlot.setShowLegend(!scrolled);
+        document.getElementById('chartDownloadLink').style.display = scrolled ? 'none' : 'block';
       }
 
       // Shrink the chart once the page is scrolled away from the very top.
@@ -907,6 +958,7 @@
   <div class="sticky-top">
   <div class="grid chart-card">
     <canvas id="chart"></canvas>
+    <a href="#" class="chart-download" id="chartDownloadLink" onclick="downloadChartData(); return false;">&#x2B07;&#xFE0F; Download Data</a>
   </div>
 
   <nav class="tab-bar" id="tabBar">

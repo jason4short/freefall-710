@@ -8,6 +8,8 @@
  *   chart.addSample(sample);  // append one sample and redraw
  *   chart.clear();            // clear all data
  *   chart.resize();           // force redraw (if you resize the canvas manually)
+ *   chart.getSamples();       // snapshot of plotted samples (for export)
+ *   chart.getSeriesNames();   // configured series names
  *   chart.destroy();          // disconnect ResizeObserver
  *
  * ── Config ────────────────────────────────────────────────────────────────────
@@ -179,6 +181,12 @@
 
     clear()   { this._samples = []; this._draw(); }
     resize()  { this._draw(); }
+
+    // Snapshot of the plotted data (shallow copies, chronological order) and the
+    // configured series names — used for exporting the current chart to CSV.
+    getSamples()     { return this._samples.map(s => ({ ...s })); }
+    getSeriesNames() { return Object.keys(this._cfg.series); }
+
     setEmptyMessage(msg) { this._cfg.emptyMessage = msg; this._draw(); }
     setShowLegend(show) { this._cfg.showLegend = !!show; this._draw(); }
     destroy() { if (this._ro) this._ro.disconnect(); }
