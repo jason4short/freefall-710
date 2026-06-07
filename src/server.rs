@@ -1,21 +1,28 @@
 extern crate alloc;
-use embassy_net::{Runner, Stack, StackResources,tcp::TcpSocket, tcp::Error as TcpError};
+use embassy_net::{Runner, Stack, StackResources, tcp::Error as TcpError, tcp::TcpSocket};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use embassy_time::{Instant, Duration, Timer};
-use esp_radio::wifi::{
-    Config as WifiConfig, Interface, Ssid, WifiController, sta::StationConfig
-};
-use esp_hal::time::{Instant as HalInstant, Duration as HalDuration};
+use embassy_time::{Duration, Instant, Timer};
+use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
+use esp_radio::wifi::{Config as WifiConfig, Interface, Ssid, WifiController, sta::StationConfig};
+use static_cell::StaticCell;
 
+use alloc::string::String;
 use core::cell::Cell;
 use core::fmt;
-use static_cell::StaticCell;
+use picoserve::{
+    Error as ServerError,
+    extract::State,
+    response::{
+        StatusCode,
+        chunked::{ChunkWriter, ChunkedResponse, Chunks, ChunksWritten},
+    },
+    routing::{get, get_service, post},
+};
 use serde::{Deserialize, Deserializer, Serialize};
-use alloc::string::String;
-use picoserve::{extract::State, response::{StatusCode, chunked::{ChunkWriter, Chunks, ChunkedResponse, ChunksWritten}}, routing::{get, get_service, post}, Error as ServerError};
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
-use log::{info, error};
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
+use log::{error, info};
 
 use crate::{
     device_config::{self, DeviceConfig, FixedStr},
@@ -41,7 +48,11 @@ pub enum ServerDeviceStateUpdate {
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
 }
-pub static SERVER_DEVICE_STATE_UPDATE : Channel<CriticalSectionRawMutex, ServerDeviceStateUpdate, 2> = Channel::new();
+pub static SERVER_DEVICE_STATE_UPDATE: Channel<
+    CriticalSectionRawMutex,
+    ServerDeviceStateUpdate,
+    2,
+> = Channel::new();
 pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 2> = Channel::new();
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -88,25 +99,39 @@ pub struct ApiDeviceConfig {
 
 impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
     fn from(c: device_config::ThermistorCalibration) -> Self {
-        ApiThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
+        ApiThermistorCalibration {
+            t0_c: c.t0_c,
+            r0_ohm: c.r0_ohm,
+            beta: c.beta,
+        }
     }
 }
 
 impl From<ApiThermistorCalibration> for device_config::ThermistorCalibration {
     fn from(c: ApiThermistorCalibration) -> Self {
-        device_config::ThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
+        device_config::ThermistorCalibration {
+            t0_c: c.t0_c,
+            r0_ohm: c.r0_ohm,
+            beta: c.beta,
+        }
     }
 }
 
 impl From<device_config::ThermocoupleCalibration> for ApiThermocoupleCalibration {
     fn from(c: device_config::ThermocoupleCalibration) -> Self {
-        ApiThermocoupleCalibration { scale: c.scale, offset: c.offset }
+        ApiThermocoupleCalibration {
+            scale: c.scale,
+            offset: c.offset,
+        }
     }
 }
 
 impl From<ApiThermocoupleCalibration> for device_config::ThermocoupleCalibration {
     fn from(c: ApiThermocoupleCalibration) -> Self {
-        device_config::ThermocoupleCalibration { scale: c.scale, offset: c.offset }
+        device_config::ThermocoupleCalibration {
+            scale: c.scale,
+            offset: c.offset,
+        }
     }
 }
 
@@ -133,7 +158,7 @@ pub struct ApiStatusResponse {
 #[derive(Clone, Serialize)]
 pub struct ApiControlResponse {
     pub set_temp_c: Option<f32>,
-    pub timer_duration_s : Option<u64>,
+    pub timer_duration_s: Option<u64>,
     pub probe_set_temp_c: [Option<f32>; 4],
 }
 
@@ -144,7 +169,7 @@ struct ApiControlRequest {
     #[serde(default)]
     set_temp_c: OptionalField<f32>,
     #[serde(default)]
-    timer_duration_s : OptionalField<u64>,
+    timer_duration_s: OptionalField<u64>,
     #[serde(default)]
     probe_set_temp_c: Option<ApiControlProbeRequest>,
 }
@@ -161,17 +186,12 @@ struct ApiControlProbeRequest {
     probe_3: OptionalField<f32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 enum OptionalField<T> {
+    #[default]
     Missing,
     Null,
     Value(T),
-}
-
-impl<T> Default for OptionalField<T> {
-    fn default() -> Self {
-        OptionalField::Missing
-    }
 }
 
 impl<T> From<Option<T>> for OptionalField<T> {
@@ -194,7 +214,6 @@ where
         Option::deserialize(deserializer).map(Into::into)
     }
 }
-
 
 impl From<DeviceState> for ApiStatusResponse {
     fn from(state: DeviceState) -> Self {
@@ -253,7 +272,9 @@ impl From<DeviceConfig> for ApiDeviceConfig {
 
 impl HistoryResponseSample {
     fn from_sample(s: HistorySample, snapshot_time: Instant) -> Self {
-        fn opt(v: f32) -> Option<f32> { if v.is_nan() { None } else { Some(v) } }
+        fn opt(v: f32) -> Option<f32> {
+            if v.is_nan() { None } else { Some(v) }
+        }
         // Age = seconds elapsed between the sample's recorded time and the
         // response snapshot time. Saturating cast to u32 (well beyond the
         // 12-hour buffer span; only a guard against pathological inputs).
@@ -280,7 +301,9 @@ struct HistoryResponse {
 
 impl HistoryResponse {
     async fn new() -> Self {
-        Self { snapshot: history_store::snapshot().await }
+        Self {
+            snapshot: history_store::snapshot().await,
+        }
     }
 }
 
@@ -297,7 +320,9 @@ impl fmt::Display for HistoryResponseSample {
         }
         write!(f, ",\"probe_temp_c\":[")?;
         for (i, p) in self.probe_temp_c.iter().enumerate() {
-            if i > 0 { write!(f, ",")?; }
+            if i > 0 {
+                write!(f, ",")?;
+            }
             match p {
                 Some(t) => write!(f, "{t}")?,
                 None => write!(f, "null")?,
@@ -310,7 +335,9 @@ impl fmt::Display for HistoryResponseSample {
         }
         write!(f, ",\"probe_set_temp_c\":[")?;
         for (i, p) in self.probe_set_temp_c.iter().enumerate() {
-            if i > 0 { write!(f, ",")?; }
+            if i > 0 {
+                write!(f, ",")?;
+            }
             match p {
                 Some(t) => write!(f, "{t}")?,
                 None => write!(f, "null")?,
@@ -341,7 +368,9 @@ impl Chunks for HistoryResponse {
 
         while start < len {
             let n = self.snapshot.read_batch(start, &mut buf);
-            if n == 0 { break; }
+            if n == 0 {
+                break;
+            }
             for sample in &buf[..n] {
                 let s = HistoryResponseSample::from_sample(*sample, snapshot_time);
                 if first {
@@ -398,11 +427,20 @@ fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
     match e {
         TooSmall => (StatusCode::BAD_REQUEST, "image too small to be valid"),
         TooLarge => (StatusCode::BAD_REQUEST, "image larger than OTA partition"),
-        ShortBody => (StatusCode::BAD_REQUEST, "upload ended before Content-Length"),
-        BadMagic => (StatusCode::BAD_REQUEST, "not a valid esp32 application image"),
+        ShortBody => (
+            StatusCode::BAD_REQUEST,
+            "upload ended before Content-Length",
+        ),
+        BadMagic => (
+            StatusCode::BAD_REQUEST,
+            "not a valid esp32 application image",
+        ),
         ShaMismatch => (StatusCode::BAD_REQUEST, "image SHA-256 mismatch"),
         Read => (StatusCode::BAD_REQUEST, "error reading upload"),
-        NotConfirmed => (StatusCode::CONFLICT, "current firmware not yet confirmed; retry after it is committed or rolled back"),
+        NotConfirmed => (
+            StatusCode::CONFLICT,
+            "current firmware not yet confirmed; retry after it is committed or rolled back",
+        ),
         Flash | Bootloader => (StatusCode::INTERNAL_SERVER_ERROR, "flash error"),
     }
 }
@@ -425,133 +463,208 @@ async fn handle_reboot_post(
     State(reboot_pending): State<&Cell<bool>>,
 ) -> impl picoserve::response::IntoResponse {
     reboot_pending.set(true);
-    picoserve::response::Response::new(StatusCode::OK, "Rebooting")
-        .with_headers(CORS_ORIGIN)
+    picoserve::response::Response::new(StatusCode::OK, "Rebooting").with_headers(CORS_ORIGIN)
 }
 
 async fn handle_status() -> impl picoserve::response::IntoResponse {
-    let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
+    let state = device_state::DEVICE_STATE_CHANGE
+        .anon_receiver()
+        .try_get()
+        .unwrap_or_else(DeviceState::idle);
 
-    picoserve::response::Json(ApiStatusResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
+    picoserve::response::Json(ApiStatusResponse::from(state))
+        .into_response()
+        .with_headers(CORS_ORIGIN)
 }
 
 async fn handle_control_get() -> impl picoserve::response::IntoResponse {
-    let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
+    let state = device_state::DEVICE_STATE_CHANGE
+        .anon_receiver()
+        .try_get()
+        .unwrap_or_else(DeviceState::idle);
 
-    picoserve::response::Json(ApiControlResponse::from(state)).into_response().with_headers(CORS_ORIGIN)
+    picoserve::response::Json(ApiControlResponse::from(state))
+        .into_response()
+        .with_headers(CORS_ORIGIN)
 }
 
-async fn handle_control_post(picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,) -> impl picoserve::response::IntoResponse {
+async fn handle_control_post(
+    picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,
+) -> impl picoserve::response::IntoResponse {
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
 
     match control.power_on {
-        OptionalField::Value(power_on) => sender.send(ServerDeviceStateUpdate::Power(power_on)).await,
+        OptionalField::Value(power_on) => {
+            sender.send(ServerDeviceStateUpdate::Power(power_on)).await
+        }
         OptionalField::Null => sender.send(ServerDeviceStateUpdate::Power(false)).await,
         OptionalField::Missing => {}
     };
 
     match control.set_temp_c {
-        OptionalField::Value(temp) => sender.send(ServerDeviceStateUpdate::SetTemp(Some(temp))).await,
+        OptionalField::Value(temp) => {
+            sender
+                .send(ServerDeviceStateUpdate::SetTemp(Some(temp)))
+                .await
+        }
         OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetTemp(None)).await,
         OptionalField::Missing => {}
     }
 
     match control.timer_duration_s {
-        OptionalField::Value(duration_s) => sender.send(ServerDeviceStateUpdate::SetTime(
-            Some(HalDuration::from_secs(duration_s)),
-            HalInstant::now()
-        )).await,
+        OptionalField::Value(duration_s) => {
+            sender
+                .send(ServerDeviceStateUpdate::SetTime(
+                    Some(HalDuration::from_secs(duration_s)),
+                    HalInstant::now(),
+                ))
+                .await
+        }
         OptionalField::Null => {
-            let current_state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
+            let current_state = device_state::DEVICE_STATE_CHANGE
+                .anon_receiver()
+                .try_get()
+                .unwrap_or_else(DeviceState::idle);
             if let Some((_, start)) = current_state.timer {
-                sender.send(ServerDeviceStateUpdate::SetTime(None, start)).await;
+                sender
+                    .send(ServerDeviceStateUpdate::SetTime(None, start))
+                    .await;
             }
-        },
+        }
         OptionalField::Missing => {}
     }
 
     if let Some(probe_set_temps) = control.probe_set_temp_c {
         match probe_set_temps.probe_0 {
-            OptionalField::Value(temp) => sender.send(ServerDeviceStateUpdate::SetProbeTemp(0, Some(temp))).await,
-            OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetProbeTemp(0, None)).await,
+            OptionalField::Value(temp) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(0, Some(temp)))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(0, None))
+                    .await
+            }
             OptionalField::Missing => {}
         }
         match probe_set_temps.probe_1 {
-            OptionalField::Value(temp) => sender.send(ServerDeviceStateUpdate::SetProbeTemp(1, Some(temp))).await,
-            OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetProbeTemp(1, None)).await,
+            OptionalField::Value(temp) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(1, Some(temp)))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(1, None))
+                    .await
+            }
             OptionalField::Missing => {}
         }
         match probe_set_temps.probe_2 {
-            OptionalField::Value(temp) => sender.send(ServerDeviceStateUpdate::SetProbeTemp(2, Some(temp))).await,
-            OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetProbeTemp(2, None)).await,
+            OptionalField::Value(temp) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(2, Some(temp)))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(2, None))
+                    .await
+            }
             OptionalField::Missing => {}
         }
         match probe_set_temps.probe_3 {
-            OptionalField::Value(temp) => sender.send(ServerDeviceStateUpdate::SetProbeTemp(3, Some(temp))).await,
-            OptionalField::Null => sender.send(ServerDeviceStateUpdate::SetProbeTemp(3, None)).await,
+            OptionalField::Value(temp) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(3, Some(temp)))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeTemp(3, None))
+                    .await
+            }
             OptionalField::Missing => {}
         }
     }
 
-    picoserve::response::Response::ok("")
-        .with_headers(CORS_ORIGIN)
+    picoserve::response::Response::ok("").with_headers(CORS_ORIGIN)
 }
 
 async fn handle_history() -> impl picoserve::response::IntoResponse {
-    ChunkedResponse::new(HistoryResponse::new().await).into_response().with_headers(CORS_ORIGIN)
+    ChunkedResponse::new(HistoryResponse::new().await)
+        .into_response()
+        .with_headers(CORS_ORIGIN)
 }
 
 async fn handle_config_get() -> impl picoserve::response::IntoResponse {
-    let config = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap();
+    let config = device_config::DEVICE_CONFIG
+        .anon_receiver()
+        .try_get()
+        .unwrap();
 
-    picoserve::response::Json(ApiDeviceConfig::from(config)).into_response().with_headers(CORS_ORIGIN)
+    picoserve::response::Json(ApiDeviceConfig::from(config))
+        .into_response()
+        .with_headers(CORS_ORIGIN)
 }
 
-async fn handle_config_post(picoserve::extract::Json(config): picoserve::extract::Json<ApiDeviceConfig>,) -> impl picoserve::response::IntoResponse {
+async fn handle_config_post(
+    picoserve::extract::Json(config): picoserve::extract::Json<ApiDeviceConfig>,
+) -> impl picoserve::response::IntoResponse {
     // Try to capture the wifi_config, but this can fail
     let wifi_config = if let Some(wifi) = config.wifi_config {
-        let ssid: Ssid = match wifi.ssid.try_into() {
-            Ok(s) => s,
-            Err(_) => {
-                return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "SSID too long")
-                    .with_headers(CORS_ORIGIN);
-            }
-        };
+        // `Ssid` silently truncates at 32 bytes, so reject over-length SSIDs up front
+        // to surface a real error to the client instead of saving a mangled value.
+        if wifi.ssid.len() > 32 {
+            return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "SSID too long")
+                .with_headers(CORS_ORIGIN);
+        }
+        let ssid: Ssid = wifi.ssid.into();
         let password: FixedStr<256> = match wifi.password.as_str().try_into() {
             Ok(s) => s,
             Err(_) => {
-                return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Password too long")
-                    .with_headers(CORS_ORIGIN);
+                return picoserve::response::Response::new(
+                    StatusCode::BAD_REQUEST,
+                    "Password too long",
+                )
+                .with_headers(CORS_ORIGIN);
             }
         };
-        Some(device_config::WifiConfig {ssid, password})
+        Some(device_config::WifiConfig { ssid, password })
     } else {
         None
     };
 
-    DEVICE_CONFIG_UPDATE.dyn_sender().send(device_config::DeviceConfig {
-        pid_config: device_config::PIDConfig {
-            gain_p: config.gain_p,
-            gain_i: config.gain_i,
-            gain_d: config.gain_d,
-            integral_limit: config.integral_limit,
-        },
-        board_ntc_cal: config.board_ntc_cal.into(),
-        probe_cal: config.probe_cal.map(Into::into),
-        thermocouple_cal: config.thermocouple_cal.into(),
-        lid_switch_enable: config.lid_switch_enable,
-        wifi_config,
-    }).await;
+    DEVICE_CONFIG_UPDATE
+        .dyn_sender()
+        .send(device_config::DeviceConfig {
+            pid_config: device_config::PIDConfig {
+                gain_p: config.gain_p,
+                gain_i: config.gain_i,
+                gain_d: config.gain_d,
+                integral_limit: config.integral_limit,
+            },
+            board_ntc_cal: config.board_ntc_cal.into(),
+            probe_cal: config.probe_cal.map(Into::into),
+            thermocouple_cal: config.thermocouple_cal.into(),
+            lid_switch_enable: config.lid_switch_enable,
+            wifi_config,
+        })
+        .await;
 
-    picoserve::response::Response::ok("")
-        .with_headers(CORS_ORIGIN)
+    picoserve::response::Response::ok("").with_headers(CORS_ORIGIN)
 }
-
 
 #[embassy_executor::task]
 pub async fn l2_network_task(mut controller: WifiController<'static>) {
     loop {
-        let wifi_config = match device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().wifi_config {
+        let wifi_config = match device_config::DEVICE_CONFIG
+            .anon_receiver()
+            .try_get()
+            .unwrap()
+            .wifi_config
+        {
             Some(cfg) => cfg,
             None => {
                 error!("[wifi] Default AP mode not supported yet");
@@ -564,7 +677,10 @@ pub async fn l2_network_task(mut controller: WifiController<'static>) {
                 .with_password(wifi_config.password.into()),
         );
         controller.set_config(&client_cfg).unwrap();
-        info!("[wifi] started, connecting to '{}'", wifi_config.ssid.as_str());
+        info!(
+            "[wifi] started, connecting to '{}'",
+            wifi_config.ssid.as_str()
+        );
 
         match controller.connect_async().await {
             Ok(_) => {
@@ -607,49 +723,57 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
     runner.run().await
 }
 
-static CONFIG: picoserve::Config = picoserve::Config::new(
-    picoserve::Timeouts {
-        start_read_request: Duration::from_secs(5),
-        persistent_start_read_request: Duration::from_millis(500),
-        // OTA uploads stream a full firmware image to flash (upload + erase + write + SHA verify),
-        // which can take well over a minute. This timeout covers the entire request body read,
-        // so it must be long enough for the slowest plausible OTA transfer.
-        read_request: Duration::from_secs(120),
-        write: Duration::from_secs(5),
-    }
-).keep_connection_alive();
-static INDEX_HTML : &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
+static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
+    start_read_request: Duration::from_secs(5),
+    persistent_start_read_request: Duration::from_millis(500),
+    // OTA uploads stream a full firmware image to flash (upload + erase + write + SHA verify),
+    // which can take well over a minute. This timeout covers the entire request body read,
+    // so it must be long enough for the slowest plausible OTA transfer.
+    read_request: Duration::from_secs(120),
+    write: Duration::from_secs(5),
+})
+.keep_connection_alive();
+static INDEX_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
     let reboot_pending: Cell<bool> = Cell::new(false);
 
     let app = picoserve::Router::new()
-        .route("/", get_service(picoserve::response::File::with_content_type_and_headers(
+        .route(
+            "/",
+            get_service(picoserve::response::File::with_content_type_and_headers(
                 picoserve::response::File::MIME_HTML,
                 INDEX_HTML,
-                &[("Content-Encoding", "gzip"), ("Access-Control-Allow-Origin", "*")],
-            )))
+                &[
+                    ("Content-Encoding", "gzip"),
+                    ("Access-Control-Allow-Origin", "*"),
+                ],
+            )),
+        )
         .route("/api/status", get(handle_status))
         .route("/api/history", get(handle_history))
-        .route("/api/control",
+        .route(
+            "/api/control",
             get(handle_control_get)
-            .post(handle_control_post)
-            .options(handle_options))
-        .route("/api/config",
+                .post(handle_control_post)
+                .options(handle_options),
+        )
+        .route(
+            "/api/config",
             get(handle_config_get)
-            .post(handle_config_post)
-            .options(handle_options))
-        .route("/api/ota",
-            post(handle_ota_post)
-            .options(handle_options))
-        .route("/api/reboot",
-            post(handle_reboot_post)
-            .options(handle_options))
+                .post(handle_config_post)
+                .options(handle_options),
+        )
+        .route("/api/ota", post(handle_ota_post).options(handle_options))
+        .route(
+            "/api/reboot",
+            post(handle_reboot_post).options(handle_options),
+        )
         .with_state(&reboot_pending);
 
-    let mut rx_buf  = [0u8; 1536];
-    let mut tx_buf  = [0u8; 1536];
+    let mut rx_buf = [0u8; 1536];
+    let mut tx_buf = [0u8; 1536];
     let mut http_buf = [0u8; 2048];
 
     loop {
@@ -665,11 +789,12 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
                     &mut http_buf,
                 )
                 .serve(socket)
-                .await {
-                    Ok(_) => {},
-                    Err(ServerError::Read(TcpError::ConnectionReset)) => {},
-                    Err(ServerError::ReadTimeout(_)) => {},  // keep-alive idle close
-                    Err(ServerError::WriteTimeout(_)) => {}, // TCP shutdown flush
+                .await
+                {
+                    Ok(_) => {}
+                    Err(ServerError::Read(TcpError::ConnectionReset)) => {}
+                    Err(ServerError::ReadTimeout(_)) => {} // keep-alive idle close
+                    Err(ServerError::WriteTimeout(_)) => {} // TCP shutdown flush
                     Err(e) => {
                         info!("[http] serve error: {:?}", e);
                     }

@@ -9,33 +9,22 @@
 
 use embassy_executor::Spawner;
 use embassy_net::{Stack, StackResources};
-use embassy_time::{Duration, Timer};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
+use embassy_time::{Duration, Timer};
+use esp_bootloader_esp_idf::partitions::PARTITION_TABLE_MAX_LEN;
 use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
-use esp_bootloader_esp_idf::partitions::PARTITION_TABLE_MAX_LEN;
 use esp_storage::FlashStorage;
 use static_cell::StaticCell;
 
-use log::info;
 use log::error;
+use log::info;
 
 use freefall_800_fw::{
-    adc,
-    lcd,
-    buzzer,
-    encoder,
-    fan,
-    lid_switch,
-    thermocouple,
-    device_config,
-    device_state,
-    ui_state,
-    server,
-    shared_flash,
-    ota,
+    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, ota, server,
+    shared_flash, thermocouple, ui_state,
 };
 
 #[panic_handler]
@@ -73,9 +62,13 @@ async fn main(spawner: Spawner) -> ! {
     info!("Embassy initialized!");
 
     static PT_MEM: StaticCell<[u8; PARTITION_TABLE_MAX_LEN]> = StaticCell::new();
-    static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash>> = StaticCell::new();
+    static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash>> =
+        StaticCell::new();
 
-    let flash = FLASH.init(Mutex::new(shared_flash::SharedFlash::new(FlashStorage::new(peripherals.FLASH), PT_MEM.init([0; PARTITION_TABLE_MAX_LEN]))));
+    let flash = FLASH.init(Mutex::new(shared_flash::SharedFlash::new(
+        FlashStorage::new(peripherals.FLASH),
+        PT_MEM.init([0; PARTITION_TABLE_MAX_LEN]),
+    )));
     device_config::DeviceConfig::initialize(flash.lock().await.nvs());
 
     ota::OTA
@@ -84,17 +77,16 @@ async fn main(spawner: Spawner) -> ! {
         .replace(ota::OtaContext::new(flash, peripherals.SHA));
 
     // Configure network stack
-    let (wifi_controller, interfaces) =
-        esp_radio::wifi::new(peripherals.WIFI, Default::default())
-            .expect("Failed to initialize Wi-Fi controller");
+    let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, Default::default())
+        .expect("Failed to initialize Wi-Fi controller");
     let wifi_device = interfaces.station;
-    let rng  = Rng::new();
+    let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     let (net_stack, runner) = embassy_net::new(
         wifi_device,
         embassy_net::Config::dhcpv4(Default::default()),
-        server::RESOURCES.init(StackResources::<{server::MAX_CONNECTIONS}>::new()),
+        server::RESOURCES.init(StackResources::<{ server::MAX_CONNECTIONS }>::new()),
         seed,
     );
     let net_stack: &'static Stack = server::STACK.init(net_stack);
@@ -105,7 +97,7 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.GPIO22.into(),
         peripherals.GPIO23.into(),
         peripherals.GPIO21.into(),
-        peripherals.GPIO13.into()
+        peripherals.GPIO13.into(),
     );
 
     // Configure door switch input
@@ -116,34 +108,36 @@ async fn main(spawner: Spawner) -> ! {
 
     // Configure encoder knob
     let encoder = encoder::Encoder::new(
-        peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into()
+        peripherals.PCNT,
+        peripherals.GPIO18.into(),
+        peripherals.GPIO5.into(),
     );
 
     // Configure thermocouple peripheral
     let thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
         peripherals.GPIO27.into(),
-        peripherals.GPIO4.into()
+        peripherals.GPIO4.into(),
     );
 
     // Spawn tasks and enable interrupts
     encoder.enable_interrupt();
-    _ = spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
-    _ = spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
-    _ = spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
-    _ = spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
-    _ = spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
-    _ = spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
-    _ = spawner.spawn(ui_state::ui_task().unwrap());
-    _ = spawner.spawn(device_config::device_config_task(flash).unwrap());
-    _ = spawner.spawn(device_state::device_state_task().unwrap());
+    spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+    spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
+    spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
+    spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
+    spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
+    spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
+    spawner.spawn(ui_state::ui_task().unwrap());
+    spawner.spawn(device_config::device_config_task(flash).unwrap());
+    spawner.spawn(device_state::device_state_task().unwrap());
 
     // Spawn network stack processes
-    _ = spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
-    _ = spawner.spawn(server::l3_network_task(net_stack).unwrap());
-    _ = spawner.spawn(server::l4_network_task(runner).unwrap());
-    for _ in 0..server::MAX_CONNECTIONS-1 {
-        _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
+    spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
+    spawner.spawn(server::l3_network_task(net_stack).unwrap());
+    spawner.spawn(server::l4_network_task(runner).unwrap());
+    for _ in 0..server::MAX_CONNECTIONS - 1 {
+        spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
 
     // After an OTA, confirm the new firmware once healthy or roll back on timeout.

@@ -1,8 +1,12 @@
 extern crate alloc;
 
 use alloc::vec;
+use embassy_futures::join::join;
+use embassy_futures::select::{Either, select};
+use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
+use embassy_time::{Duration, Timer};
 use embedded_io_async::Read;
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_bootloader_esp_idf::ota::{Ota, OtaImageState};
@@ -10,10 +14,6 @@ use esp_bootloader_esp_idf::partitions::{AppPartitionSubType, PartitionEntry};
 use esp_hal::peripherals::SHA;
 use esp_hal::sha::{Sha, Sha256};
 use esp_storage::FlashStorage;
-use embassy_futures::join::join;
-use embassy_futures::select::{select, Either};
-use embassy_net::Stack;
-use embassy_time::{Duration, Timer};
 use log::{error, info};
 
 use crate::shared_flash;
@@ -94,7 +94,8 @@ impl OtaContext {
         // Pick the inactive slot: anything other than ota_0 -> ota_0, else ota_1.
         let current = {
             let ota_data_region = otadata.as_embedded_storage(flash);
-            let mut ota_data = Ota::new(ota_data_region, OTA_SLOTS).map_err(|_| OtaError::Bootloader)?;
+            let mut ota_data =
+                Ota::new(ota_data_region, OTA_SLOTS).map_err(|_| OtaError::Bootloader)?;
             // Refuse to update while the running image is still on trial. The
             // inactive slot holds the last known-good firmware; overwriting it
             // before this image is confirmed (or rolled back) would leave no
@@ -105,7 +106,9 @@ impl OtaContext {
             ) {
                 return Err(OtaError::NotConfirmed);
             }
-            ota_data.current_app_partition().map_err(|_| OtaError::Bootloader)?
+            ota_data
+                .current_app_partition()
+                .map_err(|_| OtaError::Bootloader)?
         };
         let (target_sub, target_part) = match current {
             AppPartitionSubType::Ota0 => (AppPartitionSubType::Ota1, ota_parts[1]),

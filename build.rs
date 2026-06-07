@@ -1,9 +1,9 @@
+use flate2::write::GzEncoder;
 use minify_html::minify;
 use std::env;
 use std::fs;
-use std::path::Path;
-use flate2::write::GzEncoder;
 use std::io::Write;
+use std::path::Path;
 use std::process::Command;
 
 fn main() {
@@ -201,7 +201,9 @@ fn write_minified_html_gz(src: &[u8], out_file_name: &str) {
 
     let file = fs::File::create(&dest_path).expect("Failed to create output file");
     let mut encoder = GzEncoder::new(file, flate2::Compression::best());
-    encoder.write_all(&minified).expect("Failed to write gzipped data");
+    encoder
+        .write_all(&minified)
+        .expect("Failed to write gzipped data");
     encoder.finish().expect("Failed to finish gzip compression");
 }
 
@@ -210,13 +212,13 @@ fn svg_to_data_uri(svg: &[u8]) -> String {
     let mut out = String::from("data:image/svg+xml,");
     for ch in s.chars() {
         match ch {
-            '%'  => out.push_str("%25"),
-            '#'  => out.push_str("%23"),
-            '<'  => out.push_str("%3C"),
-            '>'  => out.push_str("%3E"),
-            '"'  => out.push_str("%22"),
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '"' => out.push_str("%22"),
             '\n' | '\r' | '\t' => out.push(' '),
-            c    => out.push(c),
+            c => out.push(c),
         }
     }
     out

@@ -1,4 +1,6 @@
-use esp_bootloader_esp_idf::partitions::{self, AppPartitionSubType, DataPartitionSubType, PartitionEntry, PartitionType};
+use esp_bootloader_esp_idf::partitions::{
+    self, AppPartitionSubType, DataPartitionSubType, PartitionEntry, PartitionType,
+};
 use esp_nvs::Nvs;
 use esp_storage::FlashStorage;
 
@@ -13,7 +15,7 @@ pub struct PartInfo {
 enum SharedFlashInner<'a> {
     Nvs(FlashNvs<'a>),
     Flash(FlashStorage<'a>),
-    Empty
+    Empty,
 }
 
 pub struct SharedFlash<'a> {
@@ -24,7 +26,10 @@ pub struct SharedFlash<'a> {
 }
 
 impl<'a> SharedFlash<'a> {
-    pub fn new(mut flash: FlashStorage<'a>, part_table_mem: &'a mut [u8; partitions::PARTITION_TABLE_MAX_LEN]) -> Self {
+    pub fn new(
+        mut flash: FlashStorage<'a>,
+        part_table_mem: &'a mut [u8; partitions::PARTITION_TABLE_MAX_LEN],
+    ) -> Self {
         let part_table = partitions::read_partition_table(&mut flash, part_table_mem)
             .expect("Could not read partition table");
 
@@ -35,16 +40,16 @@ impl<'a> SharedFlash<'a> {
             match entry.partition_type() {
                 PartitionType::Data(DataPartitionSubType::Nvs) => {
                     nvs_part_opt = Some(entry);
-                },
+                }
                 PartitionType::Data(DataPartitionSubType::Ota) => {
                     ota_data_part_opt = Some(entry);
-                },
+                }
                 PartitionType::App(AppPartitionSubType::Ota0) => {
                     ota_part_opt[0] = Some(entry);
-                },
+                }
                 PartitionType::App(AppPartitionSubType::Ota1) => {
                     ota_part_opt[1] = Some(entry);
-                },
+                }
                 _ => {} // Only need info for first Nvs and first two OTA partitions
             }
         }
@@ -56,33 +61,45 @@ impl<'a> SharedFlash<'a> {
             ota_part: [
                 ota_part_opt[0].expect("OTA_0 partition not found"),
                 ota_part_opt[1].expect("OTA_1 partition not found"),
-            ]
+            ],
         }
     }
 
     pub fn nvs(&mut self) -> &mut FlashNvs<'a> {
         if matches!(self.inner, SharedFlashInner::Flash(_)) {
-            let SharedFlashInner::Flash(flash) = core::mem::replace(&mut self.inner, SharedFlashInner::Empty) else { unreachable!() };
-            let nvs = Nvs::new(self.nvs_part.offset() as usize, self.nvs_part.len() as usize, flash)
-                .expect("Failed to open NVS partition");
+            let SharedFlashInner::Flash(flash) =
+                core::mem::replace(&mut self.inner, SharedFlashInner::Empty)
+            else {
+                unreachable!()
+            };
+            let nvs = Nvs::new(
+                self.nvs_part.offset() as usize,
+                self.nvs_part.len() as usize,
+                flash,
+            )
+            .expect("Failed to open NVS partition");
             self.inner = SharedFlashInner::Nvs(nvs);
         }
 
         match &mut self.inner {
             SharedFlashInner::Nvs(nvs) => nvs,
-            _ => unreachable!()
+            _ => unreachable!(),
         }
     }
 
     pub fn flash(&mut self) -> &mut FlashStorage<'a> {
         if matches!(self.inner, SharedFlashInner::Nvs(_)) {
-            let SharedFlashInner::Nvs(nvs) = core::mem::replace(&mut self.inner, SharedFlashInner::Empty) else { unreachable!() };
+            let SharedFlashInner::Nvs(nvs) =
+                core::mem::replace(&mut self.inner, SharedFlashInner::Empty)
+            else {
+                unreachable!()
+            };
             let flash = nvs.into_inner();
             self.inner = SharedFlashInner::Flash(flash);
         }
         match &mut self.inner {
             SharedFlashInner::Flash(flash) => flash,
-            _ => unreachable!()
+            _ => unreachable!(),
         }
     }
 }

@@ -1,5 +1,6 @@
 // Generated character names
-#[allow(unused, non_camel_case_types)]
+// Variant names mirror the hardware LCD segment labels, so keep them as-is.
+#[allow(unused, non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum Character {
     CH0_0 = 0,
     CH0_1 = 1,
