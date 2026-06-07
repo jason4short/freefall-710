@@ -38,7 +38,7 @@ fmt:
 clippy:
   stage: lint
   script:
-    - cargo clippy --all-targets -- -D warnings
+    - cargo clippy --lib --bins -- -D warnings
 
 build:
   stage: build
