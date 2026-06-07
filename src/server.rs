@@ -421,6 +421,14 @@ async fn handle_ota_post(
     .with_headers(CORS_ORIGIN)
 }
 
+async fn handle_reboot_post(
+    State(reboot_pending): State<&Cell<bool>>,
+) -> impl picoserve::response::IntoResponse {
+    reboot_pending.set(true);
+    picoserve::response::Response::new(StatusCode::OK, "Rebooting")
+        .with_headers(CORS_ORIGIN)
+}
+
 async fn handle_status() -> impl picoserve::response::IntoResponse {
     let state = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
 
@@ -632,7 +640,10 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
         .route("/api/ota",
             post(handle_ota_post)
             .options(handle_options))
-            .with_state(&reboot_pending);
+        .route("/api/reboot",
+            post(handle_reboot_post)
+            .options(handle_options))
+        .with_state(&reboot_pending);
 
     let mut rx_buf  = [0u8; 1536];
     let mut tx_buf  = [0u8; 1536];

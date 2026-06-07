@@ -669,6 +669,21 @@
       }
     }
 
+    async function rebootDevice() {
+      if (!confirm('Reboot the device?')) return;
+      const btn = document.getElementById('rebootBtn');
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`${apiBase}/reboot`, { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showGlobalStatus('Device is rebooting; this page will reload shortly.', 'success');
+        setTimeout(() => window.location.reload(), 10000);
+      } catch (e) {
+        showGlobalStatus('Reboot failed: ' + e.message, 'error');
+        btn.disabled = false;
+      }
+    }
+
     async function updateConfig() {
       try {
         configData = await fetch(`${apiBase}/config`).then(r => r.json());
@@ -1132,6 +1147,9 @@
         <div>Branch: <code id="buildBranch">--</code></div>
         <div>Commit: <code id="buildSha">--</code></div>
         <div>Built: <code id="buildTime">--</code></div>
+      </div>
+      <div class="control-row" style="margin-top:1rem">
+        <button type="button" id="rebootBtn" onclick="rebootDevice()">Reboot</button>
       </div>
       <div class="card-sub" style="margin-top:2rem">Update Firmware:</div>
       <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
