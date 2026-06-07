@@ -1,25 +1,25 @@
-use esp_hal::{
-    gpio::{Input, InputConfig, Pull, AnyPin},
-    spi::{
-        master::{Config, Spi, AnySpi, Instance},
-        Mode,
-    },
-    time::Rate,
-    Async,
-};
-use esp32::spi2::RegisterBlock;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use esp_hal::{
+    Async,
+    gpio::{AnyPin, Input, InputConfig, Pull},
+    spi::{
+        Mode,
+        master::{AnySpi, Config, Instance, Spi},
+    },
+    time::Rate,
+};
+use esp32::spi2::RegisterBlock;
 use heapless::Vec;
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
-use log::{info, error};
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
+use log::{error, info};
 
 use crate::adc;
 use crate::device_config::{self, DeviceConfig, ThermocoupleCalibration};
 pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
-
 
 pub struct Thermocouple<'d> {
     spi: Spi<'d, Async>,
@@ -37,19 +37,27 @@ impl<'d> Thermocouple<'d> {
                 .with_frequency(Rate::from_khz(200))
                 .with_mode(Mode::_1)
                 .with_read_bit_order(esp_hal::spi::BitOrder::MsbFirst)
-                .with_write_bit_order(esp_hal::spi::BitOrder::MsbFirst)
-        ).unwrap()
+                .with_write_bit_order(esp_hal::spi::BitOrder::MsbFirst),
+        )
+        .unwrap()
         .with_sck(scl_pin)
         .into_async();
 
-        regs.user().modify(|_, w| { w
-            .usr_command().clear_bit()
-            .usr_addr().clear_bit()
-            .usr_dummy().clear_bit()
-            .usr_mosi().clear_bit()
-            .usr_miso().clear_bit()
-            .sio().set_bit() // Enable half duplex mode
-            .doutdin().clear_bit()
+        regs.user().modify(|_, w| {
+            w.usr_command()
+                .clear_bit()
+                .usr_addr()
+                .clear_bit()
+                .usr_dummy()
+                .clear_bit()
+                .usr_mosi()
+                .clear_bit()
+                .usr_miso()
+                .clear_bit()
+                .sio()
+                .set_bit() // Enable half duplex mode
+                .doutdin()
+                .clear_bit()
         });
         regs.user1().reset(); // zero dummy cycle count
         regs.user2().reset(); // zero command phase length/value
@@ -57,15 +65,19 @@ impl<'d> Thermocouple<'d> {
         Self {
             spi,
             regs,
-            sda_pin: sda_pin
+            sda_pin: sda_pin,
         }
     }
 
     pub async fn read_sample(&mut self, is_first: bool) -> Option<i32> {
         // Wait for negedge on sda to start sample
-        let mut sda = Input::new(self.sda_pin.reborrow(), InputConfig::default().with_pull(Pull::Up));
-        match embassy_time::with_timeout(Duration::from_secs(1), sda.wait_for_falling_edge()).await {
-            Ok(()) => {},
+        let mut sda = Input::new(
+            self.sda_pin.reborrow(),
+            InputConfig::default().with_pull(Pull::Up),
+        );
+        match embassy_time::with_timeout(Duration::from_secs(1), sda.wait_for_falling_edge()).await
+        {
+            Ok(()) => {}
             Err(_) => {
                 error!("Trigger wait timeout");
                 return None;
@@ -78,23 +90,36 @@ impl<'d> Thermocouple<'d> {
         esp_hal::gpio::OutputSignal::HSPID.connect_to(&mut self.sda_pin);
 
         // Setup for data phase
-        self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(26) });
-        self.regs.mosi_dlen().write(|w| unsafe { w.usr_mosi_dbitlen().bits(26) });
-        self.regs.user().modify(|_, w| {w
-            .sio().set_bit()
-            .usr_miso().set_bit()
-            .doutdin().clear_bit()
-            .usr_mosi().clear_bit()
-            .usr_dummy().clear_bit()
-            .usr_addr().clear_bit()
-            .usr_command().clear_bit()
+        self.regs
+            .miso_dlen()
+            .write(|w| unsafe { w.usr_miso_dbitlen().bits(26) });
+        self.regs
+            .mosi_dlen()
+            .write(|w| unsafe { w.usr_mosi_dbitlen().bits(26) });
+        self.regs.user().modify(|_, w| {
+            w.sio()
+                .set_bit()
+                .usr_miso()
+                .set_bit()
+                .doutdin()
+                .clear_bit()
+                .usr_mosi()
+                .clear_bit()
+                .usr_dummy()
+                .clear_bit()
+                .usr_addr()
+                .clear_bit()
+                .usr_command()
+                .clear_bit()
         });
 
         // Start transfer
         self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
         self.regs.cmd().modify(|_, w| w.usr().set_bit());
         match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
-            Ok(result) => { result.unwrap(); }
+            Ok(result) => {
+                result.unwrap();
+            }
             Err(_) => {
                 error!("SPI flush timeout (data phase)");
                 esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
@@ -104,7 +129,7 @@ impl<'d> Thermocouple<'d> {
         let value_unsigned = ((u32::from_be(self.regs.w(0).read().bits()) >> 6) & (0x7ffffff)) >> 2;
         let result = if value_unsigned == 0x7fffff {
             None
-        } else if (value_unsigned>>23) == 0 {
+        } else if (value_unsigned >> 23) == 0 {
             Some(value_unsigned as i32)
         } else {
             Some((value_unsigned | 0xff000000u32) as i32)
@@ -112,28 +137,40 @@ impl<'d> Thermocouple<'d> {
 
         // Setup for command phase
         if is_first {
-            self.regs.user2().modify(|_, w| unsafe { w
-                .usr_command_bitlen().bits(1)
-                .usr_command_value().bits(0)
+            self.regs.user2().modify(|_, w| unsafe {
+                w.usr_command_bitlen().bits(1).usr_command_value().bits(0)
             });
             self.regs.w(0).write(|w| unsafe { w.bits(0x04cbu32) });
-            self.regs.mosi_dlen().write(|w| unsafe { w.usr_mosi_dbitlen().bits(15) });
-            self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(15) });
-            self.regs.user().modify(|_, w| { w
-                .sio().set_bit()
-                .usr_mosi().set_bit()
-                .usr_miso().set_bit()
-                .usr_command().set_bit()
-                .usr_dummy().clear_bit()
-                .usr_addr().clear_bit()
-                .doutdin().clear_bit()
+            self.regs
+                .mosi_dlen()
+                .write(|w| unsafe { w.usr_mosi_dbitlen().bits(15) });
+            self.regs
+                .miso_dlen()
+                .write(|w| unsafe { w.usr_miso_dbitlen().bits(15) });
+            self.regs.user().modify(|_, w| {
+                w.sio()
+                    .set_bit()
+                    .usr_mosi()
+                    .set_bit()
+                    .usr_miso()
+                    .set_bit()
+                    .usr_command()
+                    .set_bit()
+                    .usr_dummy()
+                    .clear_bit()
+                    .usr_addr()
+                    .clear_bit()
+                    .doutdin()
+                    .clear_bit()
             });
 
             // Start the transfer
             self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
             self.regs.cmd().modify(|_, w| w.usr().set_bit());
             match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
-                Ok(result) => { result.unwrap(); }
+                Ok(result) => {
+                    result.unwrap();
+                }
                 Err(_) => {
                     error!("SPI flush timeout (first cmd phase)");
                     esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
@@ -142,28 +179,40 @@ impl<'d> Thermocouple<'d> {
             }
             esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
         } else {
-            self.regs.user2().modify(|_, w| unsafe { w
-                .usr_command_bitlen().bits(1)
-                .usr_command_value().bits(0)
+            self.regs.user2().modify(|_, w| unsafe {
+                w.usr_command_bitlen().bits(1).usr_command_value().bits(0)
             });
             self.regs.w(0).write(|w| unsafe { w.bits(0xacu32) });
-            self.regs.mosi_dlen().write(|w| unsafe { w.usr_mosi_dbitlen().bits(6) });
-            self.regs.miso_dlen().write(|w| unsafe { w.usr_miso_dbitlen().bits(9) });
-            self.regs.user().modify(|_, w| { w
-                .sio().set_bit()
-                .usr_mosi().set_bit()
-                .usr_miso().set_bit()
-                .usr_command().set_bit()
-                .usr_dummy().clear_bit()
-                .usr_addr().clear_bit()
-                .doutdin().clear_bit()
+            self.regs
+                .mosi_dlen()
+                .write(|w| unsafe { w.usr_mosi_dbitlen().bits(6) });
+            self.regs
+                .miso_dlen()
+                .write(|w| unsafe { w.usr_miso_dbitlen().bits(9) });
+            self.regs.user().modify(|_, w| {
+                w.sio()
+                    .set_bit()
+                    .usr_mosi()
+                    .set_bit()
+                    .usr_miso()
+                    .set_bit()
+                    .usr_command()
+                    .set_bit()
+                    .usr_dummy()
+                    .clear_bit()
+                    .usr_addr()
+                    .clear_bit()
+                    .doutdin()
+                    .clear_bit()
             });
 
             // Start the transfer
             self.regs.slave().modify(|_, w| w.trans_done().clear_bit());
             self.regs.cmd().modify(|_, w| w.usr().set_bit());
             match embassy_time::with_timeout(Duration::from_secs(1), self.spi.flush_async()).await {
-                Ok(result) => { result.unwrap(); }
+                Ok(result) => {
+                    result.unwrap();
+                }
                 Err(_) => {
                     error!("SPI flush timeout (cmd phase)");
                     esp_hal::gpio::OutputSignal::HSPID.disconnect_from(&mut self.sda_pin);
@@ -182,12 +231,12 @@ impl<'d> Thermocouple<'d> {
 
         // The reverse engineered firmware applies a piecewise linear correction function
         match uncorrected_temp_c {
-            u if u < 10.0   => u,
-            u if u < 107.0  => u + (16.667 * (u - 10.0)) / (107.0 - 10.0),
-            u if u < 204.0  => u + 16.667,
-            u if u < 316.0  => u + 16.667 + ((22.778 - 16.667) * (u - 204.0)) / (316.0 - 204.0),
+            u if u < 10.0 => u,
+            u if u < 107.0 => u + (16.667 * (u - 10.0)) / (107.0 - 10.0),
+            u if u < 204.0 => u + 16.667,
+            u if u < 316.0 => u + 16.667 + ((22.778 - 16.667) * (u - 204.0)) / (316.0 - 204.0),
             u if u >= 316.0 => u + 22.778,
-            _ => uncorrected_temp_c
+            _ => uncorrected_temp_c,
         }
     }
 }
@@ -206,7 +255,7 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
             Some(sample) => {
                 _ = samples.push(sample);
                 last_sample_bad = false;
-            },
+            }
             None => {
                 if !last_sample_bad {
                     error!("Thermocouple read error");
@@ -218,12 +267,18 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
         };
 
         if samples.is_full() {
-            let (min, max, sum) = samples.iter().fold((i32::MAX, i32::MIN, 0i64), |(min, max, sum), &v| {
-                (min.min(v), max.max(v), sum + v as i64)
-            });
+            let (min, max, sum) = samples
+                .iter()
+                .fold((i32::MAX, i32::MIN, 0i64), |(min, max, sum), &v| {
+                    (min.min(v), max.max(v), sum + v as i64)
+                });
             let avg = ((sum - min as i64 - max as i64) / (samples.len() as i64 - 2)) as i32;
             let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);
-            let grill_temp = Thermocouple::value_to_degrees_c(avg, adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()), &config.thermocouple_cal);
+            let grill_temp = Thermocouple::value_to_degrees_c(
+                avg,
+                adc::BOARD_TEMP.lock(|temp| temp.borrow().clone()),
+                &config.thermocouple_cal,
+            );
             THERMOCOUPLE_VALUE.signal(Some(grill_temp));
             samples.clear();
         }

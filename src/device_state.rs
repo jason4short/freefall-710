@@ -3,10 +3,11 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
 use embassy_time::Instant;
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
 use log::info;
 
-use crate::{adc, lid_switch, thermocouple, fan, ui_state, server, history_store};
+use crate::{adc, fan, history_store, lid_switch, server, thermocouple, ui_state};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
 
@@ -33,7 +34,7 @@ impl DeviceState {
             lid_state: lid_switch::LidState::Closed,
             current_temp: None,
             probe_temp: [None; 4],
-            fan_speed: 0
+            fan_speed: 0,
         }
     }
 }
@@ -55,7 +56,8 @@ pub async fn device_state_task() {
             fan::FAN_DUT_STATE_UPDATE.wait(),
             ui_state_update.receive(),
             server_state_update.receive(),
-        ).await;
+        )
+        .await;
 
         // Set when an event represents a user-driven setpoint change that
         // should be recorded immediately, in addition to the periodic tick.
@@ -64,7 +66,7 @@ pub async fn device_state_task() {
         match event {
             Either6::First(temp) => {
                 state.current_temp = temp;
-            },
+            }
             Either6::Second(probe_temps) => {
                 for (probe, temp) in probe_temps.iter().enumerate() {
                     state.probe_temp[probe] = *temp;
@@ -72,13 +74,13 @@ pub async fn device_state_task() {
                         state.probe_set_temp[probe] = None;
                     }
                 }
-            },
+            }
             Either6::Third(lid_state) => {
                 state.lid_state = lid_state;
-            },
+            }
             Either6::Fourth(fan_speed) => {
                 state.fan_speed = fan_speed;
-            },
+            }
             Either6::Fifth(update) => match update {
                 ui_state::UIDeviceStateUpdate::Power(on) => {
                     if on && !state.power_on {
@@ -96,19 +98,21 @@ pub async fn device_state_task() {
                         state.set_temp = None;
                     }
                     state.power_on = on;
-                },
+                }
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
-                },
+                }
                 ui_state::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
                         if state.timer.map_or(true, |(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
-                    },
+                    }
                     None => {
-                        if let Some((_, current_start)) = state.timer && current_start == instant {
+                        if let Some((_, current_start)) = state.timer
+                            && current_start == instant
+                        {
                             state.timer = None;
                         }
                     }
@@ -116,7 +120,7 @@ pub async fn device_state_task() {
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
                     record_now = true;
-                },
+                }
             },
             Either6::Sixth(update) => match update {
                 server::ServerDeviceStateUpdate::Power(on) => {
@@ -135,19 +139,21 @@ pub async fn device_state_task() {
                         state.set_temp = None;
                     }
                     state.power_on = on;
-                },
+                }
                 server::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
-                },
+                }
                 server::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
                         if state.timer.map_or(true, |(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
-                    },
+                    }
                     None => {
-                        if let Some((_, current_start)) = state.timer && current_start == instant {
+                        if let Some((_, current_start)) = state.timer
+                            && current_start == instant
+                        {
                             state.timer = None;
                         }
                     }
@@ -155,8 +161,8 @@ pub async fn device_state_task() {
                 server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
                     record_now = true;
-                },
-            }
+                }
+            },
         }
 
         let now = Instant::now();

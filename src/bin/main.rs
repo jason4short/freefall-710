@@ -10,28 +10,19 @@
 use embassy_executor::Spawner;
 use embassy_net::{Stack, StackResources};
 use embassy_time::{Duration, Timer};
+use esp_bootloader_esp_idf::partitions;
 use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::timer::timg::TimerGroup;
 use esp_storage::FlashStorage;
-use esp_bootloader_esp_idf::partitions;
 use static_cell::StaticCell;
 
-use log::info;
 use log::error;
+use log::info;
 
 use freefall_800_fw::{
-    adc,
-    lcd,
-    buzzer,
-    encoder,
-    fan,
-    lid_switch,
-    thermocouple,
-    device_config,
-    device_state,
+    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, server, thermocouple,
     ui_state,
-    server,
 };
 
 #[panic_handler]
@@ -89,25 +80,27 @@ async fn main(spawner: Spawner) -> ! {
             .expect("Partition table read error")
             .expect("NVS partition not found");
 
-        (nvs_partition_entry.offset() as usize, nvs_partition_entry.len() as usize)
+        (
+            nvs_partition_entry.offset() as usize,
+            nvs_partition_entry.len() as usize,
+        )
     };
 
-    let mut nvs = esp_nvs::Nvs::new(nvs_offset, nvs_size, flash)
-        .expect("Failed to open NVS partition");
+    let mut nvs =
+        esp_nvs::Nvs::new(nvs_offset, nvs_size, flash).expect("Failed to open NVS partition");
     device_config::DeviceConfig::initialize(&mut nvs);
 
     // Configure network stack
-    let (wifi_controller, interfaces) =
-        esp_radio::wifi::new(peripherals.WIFI, Default::default())
-            .expect("Failed to initialize Wi-Fi controller");
+    let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, Default::default())
+        .expect("Failed to initialize Wi-Fi controller");
     let wifi_device = interfaces.station;
-    let rng  = Rng::new();
+    let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     let (net_stack, runner) = embassy_net::new(
         wifi_device,
         embassy_net::Config::dhcpv4(Default::default()),
-        server::RESOURCES.init(StackResources::<{server::MAX_CONNECTIONS}>::new()),
+        server::RESOURCES.init(StackResources::<{ server::MAX_CONNECTIONS }>::new()),
         seed,
     );
     let net_stack: &'static Stack = server::STACK.init(net_stack);
@@ -118,7 +111,7 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.GPIO22.into(),
         peripherals.GPIO23.into(),
         peripherals.GPIO21.into(),
-        peripherals.GPIO13.into()
+        peripherals.GPIO13.into(),
     );
 
     // Configure door switch input
@@ -129,14 +122,16 @@ async fn main(spawner: Spawner) -> ! {
 
     // Configure encoder knob
     let encoder = encoder::Encoder::new(
-        peripherals.PCNT, peripherals.GPIO18.into(), peripherals.GPIO5.into()
+        peripherals.PCNT,
+        peripherals.GPIO18.into(),
+        peripherals.GPIO5.into(),
     );
 
     // Configure thermocouple peripheral
     let thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
         peripherals.GPIO27.into(),
-        peripherals.GPIO4.into()
+        peripherals.GPIO4.into(),
     );
 
     // Spawn tasks and enable interrupts
@@ -155,7 +150,7 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
     _ = spawner.spawn(server::l3_network_task(net_stack).unwrap());
     _ = spawner.spawn(server::l4_network_task(runner).unwrap());
-    for _ in 0..server::MAX_CONNECTIONS-1 {
+    for _ in 0..server::MAX_CONNECTIONS - 1 {
         _ = spawner.spawn(server::l7_network_task(net_stack).unwrap());
     }
 

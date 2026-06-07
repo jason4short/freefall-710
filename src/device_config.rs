@@ -1,13 +1,14 @@
+use alloc::string::String;
+use alloc::vec::Vec;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
 use esp_nvs::{Key, Nvs};
 use esp_radio::wifi::Ssid;
 use esp_storage::FlashStorage;
-use alloc::string::String;
-use alloc::vec::Vec;
 use libm::{expf, logf};
 
-#[allow(unused_imports)] // Allow unused log::info import we don't need to add every time for debugging
-use log::{info, error};
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
+use log::{error, info};
 
 use crate::server;
 use crate::thermistor;
@@ -90,19 +91,35 @@ pub struct DeviceConfig {
 impl DeviceConfig {
     pub fn default() -> Self {
         DeviceConfig {
-            pid_config: PIDConfig {gain_p: 1.0, gain_i: 0.5, gain_d: 3.0, integral_limit: 100.0},
+            pid_config: PIDConfig {
+                gain_p: 1.0,
+                gain_i: 0.5,
+                gain_d: 3.0,
+                integral_limit: 100.0,
+            },
 
             // Default board NTC calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            board_ntc_cal: ThermistorCalibration {t0_c: 25.0, r0_ohm: 10000.0, beta: 4104.0 },
+            board_ntc_cal: ThermistorCalibration {
+                t0_c: 25.0,
+                r0_ohm: 10000.0,
+                beta: 4104.0,
+            },
 
             // Default probe calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            probe_cal: [ThermistorCalibration {t0_c: 25.0, r0_ohm: 230795.0, beta: 4331.0}; 4],
+            probe_cal: [ThermistorCalibration {
+                t0_c: 25.0,
+                r0_ohm: 230795.0,
+                beta: 4331.0,
+            }; 4],
 
             // Default scale calibration value of 0.00390543072717 (deg F/LSB) scaling comes from reverse engineered firmware.
             // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
-            thermocouple_cal: ThermocoupleCalibration { scale: 0.00390543072717 * 5.0 / 9.0, offset: 0.0 },
+            thermocouple_cal: ThermocoupleCalibration {
+                scale: 0.00390543072717 * 5.0 / 9.0,
+                offset: 0.0,
+            },
 
             lid_switch_enable: true,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
@@ -110,8 +127,8 @@ impl DeviceConfig {
                     ssid: ssid.into(),
                     password: password.try_into().unwrap(),
                 }),
-                _ => None
-            }
+                _ => None,
+            },
         }
     }
 
@@ -213,7 +230,9 @@ impl DeviceConfig {
         // ofet1..ofet4: per-probe offset in degrees F. The old firmware applied
         // it as a flat temperature offset.
         for (i, cal) in config.probe_cal.iter_mut().enumerate() {
-            if let Ok(ofet) = nvs.get::<i16>(&old_ns, &Key::from_str(&alloc::format!("ofet{}", i + 1))) {
+            if let Ok(ofet) =
+                nvs.get::<i16>(&old_ns, &Key::from_str(&alloc::format!("ofet{}", i + 1)))
+            {
                 let offset_c = thermistor::f_offset_to_c(ofet as f32);
                 *cal = apply_temp_offset_to_thermistor_cal(*cal, offset_c);
             }
@@ -266,7 +285,6 @@ pub async fn device_config_task(mut nvs: ConfigNvs) {
     }
 }
 
-
 //---------------------------------
 // Private code for managing storage keys
 // --------------------------------
@@ -296,15 +314,38 @@ struct ThermistorKeys {
     beta: &'static str,
 }
 
-const NTC_KEYS: ThermistorKeys = ThermistorKeys { t0: "ntc_t0", r0: "ntc_r0", beta: "ntc_beta" };
+const NTC_KEYS: ThermistorKeys = ThermistorKeys {
+    t0: "ntc_t0",
+    r0: "ntc_r0",
+    beta: "ntc_beta",
+};
 const PROBE_KEYS: [ThermistorKeys; 4] = [
-    ThermistorKeys { t0: "p0_t0", r0: "p0_r0", beta: "p0_beta" },
-    ThermistorKeys { t0: "p1_t0", r0: "p1_r0", beta: "p1_beta" },
-    ThermistorKeys { t0: "p2_t0", r0: "p2_r0", beta: "p2_beta" },
-    ThermistorKeys { t0: "p3_t0", r0: "p3_r0", beta: "p3_beta" },
+    ThermistorKeys {
+        t0: "p0_t0",
+        r0: "p0_r0",
+        beta: "p0_beta",
+    },
+    ThermistorKeys {
+        t0: "p1_t0",
+        r0: "p1_r0",
+        beta: "p1_beta",
+    },
+    ThermistorKeys {
+        t0: "p2_t0",
+        r0: "p2_r0",
+        beta: "p2_beta",
+    },
+    ThermistorKeys {
+        t0: "p3_t0",
+        r0: "p3_r0",
+        beta: "p3_beta",
+    },
 ];
 
-const EMPTY_PASSWORD: FixedStr<256> = FixedStr { len: 0, buf: [0u8; 256] };
+const EMPTY_PASSWORD: FixedStr<256> = FixedStr {
+    len: 0,
+    buf: [0u8; 256],
+};
 
 fn namespace_exists(nvs: &ConfigNvs, namespace: &str) -> bool {
     nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
@@ -324,11 +365,16 @@ fn read_bool(nvs: &mut ConfigNvs, key: &str, default: bool) -> bool {
 }
 
 fn read_str(nvs: &mut ConfigNvs, key: &str) -> Option<String> {
-    nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key)).ok()
+    nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key))
+        .ok()
 }
 
 fn write_f32(nvs: &mut ConfigNvs, key: &str, value: f32) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value.to_bits()) {
+    if let Err(e) = nvs.set(
+        &Key::from_str(NAMESPACE),
+        &Key::from_str(key),
+        value.to_bits(),
+    ) {
         error!("Failed to write {key} to NVS: {e:?}");
     }
 }
@@ -367,7 +413,10 @@ fn read_old_blob_string(nvs: &mut ConfigNvs, namespace: &Key, key: &str) -> Opti
 // through them. beta = 1/B and T0 are recovered from the fit; R0 is held fixed
 // because the Beta model has only two independent degrees of freedom (R0 is
 // just the reference anchor).
-fn apply_temp_offset_to_thermistor_cal(cal: ThermistorCalibration, offset_c: f32) -> ThermistorCalibration {
+fn apply_temp_offset_to_thermistor_cal(
+    cal: ThermistorCalibration,
+    offset_c: f32,
+) -> ThermistorCalibration {
     if offset_c == 0.0 {
         return cal;
     }
@@ -379,7 +428,10 @@ fn apply_temp_offset_to_thermistor_cal(cal: ThermistorCalibration, offset_c: f32
     let t0_k = cal.t0_c + KELVIN;
     let r_at = |t_c: f32| cal.r0_ohm * expf(cal.beta * (1.0 / (t_c + KELVIN) - 1.0 / t0_k));
     let (x1, x2) = (logf(r_at(T1_C)), logf(r_at(T2_C)));
-    let (y1, y2) = (1.0 / (T1_C + KELVIN + offset_c), 1.0 / (T2_C + KELVIN + offset_c));
+    let (y1, y2) = (
+        1.0 / (T1_C + KELVIN + offset_c),
+        1.0 / (T2_C + KELVIN + offset_c),
+    );
 
     // y = A + B*x, where B = 1/beta and A = 1/T0 - B*ln(R0).
     let b = (y1 - y2) / (x1 - x2);

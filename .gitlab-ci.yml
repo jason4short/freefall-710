@@ -1,5 +1,5 @@
 stages:
-  #- lint
+  - lint
   - build
 
 variables:
@@ -30,11 +30,11 @@ default:
     - rustc --version
     - cargo --version
 
-#fmt:
-#  stage: lint
-#  script:
-#    - cargo fmt --all -- --check
-#
+fmt:
+  stage: lint
+  script:
+    - cargo fmt --all -- --check
+
 #clippy:
 #  stage: lint
 #  script:
