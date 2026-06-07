@@ -32,14 +32,15 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
 - [x] Compatable NVS storage format with factory firmware.
 - [x] Load calibration values from factory firmware when first loaded
 - [x] Thermocouple and thermistor calibration, exposed in API, UI, and stored in NVS.
+- [x] OTA firmware upgrading
 
 ### To Do
-- [ ] OTA firmware upgrading
 - [ ] Enable mDNS to simplify connecting to device
 - [ ] Support for access point WiFi mode, for initial setup or standalone operation
 - [ ] Ability to download temperature history
 - [ ] Interface refinements
 - [ ] Calibration interface
+   - Partially implemented, can manually enter calibration values, no helper UI.
 
 ## Building
 Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
