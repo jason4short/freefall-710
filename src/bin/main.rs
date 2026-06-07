@@ -150,6 +150,10 @@ async fn main(spawner: Spawner) -> ! {
     _ = spawner.spawn(ota::boot_check_task(net_stack).unwrap());
 
     info!("FreFall 800 firmware initialized!");
+    info!("Version: {}", env!("CARGO_PKG_VERSION"));
+    info!("Build SHA: {}", env!("GIT_SHA"));
+    info!("Build Branch: {}", env!("GIT_BRANCH"));
+    info!("Build Time: {}", env!("BUILD_TIME"));
 
     loop {
         info!("Heap usage: {}", esp_alloc::HEAP.stats());
