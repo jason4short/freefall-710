@@ -1,5 +1,5 @@
 [target.xtensa-esp32-none-elf]
-runner = "espflash flash --monitor --chip esp32 --baud=115200 -p /dev/ttyUSB0"
+runner = "espflash flash --erase-parts otadata --monitor --chip esp32"
 
 [env]
 ESP_LOG="info"

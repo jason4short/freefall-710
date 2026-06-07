@@ -44,7 +44,9 @@ build:
   stage: build
   script:
     - cargo build --release
+    - ./ota.sh
   artifacts:
     paths:
       - target/xtensa-esp32-none-elf/release/freefall_800_fw
+      - target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin
     expire_in: 1 week

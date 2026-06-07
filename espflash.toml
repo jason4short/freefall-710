@@ -1,0 +1,8 @@
+baudrate = 115200
+
+[flash]
+size = "8MB"
+
+[idf]
+partition_table = "partitions.csv"
+

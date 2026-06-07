@@ -4,6 +4,7 @@ use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::process::Command;
 
 fn main() {
     linker_be_nice();
@@ -26,6 +27,51 @@ fn main() {
         .replace("{{TIMECHART_JS}}", timechart_str);
 
     write_minified_html_gz(html_substituted.as_bytes(), "index.min.html.gz");
+
+    // Set environment variables for repo build state.
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    println!("cargo:rerun-if-changed=.git/index");
+
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".into())
+    };
+
+    // Tracked-tree dirtiness only (mirrors `git describe --dirty`); untracked
+    // files like a local Cargo.lock don't count.
+    let dirty = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .status()
+            .map(|s| !s.success()) // non-zero exit => differences present
+            .unwrap_or(false)
+    };
+
+    let mut sha = git(&["rev-parse", "--short=8", "HEAD"]);
+    if dirty(&["diff", "--quiet"]) || dirty(&["diff", "--cached", "--quiet"]) {
+        sha.push_str("-dirty");
+    }
+    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+
+    let build_time = Command::new("date")
+        .args(["-u", "+%Y-%m-%d %H:%M:%S UTC"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".into());
+
+    println!("cargo:rustc-env=GIT_SHA={sha}");
+    println!("cargo:rustc-env=GIT_BRANCH={branch}");
+    println!("cargo:rustc-env=BUILD_TIME={build_time}");
 
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");

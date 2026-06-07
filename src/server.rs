@@ -4,29 +4,32 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 use esp_radio::wifi::{Config as WifiConfig, Interface, Ssid, WifiController, sta::StationConfig};
+use static_cell::StaticCell;
 
 use alloc::string::String;
+use core::cell::Cell;
 use core::fmt;
 use picoserve::{
     Error as ServerError,
+    extract::State,
     response::{
         StatusCode,
         chunked::{ChunkWriter, ChunkedResponse, Chunks, ChunksWritten},
     },
-    routing::{get, get_service},
+    routing::{get, get_service, post},
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use static_cell::StaticCell;
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
-use log::info;
+use log::{error, info};
 
 use crate::{
     device_config::{self, DeviceConfig, FixedStr},
     device_state::{self, DeviceState},
     history_store::{self, HistorySample},
     lid_switch::LidState,
+    ota,
 };
 
 pub const MAX_CONNECTIONS: usize = 3;
@@ -82,6 +85,16 @@ pub struct ApiDeviceConfig {
     pub thermocouple_cal: ApiThermocoupleCalibration,
     pub lid_switch_enable: bool,
     pub wifi_config: Option<ApiWifiConfig>,
+    // Build metadata, output-only (populated from build.rs env vars on GET,
+    // ignored on POST).
+    #[serde(skip_deserializing)]
+    pub version: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_sha: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_branch: &'static str,
+    #[serde(skip_deserializing)]
+    pub build_time: &'static str,
 }
 
 impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
@@ -249,6 +262,10 @@ impl From<DeviceConfig> for ApiDeviceConfig {
                 ssid: String::from(wifi.ssid.as_str()),
                 password: wifi.password.into(),
             }),
+            version: env!("CARGO_PKG_VERSION"),
+            build_sha: env!("GIT_SHA"),
+            build_branch: env!("GIT_BRANCH"),
+            build_time: env!("BUILD_TIME"),
         }
     }
 }
@@ -373,6 +390,80 @@ impl Chunks for HistoryResponse {
 
 async fn handle_options() -> impl picoserve::response::IntoResponse {
     picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
+}
+
+/// Extractor that streams the request body (a firmware image) straight into the
+/// inactive OTA slot. The whole update happens in `from_request`, where the body
+/// reader is available; the outcome is turned into a response by the handler.
+struct OtaUpload(Result<(), (StatusCode, &'static str)>);
+
+impl<'r, State> picoserve::extract::FromRequest<'r, State> for OtaUpload {
+    type Rejection = core::convert::Infallible;
+
+    async fn from_request<R: picoserve::io::Read>(
+        _state: &'r State,
+        _request_parts: picoserve::request::RequestParts<'r>,
+        request_body: picoserve::request::RequestBody<'r, R>,
+    ) -> Result<Self, Self::Rejection> {
+        let len = request_body.content_length();
+        let reader = request_body.reader();
+
+        let outcome = match ota::OTA.try_lock() {
+            Err(_) => Err((StatusCode::CONFLICT, "OTA update already in progress")),
+            Ok(mut guard) => match guard.as_mut() {
+                None => Err((StatusCode::SERVICE_UNAVAILABLE, "OTA subsystem unavailable")),
+                Some(ctx) => match ctx.run_update(reader, len).await {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(ota_error_response(e)),
+                },
+            },
+        };
+        Ok(OtaUpload(outcome))
+    }
+}
+
+fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
+    use ota::OtaError::*;
+    match e {
+        TooSmall => (StatusCode::BAD_REQUEST, "image too small to be valid"),
+        TooLarge => (StatusCode::BAD_REQUEST, "image larger than OTA partition"),
+        ShortBody => (
+            StatusCode::BAD_REQUEST,
+            "upload ended before Content-Length",
+        ),
+        BadMagic => (
+            StatusCode::BAD_REQUEST,
+            "not a valid esp32 application image",
+        ),
+        ShaMismatch => (StatusCode::BAD_REQUEST, "image SHA-256 mismatch"),
+        Read => (StatusCode::BAD_REQUEST, "error reading upload"),
+        NotConfirmed => (
+            StatusCode::CONFLICT,
+            "current firmware not yet confirmed; retry after it is committed or rolled back",
+        ),
+        Flash | Bootloader => (StatusCode::INTERNAL_SERVER_ERROR, "flash error"),
+    }
+}
+
+async fn handle_ota_post(
+    State(reboot_pending): State<&Cell<bool>>,
+    OtaUpload(outcome): OtaUpload,
+) -> impl picoserve::response::IntoResponse {
+    match outcome {
+        Ok(()) => {
+            reboot_pending.set(true);
+            picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting")
+        }
+        Err((status, msg)) => picoserve::response::Response::new(status, msg),
+    }
+    .with_headers(CORS_ORIGIN)
+}
+
+async fn handle_reboot_post(
+    State(reboot_pending): State<&Cell<bool>>,
+) -> impl picoserve::response::IntoResponse {
+    reboot_pending.set(true);
+    picoserve::response::Response::new(StatusCode::OK, "Rebooting").with_headers(CORS_ORIGIN)
 }
 
 async fn handle_status() -> impl picoserve::response::IntoResponse {
@@ -568,12 +659,18 @@ async fn handle_config_post(
 #[embassy_executor::task]
 pub async fn l2_network_task(mut controller: WifiController<'static>) {
     loop {
-        let wifi_config = device_config::DEVICE_CONFIG
+        let wifi_config = match device_config::DEVICE_CONFIG
             .anon_receiver()
             .try_get()
             .unwrap()
             .wifi_config
-            .unwrap();
+        {
+            Some(cfg) => cfg,
+            None => {
+                error!("[wifi] Default AP mode not supported yet");
+                return;
+            }
+        };
         let client_cfg = WifiConfig::Station(
             StationConfig::default()
                 .with_ssid(wifi_config.ssid)
@@ -629,14 +726,19 @@ pub async fn l4_network_task(mut runner: Runner<'static, Interface<'static>>) {
 static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
     start_read_request: Duration::from_secs(5),
     persistent_start_read_request: Duration::from_millis(500),
-    read_request: Duration::from_secs(3),
-    write: Duration::from_secs(1),
+    // OTA uploads stream a full firmware image to flash (upload + erase + write + SHA verify),
+    // which can take well over a minute. This timeout covers the entire request body read,
+    // so it must be long enough for the slowest plausible OTA transfer.
+    read_request: Duration::from_secs(120),
+    write: Duration::from_secs(5),
 })
 .keep_connection_alive();
 static INDEX_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
 
 #[embassy_executor::task(pool_size = MAX_CONNECTIONS)]
 pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
+    let reboot_pending: Cell<bool> = Cell::new(false);
+
     let app = picoserve::Router::new()
         .route(
             "/",
@@ -662,7 +764,13 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
             get(handle_config_get)
                 .post(handle_config_post)
                 .options(handle_options),
-        );
+        )
+        .route("/api/ota", post(handle_ota_post).options(handle_options))
+        .route(
+            "/api/reboot",
+            post(handle_reboot_post).options(handle_options),
+        )
+        .with_state(&reboot_pending);
 
     let mut rx_buf = [0u8; 1536];
     let mut tx_buf = [0u8; 1536];
@@ -670,7 +778,7 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
 
     loop {
         let mut socket = TcpSocket::new(*net_stack, &mut rx_buf, &mut tx_buf);
-        socket.set_timeout(Some(Duration::from_secs(30)));
+        socket.set_timeout(Some(Duration::from_secs(150)));
 
         match socket.accept(80).await {
             Ok(()) => {
@@ -695,6 +803,12 @@ pub async fn l7_network_task(net_stack: &'static Stack<'static>) {
             Err(e) => {
                 info!("[http] accept error: {:?}", e);
             }
+        }
+
+        // If we've just done a OTA update, issue a reboot from the thread that handled the OTA request
+        if reboot_pending.get() {
+            Timer::after(Duration::from_millis(500)).await;
+            esp_hal::system::software_reset();
         }
     }
 }

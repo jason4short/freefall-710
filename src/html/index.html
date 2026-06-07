@@ -173,7 +173,8 @@
       align-items: center;
     }
     .control-row button,
-    .grid > button {
+    .grid > button,
+    .file-button {
       flex: 1;
       background: var(--accent);
       border: none;
@@ -182,6 +183,23 @@
       cursor: pointer;
       font-size: .95rem;
       padding: .75rem 1rem;
+    }
+    .file-picker {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      margin-top: .5rem;
+    }
+    .file-button { flex: 0 0 auto; padding: .5rem .9rem; font-size: .9rem; }
+    .file-name {
+      flex: 1 1 8rem;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--green);
+      font-size: .85rem;
     }
     .control-row label {
       display: block;
@@ -597,6 +615,75 @@
       }
     }
 
+    function updateFirmwareFileName() {
+      const input = document.getElementById('firmwareFile');
+      const file = input.files && input.files[0];
+      const el = document.getElementById('firmwareFileName');
+      el.textContent = file ? file.name : 'No file chosen';
+      el.title = file ? file.name : '';
+    }
+
+    async function uploadFirmware() {
+      const input = document.getElementById('firmwareFile');
+      const file = input.files && input.files[0];
+      if (!file) { showGlobalStatus('Select a firmware .bin file first.', 'error'); return; }
+
+      const btn = document.getElementById('firmwareUploadBtn');
+      const progress = document.getElementById('firmwareProgress');
+      btn.disabled = true;
+      input.disabled = true;
+      progress.textContent = 'Uploading 0%';
+
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', `${apiBase}/ota`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) {
+              progress.textContent = `Uploading ${Math.round((e.loaded / e.total) * 100)}%`;
+            }
+          };
+          xhr.upload.onload = () => { progress.textContent = 'Verifying image…'; };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+            // The device replies with a short text/plain (or no) body; surface that,
+            // but not HTML error pages from a proxy / static dev server / wrong host.
+            const ct = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
+            const body = (xhr.responseText || '').trim();
+            const detail = body && (ct === '' || ct.startsWith('text/plain')) ? `: ${body}` : '';
+            reject(new Error(`HTTP ${xhr.status}${detail}`));
+          };
+          xhr.onerror = () => reject(new Error('connection lost during upload'));
+          xhr.send(file);
+        });
+
+        progress.textContent = 'Update installed, device rebooting…';
+        showGlobalStatus('Firmware updated. Device is rebooting; this page will reload shortly.', 'success');
+        setTimeout(() => window.location.reload(), 20000);
+      } catch (e) {
+        progress.textContent = '';
+        showGlobalStatus('Firmware update failed: ' + e.message, 'error');
+        btn.disabled = false;
+        input.disabled = false;
+      }
+    }
+
+    async function rebootDevice() {
+      if (!confirm('Reboot the device?')) return;
+      const btn = document.getElementById('rebootBtn');
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`${apiBase}/reboot`, { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showGlobalStatus('Device is rebooting; this page will reload shortly.', 'success');
+        setTimeout(() => window.location.reload(), 10000);
+      } catch (e) {
+        showGlobalStatus('Reboot failed: ' + e.message, 'error');
+        btn.disabled = false;
+      }
+    }
+
     async function updateConfig() {
       try {
         configData = await fetch(`${apiBase}/config`).then(r => r.json());
@@ -610,6 +697,10 @@
         document.getElementById('configTcOffset').value = configData.thermocouple_cal.offset;
         setLidSwitchMode(!!configData.lid_switch_enable);
         setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
+        document.getElementById('buildVersion').textContent = configData.version || '--';
+        document.getElementById('buildBranch').textContent = configData.build_branch || '--';
+        document.getElementById('buildSha').textContent = configData.build_sha || '--';
+        document.getElementById('buildTime').textContent = configData.build_time || '--';
       } catch (e) {
         showGlobalStatus('Failed to fetch config: ' + e, 'error');
       }
@@ -1048,6 +1139,29 @@
         <button type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()">&#x1F441;</button>
       </div>
       <div class="card-sub">Network Password</div>
+    </div>
+    <div class="card">
+      <div class="card-label">&#x1F4BE; Firmware</div>
+      <div class="card-sub" style="margin-top:.25rem">
+        <div>Version: <code id="buildVersion">--</code></div>
+        <div>Branch: <code id="buildBranch">--</code></div>
+        <div>Commit: <code id="buildSha">--</code></div>
+        <div>Built: <code id="buildTime">--</code></div>
+      </div>
+      <div class="control-row" style="margin-top:1rem">
+        <button type="button" id="rebootBtn" onclick="rebootDevice()">Reboot</button>
+      </div>
+      <div class="card-sub" style="margin-top:2rem">Update Firmware:</div>
+      <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
+      <div class="file-picker" style="margin-top:.75rem">
+        <input id="firmwareFile" type="file" accept=".bin" hidden onchange="updateFirmwareFileName()">
+        <label for="firmwareFile" class="file-button">Choose File</label>
+        <span id="firmwareFileName" class="file-name">No file chosen</span>
+      </div>
+      <div id="firmwareProgress" class="card-sub"></div>
+      <div class="control-row">
+        <button type="button" id="firmwareUploadBtn" onclick="uploadFirmware()">Upload &amp; Install</button>
+      </div>
     </div>
     <button type="button" style="grid-column: 1/-1" onclick="saveConfig()">Save</button>
   </div>
