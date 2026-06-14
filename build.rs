@@ -1,4 +1,4 @@
-use embundler::{bundle, BundleConfig};
+use embundler::{BundleConfig, bundle};
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
@@ -11,10 +11,11 @@ fn main() {
     // Inline favicon as a data URI and timechart.js as a <script> body.
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     bundle(
-        &PathBuf::from("src/html/index.html"), 
+        &PathBuf::from("src/html/index.html"),
         &out_dir.join("index.min.html.gz"),
-        BundleConfig::default()
-    ).unwrap();
+        BundleConfig::default(),
+    )
+    .unwrap();
 
     // Set environment variables for repo build state.
     println!("cargo:rerun-if-changed=src");
