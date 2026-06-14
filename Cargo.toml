@@ -9,13 +9,7 @@ name = "freefall_800_fw"
 path = "./src/bin/main.rs"
 
 [build-dependencies]
-minify-html = "0.18"
-flate2 = "1.0"
-oxc_allocator = "0.95"
-oxc_codegen    = "0.95"
-oxc_minifier   = "0.95"
-oxc_parser     = "0.95"
-oxc_span       = "0.95"
+embundler = { version = "0.1", git = "https://gitlab.com/prbs23/embundler.git" }
 
 [dependencies]
 esp32 = { version = "0.40.2" }
