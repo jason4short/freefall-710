@@ -160,7 +160,7 @@
       this._samples = [];
 
       if (typeof ResizeObserver !== "undefined") {
-        this._ro = new ResizeObserver(() => this._draw());
+        this._ro = new ResizeObserver(() => requestAnimationFrame(() => this._draw()));
         this._ro.observe(canvas);
       }
     }
