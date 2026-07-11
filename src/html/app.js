@@ -13,6 +13,9 @@
     return obj[key];
   }
 
+  // First descendant with the given class (the ubiquitous element lookup here).
+  const first = (el, cls) => el.getElementsByClassName(cls)[0];
+
   // Apply control on Enter key in the associated input boxes
   const addOnEnterListener = (input, apply) => {
     input.addEventListener('keydown', (e) => {
@@ -60,84 +63,72 @@
         const se = try_get(elements, "controlStatusElements");
         const pe = try_get(se, "probe");
 
+        const powerToggle = try_get(se, "powerToggle");
+        const grillTempStatus = try_get(se, "grillTempStatus");
+        const grillTempControl = try_get(se, "grillTempControl");
+        const timerStatus = try_get(se, "timerStatus");
+        const timerControl = try_get(se, "timerControl");
+        const fanStatus = try_get(se, "fanStatus");
+
         this.controlStatusControls = {
           power: {
-            input: try_get(se, "powerToggle").getElementsByClassName("toggle-switch")[0].getElementsByTagName("input")[0],
-            label: try_get(se, "powerToggle").getElementsByClassName("toggle-label")[0],  
+            input: first(powerToggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(powerToggle, "toggle-label"),
           },
           lid: {
-            statusValue: try_get(se, "lidStatus").getElementsByClassName("card-value")[0],
+            statusValue: first(try_get(se, "lidStatus"), "card-value"),
             statusUnit: null,
           },
           grillTemp: {
-            statusValue: try_get(se, "grillTempStatus").getElementsByClassName("card-value")[0],
-            statusUnit: try_get(se, "grillTempStatus").getElementsByClassName("card-unit")[0],
-            controlInput: try_get(se, "grillTempControl").getElementsByClassName("card-value")[0],
-            controlUnit: try_get(se, "grillTempControl").getElementsByClassName("card-unit")[0],
-            controlApply: try_get(se, "grillTempControl").getElementsByClassName("apply-btn")[0],
-            controlDisable: try_get(se, "grillTempControl").getElementsByClassName("disable-btn")[0],
+            statusValue: first(grillTempStatus, "card-value"),
+            statusUnit: first(grillTempStatus, "card-unit"),
+            controlInput: first(grillTempControl, "card-value"),
+            controlUnit: first(grillTempControl, "card-unit"),
+            controlApply: first(grillTempControl, "apply-btn"),
+            controlDisable: first(grillTempControl, "disable-btn"),
             controlModifiedTime: null,
           },
           timer: {
-            statusValue: try_get(se, "timerStatus").getElementsByClassName("card-value")[0],
+            statusValue: first(timerStatus, "card-value"),
             statusUnit: null,
-            controlInputHour: try_get(se, "timerControl").getElementsByClassName("card-value")[0],
-            controlInputMinute: try_get(se, "timerControl").getElementsByClassName("card-value")[1],
+            controlInputHour: timerControl.getElementsByClassName("card-value")[0],
+            controlInputMinute: timerControl.getElementsByClassName("card-value")[1],
             controlUnit: null,
-            controlApply: try_get(se, "timerControl").getElementsByClassName("apply-btn")[0],
-            controlDisable: try_get(se, "timerControl").getElementsByClassName("disable-btn")[0],
+            controlApply: first(timerControl, "apply-btn"),
+            controlDisable: first(timerControl, "disable-btn"),
             controlModifiedTime: null,
           },
-          probes: [
-            {
-              alarmTemp: null,
-              statusValue:pe[0].status.getElementsByClassName("card-value")[0],
-              statusUnit: pe[0].status.getElementsByClassName("card-unit")[0],
-              controlInput: pe[0].control.getElementsByClassName("card-value")[0],
-              controlUnit: pe[0].control.getElementsByClassName("card-unit")[0],
-              controlApply: pe[0].control.getElementsByClassName("apply-btn")[0],
-              controlDisable: pe[0].control.getElementsByClassName("disable-btn")[0],
-              controlModifiedTime: null,
-            },
-            {
-              alarmTemp: null,
-              statusValue:pe[1].status.getElementsByClassName("card-value")[0],
-              statusUnit: pe[1].status.getElementsByClassName("card-unit")[0],
-              controlInput: pe[1].control.getElementsByClassName("card-value")[0],
-              controlUnit: pe[1].control.getElementsByClassName("card-unit")[0],
-              controlApply: pe[1].control.getElementsByClassName("apply-btn")[0],
-              controlDisable: pe[1].control.getElementsByClassName("disable-btn")[0],
-              controlModifiedTime: null,
-            },
-            {
-              alarmTemp: null,
-              statusValue:pe[2].status.getElementsByClassName("card-value")[0],
-              statusUnit: pe[2].status.getElementsByClassName("card-unit")[0],
-              controlInput: pe[2].control.getElementsByClassName("card-value")[0],
-              controlUnit: pe[2].control.getElementsByClassName("card-unit")[0],
-              controlApply: pe[2].control.getElementsByClassName("apply-btn")[0],
-              controlDisable: pe[2].control.getElementsByClassName("disable-btn")[0],
-              controlModifiedTime: null,
-            },
-            {
-              alarmTemp: null,
-              statusValue:pe[3].status.getElementsByClassName("card-value")[0],
-              statusUnit: pe[3].status.getElementsByClassName("card-unit")[0],
-              controlInput: pe[3].control.getElementsByClassName("card-value")[0],
-              controlUnit: pe[3].control.getElementsByClassName("card-unit")[0],
-              controlApply: pe[3].control.getElementsByClassName("apply-btn")[0],
-              controlDisable: pe[3].control.getElementsByClassName("disable-btn")[0],
-              controlModifiedTime: null,
-            }
-          ],
+          probes: pe.map((p) => ({
+            alarmTemp: null,
+            statusValue: first(p.status, "card-value"),
+            statusUnit: first(p.status, "card-unit"),
+            controlInput: first(p.control, "card-value"),
+            controlUnit: first(p.control, "card-unit"),
+            controlApply: first(p.control, "apply-btn"),
+            controlDisable: first(p.control, "disable-btn"),
+            controlModifiedTime: null,
+          })),
           fan: {
-            statusValue: try_get(se, "fanStatus").getElementsByClassName("card-value")[0],
-            statusUnit: try_get(se, "fanStatus").getElementsByClassName("card-unit")[0]
+            statusValue: first(fanStatus, "card-value"),
+            statusUnit: first(fanStatus, "card-unit"),
           }
         };
 
-        this.configControls = {
-
+        this.configControls = try_get(elements, "configElements");
+        let lidSwitchToggle = try_get(this.configControls, "lidSwitch");
+        this.configControls.lidSwitch = {
+          input: first(lidSwitchToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(lidSwitchToggle, "toggle-label"),
+        };
+        let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        this.configControls.tempUnit = {
+          input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(tempUnitToggle, "toggle-label"),
+        };
+        let wifiModeToggle = try_get(this.configControls.wifi, "mode");
+        this.configControls.wifi.mode = {
+          input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(wifiModeToggle, "toggle-label"),
         };
 
         this.spinnerButtons = try_get(elements, "spinnerButtons");
@@ -245,7 +236,25 @@
         addOnEnterListener(probe.controlInput, () => this.applyProbeTempControl(probe, index, false));
       })
 
+      // Register config button handlers
+      this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
+      this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
+      this.configControls.reboot.addEventListener('click', () => {
+        this.api.reboot().then(() => {
+          this.showStatus("Reboot command sent");
+        }).catch(error => {
+          this.showStatus(`Error sending reboot command: ${error.message}`, "error");
+        });
+      });
+      this.configControls.firmwareUpload.addEventListener('click', () => this.uploadFirmware());
+      this.configControls.save.addEventListener('click', () => this.saveConfig());
+    }
+
+    async start() {
       // Start UI updates
+      await this.updateConfig();
       this.lastUpdateTime = new Date(0);
       this.updateControlStatus();
       setInterval(() => this.updateControlStatus(), this.update_period * 1000);
@@ -286,6 +295,21 @@
       });
     }
 
+    buildSample(time, status, control) {
+      const t = (v) => this.tempCtoConfigUnit(v);
+      const sample = {
+        "time": time,
+        "Grill Temperature": t(status.current_temp_c),
+        "Grill Set Temperature": t(control.set_temp_c),
+        "Fan Speed": status.fan_speed_pct,
+      };
+      for (let i = 0; i < control.probe_set_temp_c.length; i++) {
+        sample[`Probe ${i + 1} Temperature`] = t(status.probe_temp_c[i]);
+        sample[`Probe ${i + 1} Target Temperature`] = t(control.probe_set_temp_c[i]);
+      }
+      return sample;
+    }
+
     // Periodic update task
     async updateControlStatus() {
       if ((Date.now() - this.lastUpdateTime) > this.historyThreshold) {
@@ -298,20 +322,7 @@
             // them in chronological order.
             for (const sample of historyData.reverse()) {
               const sampleTime = snapshotTime - sample.age * 1000;
-              this.plot.addSample({
-                "time": sampleTime,
-                "Grill Temperature": sample.current_temp_c == null ? null : sample.current_temp_c * 9 / 5 + 32,
-                "Grill Set Temperature": sample.set_temp_c == null ? null : sample.set_temp_c * 9 / 5 + 32,
-                "Probe 1 Temperature": sample.probe_temp_c[0] == null ? null : sample.probe_temp_c[0] * 9 / 5 + 32,
-                "Probe 1 Target Temperature": sample.probe_set_temp_c[0] == null ? null : sample.probe_set_temp_c[0] * 9 / 5 + 32,
-                "Probe 2 Temperature": sample.probe_temp_c[1] == null ? null : sample.probe_temp_c[1] * 9 / 5 + 32,
-                "Probe 2 Target Temperature": sample.probe_set_temp_c[1] == null ? null : sample.probe_set_temp_c[1] * 9 / 5 + 32,
-                "Probe 3 Temperature": sample.probe_temp_c[2] == null ? null : sample.probe_temp_c[2] * 9 / 5 + 32,
-                "Probe 3 Target Temperature": sample.probe_set_temp_c[2] == null ? null : sample.probe_set_temp_c[2] * 9 / 5 + 32,
-                "Probe 4 Temperature": sample.probe_temp_c[3] == null ? null : sample.probe_temp_c[3] * 9 / 5 + 32,
-                "Probe 4 Target Temperature": sample.probe_set_temp_c[3] == null ? null : sample.probe_set_temp_c[3] * 9 / 5 + 32,
-                "Fan Speed": sample.fan_speed_pct
-              });
+              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
             }
           } catch (error) {
             this.showStatus(`Error updating history: ${error.message}`, "error");
@@ -349,20 +360,7 @@
         this.showStatus(`Error fetching status: ${error.message}`, "error");
       });
 
-      this.plot.addSample({
-        "time": Date.now(),
-        "Grill Temperature": this.tempCtoConfigUnit(statusData.current_temp_c),
-        "Grill Set Temperature": this.tempCtoConfigUnit(controlData.set_temp_c),
-        "Probe 1 Temperature": this.tempCtoConfigUnit(statusData.probe_temp_c[0]),
-        "Probe 1 Target Temperature": this.tempCtoConfigUnit(controlData.probe_set_temp_c[0]),
-        "Probe 2 Temperature": this.tempCtoConfigUnit(statusData.probe_temp_c[1]),
-        "Probe 2 Target Temperature": this.tempCtoConfigUnit(controlData.probe_set_temp_c[1]),
-        "Probe 3 Temperature": this.tempCtoConfigUnit(statusData.probe_temp_c[2]),
-        "Probe 3 Target Temperature": this.tempCtoConfigUnit(controlData.probe_set_temp_c[2]),
-        "Probe 4 Temperature": this.tempCtoConfigUnit(statusData.probe_temp_c[3]),
-        "Probe 4 Target Temperature": this.tempCtoConfigUnit(controlData.probe_set_temp_c[3]),
-        "Fan Speed": statusData.fan_speed_pct
-      });
+      this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
       this.lastUpdateTime = Date.now();
     }
 
@@ -517,10 +515,138 @@
       });
     }
 
-
     updateLidStatus(control, state) {
       control.statusValue.textContent = state ? "Open" : "Closed";
       control.statusValue.classList.toggle("alarm", state);
+    }
+
+    updateConfigToggleLabel(control, labelFalse, labelTrue) {
+      control.label.textContent = control.input.checked ? labelTrue : labelFalse;
+    }
+    updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°F", "°C"); }
+    updateWifiModeToggleLabel() {
+      this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
+      this.configControls.wifi.ssid.disabled = !this.configControls.wifi.mode.input.checked;
+      this.configControls.wifi.password.disabled = !this.configControls.wifi.mode.input.checked;
+      this.configControls.wifi.passwordVisibility.disabled = !this.configControls.wifi.mode.input.checked;
+    }
+
+    async updateConfig() {
+      await this.api.getConfig().then(configData => {
+        try {
+          this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
+          this.updateLidSwitchToggleLabel();
+          this.configControls.tempUnit.input.checked = false; // Default to Fahrenheit
+          this.updateTempUnitToggleLabel();
+          if ((configData.wifi_config != null) && (configData.wifi_config !== undefined)) {
+            this.configControls.wifi.mode.input.checked = true; // Default to Station mode
+            this.updateWifiModeToggleLabel();
+            this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
+            this.configControls.wifi.password.value = configData.wifi_config.password;
+          }
+          this.configControls.build.version.textContent = configData.version;
+          this.configControls.build.commit.textContent = configData.build_sha;
+          this.configControls.build.branch.textContent = configData.build_branch;
+          this.configControls.build.time.textContent = configData.build_time;
+          this.configControls.pid.proportional.value = configData.gain_p.toFixed(1);
+          this.configControls.pid.integral.value = configData.gain_i.toFixed(1);
+          this.configControls.pid.derivative.value = configData.gain_d.toFixed(1);
+          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(1);
+          this.configControls.tcCal.scale.value = configData.thermocouple_cal.scale;
+          this.configControls.tcCal.offset.value = configData.thermocouple_cal.offset;
+          this.configControls.ntcCal.board.t0.value = configData.board_ntc_cal.t0_c;
+          this.configControls.ntcCal.board.r0.value = configData.board_ntc_cal.r0_ohm;
+          this.configControls.ntcCal.board.beta.value = configData.board_ntc_cal.beta;
+          for (const idx of [0, 1, 2, 3]) {
+            this.configControls.ntcCal[`probe${idx}`].t0.value = configData.probe_cal[idx].t0_c;
+            this.configControls.ntcCal[`probe${idx}`].r0.value = configData.probe_cal[idx].r0_ohm;
+            this.configControls.ntcCal[`probe${idx}`].beta.value = configData.probe_cal[idx].beta;
+          }
+        } catch (error) {
+          this.showStatus(`Error updating config: ${error.message}`, "error");
+        }
+        return configData;
+      }).catch(error => {
+        this.showStatus(`Error fetching config: ${error.message}`, "error");
+      });
+    }
+
+    async saveConfig() {
+      const newConfigData = {
+        lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        wifi_config: this.configControls.wifi.mode.input.checked ? {
+          ssid: this.configControls.wifi.ssid.value,
+          password: this.configControls.wifi.password.value
+        } : null,
+        gain_p: Number(this.configControls.pid.proportional.value),
+        gain_i: Number(this.configControls.pid.integral.value),
+        gain_d: Number(this.configControls.pid.derivative.value),
+        integral_limit: Number(this.configControls.pid.integralLimit.value),
+        thermocouple_cal: {
+          scale: Number(this.configControls.tcCal.scale.value),
+          offset: Number(this.configControls.tcCal.offset.value)
+        },
+        board_ntc_cal: {
+          t0_c: Number(this.configControls.ntcCal.board.t0.value),
+          r0_ohm: Number(this.configControls.ntcCal.board.r0.value),
+          beta: Number(this.configControls.ntcCal.board.beta.value)
+        },
+        probe_cal: [0, 1, 2, 3].map(idx => ({
+          t0_c: Number(this.configControls.ntcCal[`probe${idx}`].t0.value),
+          r0_ohm: Number(this.configControls.ntcCal[`probe${idx}`].r0.value),
+          beta: Number(this.configControls.ntcCal[`probe${idx}`].beta.value)
+        }))
+      };
+      await this.api.setConfig(newConfigData).then(configData => {
+        this.showStatus("Configuration saved successfully");
+      }).catch(error => {
+        this.showStatus(`Error saving config: ${error.message}`, "error");
+      });
+    }
+
+
+    async uploadFirmware() {
+      const file = this.configControls.firmwareFile.files && this.configControls.firmwareFile.files[0];
+      if (!file) { this.showStatus("Select a firmware .bin file first.", "error"); return; }
+
+      this.configControls.firmwareFile.disabled = true;
+      this.configControls.firmwareUpload.disabled = true;
+      this.configControls.firmwareUpload.textContent = "Uploading 0%";
+
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', `${this.apiUri}/ota`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) {
+              this.configControls.firmwareUpload.textContent = `Uploading ${Math.round((e.loaded / e.total) * 100)}%`;
+            }
+          };
+          xhr.upload.onload = () => { this.configControls.firmwareUpload.textContent = "Verifying..."; };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+            // The device replies with a short text/plain (or no) body; surface that,
+            // but not HTML error pages from a proxy / static dev server / wrong host.
+            const ct = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
+            const body = (xhr.responseText || '').trim();
+            const detail = body && (ct === '' || ct.startsWith('text/plain')) ? `: ${body}` : '';
+            reject(new Error(`HTTP ${xhr.status}${detail}`));
+          };
+          xhr.onerror = () => reject(new Error("connection lost during upload"));
+          xhr.send(file);
+        });
+
+        this.configControls.firmwareUpload.textContent = "Rebooting...";
+        this.showStatus("Firmware updated. Device is rebooting; this page will reload shortly.", "success");
+        setTimeout(() => window.location.reload(), 20000);
+      } catch (e) {
+        this.configControls.firmwareUpload.textContent = "Upload";
+        this.showStatus('Firmware update failed: ' + e.message, "error");
+        this.configControls.firmwareUpload.disabled = false;
+        this.configControls.firmwareFile.disabled = false;
+      }
     }
   }
 

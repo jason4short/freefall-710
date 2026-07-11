@@ -33,8 +33,47 @@
           ],
           fanStatus: document.getElementById("fanStatus"),
         },
+        configElements: {
+          lidSwitch: document.getElementById("configLidSwitchToggle"),
+          tempUnit: document.getElementById("configTemperatureUnitToggle"),
+          wifi: {
+            mode: document.getElementById("configWiFiModeToggle"),
+            ssid: document.getElementById("configWifiSSIDInput"),
+            password: document.getElementById("configWifiPasswordInput"),
+            passwordVisibility: document.getElementById("configPasswordVisibilityButton")
+          },
+          build: {
+            version: document.getElementById("configBuildVersionValue"),
+            branch: document.getElementById("configBuildBranchValue"),
+            commit: document.getElementById("configBuildCommitValue"),
+            time: document.getElementById("configBuildTimeValue")
+          },
+          reboot: document.getElementById("configRebootButton"),
+          firmwareFile: document.getElementById("configFirmwareFileInput"),
+          firmwareUpload: document.getElementById("configFirmwareUploadButton"),
+          pid: {
+            proportional: document.getElementById("configProportionalGainInput"),
+            integral: document.getElementById("configIntegralGainInput"),
+            derivative: document.getElementById("configDerivativeGainInput"),
+            integralLimit: document.getElementById("configIntegralLimitInput")
+          },
+          tcCal: {
+            scale: document.getElementById("configTcScaleInput"),
+            offset: document.getElementById("configTcOffsetInput")
+          },
+          ntcCal: Array("Board", "Probe0", "Probe1", "Probe2", "Probe3").reduce((obj, prefix) => {
+            obj[prefix.toLowerCase()] = {
+              t0: document.getElementById(`config${prefix}T0Input`),
+              r0: document.getElementById(`config${prefix}R0Input`),
+              beta: document.getElementById(`config${prefix}BetaInput`)
+            };
+            return obj;
+          }, {}),
+          save: document.getElementById("configSaveButton")
+        },
         spinnerButtons: Array.from(document.querySelectorAll(".input-spinner button"))
       });
+      app.start();
     });
   </script>
  </head>
@@ -166,7 +205,7 @@
 
     <div id="probe0Control" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div id="probe0Control" class="card-value-row">
+      <div class="card-value-row">
         <div class="input-wrapper">
           <input id="probe0Input" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
@@ -241,8 +280,255 @@
     </div>
   </section>
 
-  <section id="sectionConfig" style="height: 1000px;">
+  <section id="sectionConfig">
     <header><h2>Config</h2></header>
+    <div class="card">
+      <div class="card-label">&#x2699; General</div>
+      <div class="card-sub">Lid Switch</div>
+      <div class="card-value-row">
+        <div id="configLidSwitchToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="lidSwitchInput"><label class="toggle-slider" for="lidSwitchInput"></label></div>
+          <span class="toggle-label">OFF</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Temperature Unit</div>
+      <div class="card-value-row">
+        <div id="configTemperatureUnitToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="temperatureUnitInput"><label class="toggle-slider" for="temperatureUnitInput"></label></div>
+          <span class="toggle-label">&deg;F</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F6DC; WiFi Configuration</div>
+      <div class="card-sub">Wifi Mode</div>
+      <div class="card-value-row">
+        <div id="configWiFiModeToggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configWiFiModeInput"><label class="toggle-slider" for="configWiFiModeInput"></label></div>
+          <span class="toggle-label">Access Point</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Network SSID</div>
+      <div class="card-value-row">
+        <input id="configWifiSSIDInput" type="text" disabled class="config-input ">
+      </div>
+
+      <div class="card-sub">Network Password</div>
+      <div class="card-value-row">
+        <input id="configWifiPasswordInput" type="password" disabled class="config-input ">
+        <button type="button" id="configPasswordVisibilityButton">&#x1F441;</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F4BE; Firmware</div>
+      <div class="card-sub">Version</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildVersionValue">--</code></span>
+      </div>
+
+      <div class="card-sub">Branch</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildBranchValue">--</code></span>
+      </div>
+
+      <div class="card-sub">Commit</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildCommitValue">--</code></span>
+      </div>
+
+      <div class="card-sub">Built</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildTimeValue">--</code></span>
+      </div>
+
+      <div class="card-sub">Reboot Device</div>
+      <div class="card-value-row">
+        <button type="button" id="configRebootButton">Reboot</button>
+      </div>
+
+      <div class="card-sub" style="border:0; grid-column: 1 / -1;">Update Firmware</div>
+      <input type="file"  accept=".bin" id="configFirmwareFileInput">
+      <div class="card-value-row">
+        <button type="button" id="configFirmwareUploadButton">Upload</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F5D8; PID Loop</div>
+      <div class="card-sub">Proportional Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configProportionalGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configProportionalGainInput">+</button>
+            <button type="button" data-target="configProportionalGainInput">−</button>
+          </div>
+        </div>
+        <span class="card-unit">&deg;F</span>
+      </div>
+
+      <div class="card-sub">Integral Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configIntegralGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configIntegralGainInput">+</button>
+            <button type="button" data-target="configIntegralGainInput">−</button>
+          </div>
+        </div>
+        <span class="card-unit">&deg;F</span>
+      </div>
+
+      <div class="card-sub">Derivative Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configDerivativeGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configDerivativeGainInput">+</button>
+            <button type="button" data-target="configDerivativeGainInput">−</button>
+          </div>
+        </div>
+        <span class="card-unit">&deg;F</span>
+      </div> 
+
+      <div class="card-sub">Integral Limit</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configIntegralLimitInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configIntegralLimitInput">+</button>
+            <button type="button" data-target="configIntegralLimitInput">−</button>
+          </div>
+        </div>
+        <span class="card-unit">&deg;F</span>
+      </div> 
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple Calibration</div>
+      <div class="card-sub">Scale</div>
+      <div class="card-value-row">
+        <input id="configTcScaleInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C/LSB</span>
+      </div>
+
+      <div class="card-sub">Offset</div>
+      <div class="card-value-row">
+        <input id="configTcOffsetInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Board Temp Sensor Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configBoardT0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configBoardR0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configBoardBetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe0T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe0R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe0BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe1T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe1R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe1BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe2T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe2R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe2BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe3T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe3R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe3BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <button id="configSaveButton" type="button">Save</button>
   </section>
 
   <div id="statusBar" class="status-bar hidden"></div>
