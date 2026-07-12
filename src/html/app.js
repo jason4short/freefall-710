@@ -60,6 +60,7 @@
         this.tabButtons = try_get(elements, "tabButtons");
         this.stickyTop = try_get(elements, "stickyTop");
         this.chart = try_get(elements, "chart");
+        this.chartDownload = try_get(elements, "chartDownload");
         const se = try_get(elements, "controlStatusElements");
         const pe = try_get(se, "probe");
 
@@ -165,6 +166,7 @@
            "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
         }
       });
+      this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
       this.showStatus("Initializing FreeFall 800...");
 
@@ -647,6 +649,44 @@
         this.configControls.firmwareUpload.disabled = false;
         this.configControls.firmwareFile.disabled = false;
       }
+    }
+
+    downloadChartData() {
+      const samples = this.plot.getSamples();
+      if (!samples.length) {
+        this.showStatus('No chart data to download yet.', 'error');
+        return;
+      }
+      const series = this.plot.getSeriesNames();
+
+      // Quote a CSV field only when it contains a comma, quote, or newline.
+      const escape = (v) => {
+        const s = String(v);
+        return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+
+      // All temperature series are plotted in °F; fan speed is a percentage.
+      const unitFor = (name) => name === 'Fan Speed' ? ' (%)' : ` (°${this.tempUnit})`;
+      const rows = [['Time', ...series.map(n => n + unitFor(n))].map(escape).join(',')];
+      for (const sample of samples) {
+        const cells = [new Date(sample.time).toISOString()];
+        for (const name of series) {
+          const v = sample[name];
+          cells.push(v == null ? '' : v);
+        }
+        rows.push(cells.map(escape).join(','));
+      }
+
+      const blob = new Blob([rows.join('\r\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `freefall800-${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     }
   }
 
