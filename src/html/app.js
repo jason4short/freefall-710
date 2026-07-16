@@ -133,6 +133,7 @@
         };
 
         this.spinnerButtons = try_get(elements, "spinnerButtons");
+        this.tempUnitLabels = try_get(elements, "tempUnitLabels");
       } catch (error) {
         console.error("Initialization Error:", error);
         return;
@@ -335,6 +336,7 @@
       }
       const controlData = await this.api.getControl().then(controlData => {
         try {
+          this.updateTempUnitLabels();
           this.updateTempControl(this.controlStatusControls.grillTemp, controlData.set_temp_c);
           this.updateTimerControl(this.controlStatusControls.timer, controlData.timer_duration_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, controlData.probe_set_temp_c[index]));
@@ -348,6 +350,7 @@
 
       const statusData = await this.api.getStatus().then(statusData => {
         try {
+          this.updateTempUnitLabels();
           this.setPowerState(statusData.power_on);
           this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
@@ -526,7 +529,7 @@
       control.label.textContent = control.input.checked ? labelTrue : labelFalse;
     }
     updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
-    updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°F", "°C"); }
+    updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
       this.configControls.wifi.ssid.disabled = !this.configControls.wifi.mode.input.checked;
@@ -534,13 +537,21 @@
       this.configControls.wifi.passwordVisibility.disabled = !this.configControls.wifi.mode.input.checked;
     }
 
+    updateTempUnitLabels() {
+      this.tempUnitLabels.forEach(label => {
+        label.textContent = `°${this.tempUnit}`;
+      });
+    }
+
     async updateConfig() {
       await this.api.getConfig().then(configData => {
         try {
           this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
           this.updateLidSwitchToggleLabel();
-          this.configControls.tempUnit.input.checked = false; // Default to Fahrenheit
+          this.configControls.tempUnit.input.checked = configData.temp_unit_f;
           this.updateTempUnitToggleLabel();
+          this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
+          this.updateTempUnitLabels();
           if ((configData.wifi_config != null) && (configData.wifi_config !== undefined)) {
             this.configControls.wifi.mode.input.checked = true; // Default to Station mode
             this.updateWifiModeToggleLabel();
@@ -577,6 +588,7 @@
     async saveConfig() {
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        temp_unit_f: this.configControls.tempUnit.input.checked,
         wifi_config: this.configControls.wifi.mode.input.checked ? {
           ssid: this.configControls.wifi.ssid.value,
           password: this.configControls.wifi.password.value
@@ -600,8 +612,11 @@
           beta: Number(this.configControls.ntcCal[`probe${idx}`].beta.value)
         }))
       };
-      await this.api.setConfig(newConfigData).then(configData => {
+      await this.api.setConfig(newConfigData).then(() => {
+        this.tempUnit = newConfigData.temp_unit_f ? 'F' : 'C';
         this.showStatus("Configuration saved successfully");
+        this.plot.clear();
+        this.lastUpdateTime = new Date(0);
       }).catch(error => {
         this.showStatus(`Error saving config: ${error.message}`, "error");
       });

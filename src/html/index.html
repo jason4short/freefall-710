@@ -72,7 +72,8 @@
           }, {}),
           save: document.getElementById("configSaveButton")
         },
-        spinnerButtons: Array.from(document.querySelectorAll(".input-spinner button"))
+        spinnerButtons: Array.from(document.querySelectorAll(".input-spinner button")),
+        tempUnitLabels: Array.from(document.querySelectorAll(".temp-unit"))
       });
       app.start();
     });
@@ -115,7 +116,7 @@
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Temperature</div>
-      <div id="grillTempStatus" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="grillTempStatus" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Grill temperature</div>
     </div>
 
@@ -127,25 +128,25 @@
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div id="probe0Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe0Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 1 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
-      <div id="probe1Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe1Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 2 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
-      <div id="probe2Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe2Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 3 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
-      <div id="probe3Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe3Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 4 temperature</div>
     </div>
 
@@ -169,7 +170,7 @@
             <button type="button" data-target="grillTempInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
@@ -214,7 +215,7 @@
             <button type="button" data-target="probe0Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
@@ -233,7 +234,7 @@
             <button type="button" data-target="probe1Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
@@ -252,7 +253,7 @@
             <button type="button" data-target="probe2Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
@@ -297,7 +298,7 @@
       <div class="card-value-row">
         <div id="configTemperatureUnitToggle" class="card-value-row alarm">
           <div class="toggle-switch"><input type="checkbox" id="temperatureUnitInput"><label class="toggle-slider" for="temperatureUnitInput"></label></div>
-          <span class="toggle-label">&deg;F</span>
+          <span class="toggle-label">&deg;C</span>
         </div>
       </div>
     </div>
@@ -369,7 +370,6 @@
             <button type="button" data-target="configProportionalGainInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
       </div>
 
       <div class="card-sub">Integral Gain</div>
@@ -381,7 +381,6 @@
             <button type="button" data-target="configIntegralGainInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
       </div>
 
       <div class="card-sub">Derivative Gain</div>
@@ -393,7 +392,6 @@
             <button type="button" data-target="configDerivativeGainInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
       </div> 
 
       <div class="card-sub">Integral Limit</div>
@@ -405,7 +403,6 @@
             <button type="button" data-target="configIntegralLimitInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
       </div> 
     </div>
 

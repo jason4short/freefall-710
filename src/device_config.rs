@@ -76,6 +76,12 @@ pub struct ThermocoupleCalibration {
     pub offset: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TemperatureUnit {
+    Celsius,
+    Fahrenheit,
+}
+
 #[derive(Clone, Copy)]
 pub struct DeviceConfig {
     pub pid_config: PIDConfig,
@@ -83,6 +89,7 @@ pub struct DeviceConfig {
     pub probe_cal: [ThermistorCalibration; 4],
     pub thermocouple_cal: ThermocoupleCalibration,
     pub lid_switch_enable: bool,
+    pub temp_unit: TemperatureUnit,
     pub wifi_config: Option<WifiConfig>,
 }
 
@@ -120,6 +127,7 @@ impl Default for DeviceConfig {
             },
 
             lid_switch_enable: true,
+            temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
                 (Some(ssid), Some(password)) => Some(WifiConfig {
                     ssid: ssid.into(),
@@ -164,6 +172,7 @@ impl DeviceConfig {
         write_f32(nvs, KEY_TC_OFFSET, self.thermocouple_cal.offset);
 
         write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
+        write_bool(nvs, KEY_TEMP_UNIT, matches!(self.temp_unit, TemperatureUnit::Fahrenheit));
 
         match &self.wifi_config {
             Some(wifi) => {
@@ -213,6 +222,11 @@ impl DeviceConfig {
                 offset: read_f32(nvs, KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
             },
             lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
+            temp_unit: if read_bool(nvs, KEY_TEMP_UNIT, matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit)) {
+                TemperatureUnit::Fahrenheit
+            } else {
+                TemperatureUnit::Celsius
+            },
             wifi_config,
         }
     }
@@ -312,6 +326,7 @@ const KEY_INT_LIM: &str = "int_lim";
 const KEY_TC_SCALE: &str = "tc_scale";
 const KEY_TC_OFFSET: &str = "tc_offset";
 const KEY_LID_SW: &str = "lid_sw";
+const KEY_TEMP_UNIT: &str = "temp_unit";
 const KEY_WIFI_SSID: &str = "wifi_ssid";
 const KEY_WIFI_PWD: &str = "wifi_pwd";
 
