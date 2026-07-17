@@ -134,6 +134,11 @@ section#sectionConfig {
   width: 100%;
   min-width: 12rem;
 }
+#sectionConfig .toggle-switch input {
+  width: 0;
+  min-width: 0;
+  height: 0;
+}
 #configFirmwareFileInput {
   width: 100% !important;
 }
