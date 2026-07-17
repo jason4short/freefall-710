@@ -172,7 +172,11 @@ impl DeviceConfig {
         write_f32(nvs, KEY_TC_OFFSET, self.thermocouple_cal.offset);
 
         write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
-        write_bool(nvs, KEY_TEMP_UNIT, matches!(self.temp_unit, TemperatureUnit::Fahrenheit));
+        write_bool(
+            nvs,
+            KEY_TEMP_UNIT,
+            matches!(self.temp_unit, TemperatureUnit::Fahrenheit),
+        );
 
         match &self.wifi_config {
             Some(wifi) => {
@@ -222,7 +226,11 @@ impl DeviceConfig {
                 offset: read_f32(nvs, KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
             },
             lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
-            temp_unit: if read_bool(nvs, KEY_TEMP_UNIT, matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit)) {
+            temp_unit: if read_bool(
+                nvs,
+                KEY_TEMP_UNIT,
+                matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit),
+            ) {
                 TemperatureUnit::Fahrenheit
             } else {
                 TemperatureUnit::Celsius

@@ -9,7 +9,6 @@ use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 #[allow(unused_imports)]
 use log::info;
 
-use crate::{buzzer, device_config};
 use crate::device_config::TemperatureUnit;
 use crate::lid_switch::LidState;
 use crate::thermistor::degrees_c_to_f;
@@ -19,6 +18,7 @@ use crate::{
     encoder::{self, EncoderEventType, EncoderSpeed},
     lcd, thermistor,
 };
+use crate::{buzzer, device_config};
 
 #[derive(Clone)]
 pub enum UIDeviceStateUpdate {
@@ -132,7 +132,7 @@ pub struct UIState<'a> {
     device_state: DeviceState,
     set_temp_cur: u16,
     set_timer_cur: HalDuration,
-    set_mp_cur: u16,
+    set_probe_cur: u16,
     timer_alarm_active: bool,
     probe_alarm_active: [bool; 4],
     button_subscriber: DynamicReceiver<'a, adc::ButtonEvent>,
@@ -150,7 +150,7 @@ impl<'a> UIState<'a> {
             device_state: DeviceState::idle(),
             set_temp_cur: 0,
             set_timer_cur: HalDuration::from_secs(0),
-            set_mp_cur: 0,
+            set_probe_cur: 0,
             timer_alarm_active: false,
             probe_alarm_active: [false; 4],
             button_subscriber: adc::BUTTON_CHANNEL.dyn_receiver(),
@@ -258,7 +258,7 @@ impl<'a> UIState<'a> {
                 }
                 UIOnState::SetProbeTemp(probe) => {
                     disp.set_probe(probe, lcd::SegmentState::Blink);
-                    disp.set_characters_number(self.set_mp_cur, false, [false; 4]);
+                    disp.set_characters_number(self.set_probe_cur, false, [false; 4]);
                 }
             }
 
@@ -403,7 +403,12 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     state.on_state = UIOnState::SetTemp;
                     state.set_temp_cur = match state.device_state.set_temp {
                         Some(temp) => degrees_c_to_f(temp) as u16,
-                        None => match device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().temp_unit {
+                        None => match device_config::DEVICE_CONFIG
+                            .anon_receiver()
+                            .try_get()
+                            .unwrap()
+                            .temp_unit
+                        {
                             TemperatureUnit::Fahrenheit => 250,
                             TemperatureUnit::Celsius => 120,
                         },
@@ -417,19 +422,25 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
                         .position(|p| p.is_some())
                 {
                     state.on_state = UIOnState::SetProbeTemp(first_enabled_probe as u8);
-                    let temp_unit = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().temp_unit;
+                    let temp_unit = device_config::DEVICE_CONFIG
+                        .anon_receiver()
+                        .try_get()
+                        .unwrap()
+                        .temp_unit;
                     if let Some(set_temp) = state.device_state.probe_set_temp[first_enabled_probe] {
-                        state.set_mp_cur = match temp_unit {
+                        state.set_probe_cur = match temp_unit {
                             TemperatureUnit::Fahrenheit => degrees_c_to_f(set_temp) as u16,
                             TemperatureUnit::Celsius => set_temp as u16,
                         };
-                    } else if let Some(cur_temp) = state.device_state.probe_temp[first_enabled_probe] {
-                        state.set_mp_cur = match temp_unit {
+                    } else if let Some(cur_temp) =
+                        state.device_state.probe_temp[first_enabled_probe]
+                    {
+                        state.set_probe_cur = match temp_unit {
                             TemperatureUnit::Fahrenheit => degrees_c_to_f(cur_temp) as u16,
                             TemperatureUnit::Celsius => cur_temp as u16,
                         };
                     } else {
-                        state.set_mp_cur = match temp_unit {
+                        state.set_probe_cur = match temp_unit {
                             TemperatureUnit::Fahrenheit => 100,
                             TemperatureUnit::Celsius => 40,
                         };
@@ -520,7 +531,15 @@ async fn ui_on_state_idle<'a>(mut state: UIState<'a>) -> UIState<'a> {
             }
         }
 
-        lcd::DISPLAY_STATE.signal(state.to_display_state(device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().temp_unit));
+        lcd::DISPLAY_STATE.signal(
+            state.to_display_state(
+                device_config::DEVICE_CONFIG
+                    .anon_receiver()
+                    .try_get()
+                    .unwrap()
+                    .temp_unit,
+            ),
+        );
     }
     state
 }
@@ -629,7 +648,11 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
     // Capture current temperature unit on entering set_temp state. If the unit configuration changes, wait
     // unit new temperature is set to start using the unit on the display.
-    let temp_unit = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().temp_unit;
+    let temp_unit = device_config::DEVICE_CONFIG
+        .anon_receiver()
+        .try_get()
+        .unwrap()
+        .temp_unit;
     while (state.power_state == UIPowerState::On) && (state.on_state == UIOnState::SetTemp) {
         let event = select3(
             state.button_subscriber.receive(),
@@ -659,7 +682,9 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
                     state
                         .device_state_update_sender
                         .send(UIDeviceStateUpdate::SetTemp(Some(match temp_unit {
-                            TemperatureUnit::Fahrenheit => thermistor::degrees_f_to_c(state.set_temp_cur as f32),
+                            TemperatureUnit::Fahrenheit => {
+                                thermistor::degrees_f_to_c(state.set_temp_cur as f32)
+                            }
                             TemperatureUnit::Celsius => state.set_temp_cur as f32,
                         })))
                         .await;
@@ -711,7 +736,11 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
 async fn ui_on_state_set_probe_temp<'a>(mut state: UIState<'a>, probe: u8) -> UIState<'a> {
     // Capture current temperature unit on entering set_temp state. If the unit configuration changes, wait
     // unit new temperature is set to start using the unit on the display.
-    let temp_unit = device_config::DEVICE_CONFIG.anon_receiver().try_get().unwrap().temp_unit;
+    let temp_unit = device_config::DEVICE_CONFIG
+        .anon_receiver()
+        .try_get()
+        .unwrap()
+        .temp_unit;
     while (state.power_state == UIPowerState::On)
         && state.on_state == UIOnState::SetProbeTemp(probe)
     {
@@ -745,8 +774,10 @@ async fn ui_on_state_set_probe_temp<'a>(mut state: UIState<'a>, probe: u8) -> UI
                         .send(UIDeviceStateUpdate::SetProbeTemp(
                             probe,
                             Some(match temp_unit {
-                                TemperatureUnit::Fahrenheit => thermistor::degrees_f_to_c(state.set_mp_cur as f32),
-                                TemperatureUnit::Celsius => state.set_mp_cur as f32,
+                                TemperatureUnit::Fahrenheit => {
+                                    thermistor::degrees_f_to_c(state.set_probe_cur as f32)
+                                }
+                                TemperatureUnit::Celsius => state.set_probe_cur as f32,
                             }),
                         ))
                         .await;
@@ -772,13 +803,13 @@ async fn ui_on_state_set_probe_temp<'a>(mut state: UIState<'a>, probe: u8) -> UI
                         if let Some(set_temp) = state.device_state.probe_set_temp
                             [next_enabled_probe_offset + probe as usize + 1]
                         {
-                            state.set_mp_cur = degrees_c_to_f(set_temp) as u16;
+                            state.set_probe_cur = degrees_c_to_f(set_temp) as u16;
                         } else if let Some(cur_temp) = state.device_state.probe_temp
                             [next_enabled_probe_offset + probe as usize + 1]
                         {
-                            state.set_mp_cur = degrees_c_to_f(cur_temp) as u16;
+                            state.set_probe_cur = degrees_c_to_f(cur_temp) as u16;
                         } else {
-                            state.set_mp_cur = 100;
+                            state.set_probe_cur = 100;
                         }
                     } else {
                         state.on_state = UIOnState::Idle;
@@ -787,7 +818,7 @@ async fn ui_on_state_set_probe_temp<'a>(mut state: UIState<'a>, probe: u8) -> UI
                 }
             }
             Either3::Second(encoder_event) => {
-                state.set_mp_cur = (state.set_mp_cur as i16
+                state.set_probe_cur = (state.set_probe_cur as i16
                     + match encoder_event.speed {
                         EncoderSpeed::Fast => 100,
                         EncoderSpeed::Medium => 10,

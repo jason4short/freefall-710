@@ -259,7 +259,7 @@
       // Start UI updates
       await this.updateConfig();
       this.lastUpdateTime = new Date(0);
-      this.updateControlStatus();
+      await this.updateControlStatus();
       setInterval(() => this.updateControlStatus(), this.update_period * 1000);
     }
 
@@ -315,25 +315,7 @@
 
     // Periodic update task
     async updateControlStatus() {
-      if ((Date.now() - this.lastUpdateTime) > this.historyThreshold) {
-        const snapshotTime = Date.now();
-        this.api.getHistory().then(historyData => {
-          try {
-            this.plot.clear();
-
-            // /api/history is returned newest-first; reverse so addSample receives
-            // them in chronological order.
-            for (const sample of historyData.reverse()) {
-              const sampleTime = snapshotTime - sample.age * 1000;
-              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
-            }
-          } catch (error) {
-            this.showStatus(`Error updating history: ${error.message}`, "error");
-          }
-        }).catch(error => {
-          this.showStatus(`Error fetching history: ${error.message}`, "error");
-        });
-      }
+      const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
       const controlData = await this.api.getControl().then(controlData => {
         try {
           this.updateTempUnitLabels();
@@ -367,6 +349,28 @@
 
       this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
       this.lastUpdateTime = Date.now();
+
+      if (refresh_history) {
+        const snapshotTime = Date.now();
+        this.api.getHistory().then(historyData => {
+          try {
+            if (historyData.length > 0) {
+              this.plot.clear();
+            }
+
+            // /api/history is returned newest-first; reverse so addSample receives
+            // them in chronological order.
+            for (const sample of historyData.reverse()) {
+              const sampleTime = snapshotTime - sample.age * 1000;
+              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
+            }
+          } catch (error) {
+            this.showStatus(`Error updating history: ${error.message}`, "error");
+          }
+        }).catch(error => {
+          this.showStatus(`Error fetching history: ${error.message}`, "error");
+        });
+      }
     }
 
     setPowerState(on) {
