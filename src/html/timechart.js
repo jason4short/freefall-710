@@ -8,6 +8,8 @@
  *   chart.addSample(sample);  // append one sample and redraw
  *   chart.clear();            // clear all data
  *   chart.resize();           // force redraw (if you resize the canvas manually)
+ *   chart.getSamples();       // snapshot of plotted samples (for export)
+ *   chart.getSeriesNames();   // configured series names
  *   chart.destroy();          // disconnect ResizeObserver
  *
  * ── Config ────────────────────────────────────────────────────────────────────
@@ -158,7 +160,7 @@
       this._samples = [];
 
       if (typeof ResizeObserver !== "undefined") {
-        this._ro = new ResizeObserver(() => this._draw());
+        this._ro = new ResizeObserver(() => requestAnimationFrame(() => this._draw()));
         this._ro.observe(canvas);
       }
     }
@@ -179,7 +181,19 @@
 
     clear()   { this._samples = []; this._draw(); }
     resize()  { this._draw(); }
+
+    // Snapshot of the plotted data (shallow copies, chronological order) and the
+    // configured series names — used for exporting the current chart to CSV.
+    getSamples()     { return this._samples.map(s => ({ ...s })); }
+    getSeriesNames() { return Object.keys(this._cfg.series); }
+
     setEmptyMessage(msg) { this._cfg.emptyMessage = msg; this._draw(); }
+    setShowLegend(show) {
+      show = !!show;
+      if (show === this._cfg.showLegend) return;  // called every scroll event; skip no-op redraws
+      this._cfg.showLegend = show;
+      this._draw();
+    }
     destroy() { if (this._ro) this._ro.disconnect(); }
 
     // ── Config ─────────────────────────────────────────────────────────────────
@@ -222,6 +236,7 @@
         gridColor:      cfg.gridColor      || "#e0e0e0",
         axisColor:      cfg.axisColor      || "#555555",
         emptyMessage:   cfg.emptyMessage   || "No data",
+        showLegend:     cfg.showLegend !== false,
       };
     }
 
@@ -247,9 +262,14 @@
       const dpr  = window.devicePixelRatio || 1;
       const cssW = canvas.clientWidth  || canvas.width;
       const cssH = canvas.clientHeight || canvas.height;
-      canvas.width  = cssW * dpr;
-      canvas.height = cssH * dpr;
-      ctx.scale(dpr, dpr);
+      // Only reallocate the backing store when the size changes; other redraws
+      // (scroll, new samples) reuse it. setTransform is absolute, so the scale
+      // stays correct whether or not we resized this frame.
+      if (canvas.width !== cssW * dpr || canvas.height !== cssH * dpr) {
+        canvas.width  = cssW * dpr;
+        canvas.height = cssH * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const W = cssW, H = cssH;
 
@@ -259,10 +279,12 @@
       // Compute how many rows the legend needs, then fold that height into pad.bottom
       // so the plot area automatically shrinks to make room.
       const seriesNames = Object.keys(cfg.series);
-      const legendRows  = this._buildLegendRows(ctx, seriesNames, cfg, W, cfg.padding);
+      const legendRows  = cfg.showLegend
+        ? this._buildLegendRows(ctx, seriesNames, W, cfg.padding)
+        : [];
       const pad = {
         ...cfg.padding,
-        bottom: cfg.padding.bottom + legendRows.length * 16 + 4,
+        bottom: cfg.padding.bottom + (legendRows.length ? legendRows.length * 16 + 4 : 0),
       };
 
       const px0 = pad.left, py0 = pad.top;
@@ -320,9 +342,13 @@
       // Time extents and X axis — only when data is present
       let tMin, tMax, spanMs;
       if (hasData) {
-        const times = this._samples.map(s => s.time);
-        tMax   = Math.max(...times);
-        tMin   = Math.min(Math.min(...times), tMax - cfg.xMinSpan);
+        let lo = Infinity, hi = -Infinity;
+        for (const s of this._samples) {
+          if (s.time < lo) lo = s.time;
+          if (s.time > hi) hi = s.time;
+        }
+        tMax   = hi;
+        tMin   = Math.min(lo, hi - cfg.xMinSpan);
         spanMs = tMax - tMin || 1;
         this._drawXAxis(ctx, tMin, tMax, spanMs, px0, px1, py0, py1, cfg);
       }
@@ -379,7 +405,7 @@
 
       ctx.setLineDash([]);
 
-      this._drawLegend(ctx, seriesNames, cfg, W, H, pad);
+      if (cfg.showLegend) this._drawLegend(ctx, cfg, W, H, pad, legendRows);
     }
 
     _drawYAxis(ctx, ticks, range, px0, px1, py0, py1, side, cfg) {
@@ -447,7 +473,7 @@
       }
     }
 
-    _buildLegendRows(ctx, names, cfg, W, pad) {
+    _buildLegendRows(ctx, names, W, pad) {
       const swatchW = 24, gap = 8, itemGap = 18;
       const availW  = W - pad.left - pad.right;
       const rows    = [];
@@ -466,12 +492,11 @@
       return rows;
     }
 
-    _drawLegend(ctx, names, cfg, W, H, pad) {
+    _drawLegend(ctx, cfg, W, H, pad, rows) {
       const swatchW = 24, gap = 8, itemGap = 18, rowHeight = 16;
       ctx.font         = cfg.font;
       ctx.textBaseline = "middle";
 
-      const rows   = this._buildLegendRows(ctx, names, cfg, W, pad);
       const availW = W - pad.left - pad.right;
 
       // Anchor block to the bottom of the canvas, stacking rows upward.

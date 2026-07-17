@@ -1,0 +1,713 @@
+
+(function (root, factory) {
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.FreeFallApp = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  function try_get(obj, key) {
+    if (!(key in obj)) {
+      throw new Error(`Object missing field: ${key}`);
+    }
+    return obj[key];
+  }
+
+  // First descendant with the given class (the ubiquitous element lookup here).
+  const first = (el, cls) => el.getElementsByClassName(cls)[0];
+
+  // Apply control on Enter key in the associated input boxes
+  const addOnEnterListener = (input, apply) => {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        apply();
+      }
+    });
+  };
+
+  function getChartCardShrinkAmount() {
+    const probe = document.createElement('div');
+    probe.style.position = 'absolute';
+    probe.style.visibility = 'hidden';
+    probe.style.width = 'calc(var(--chart-card-max-height) - var(--chart-card-min-height))';
+    document.documentElement.appendChild(probe);
+    const px = probe.getBoundingClientRect().width;
+    probe.remove();
+    return px * 0.5;
+  }
+
+  function inputModifiedListener(control) {
+    control.controlModifiedTime = Date.now();
+    if (control.controlInput) control.controlInput.classList.toggle("modified", true);
+    if (control.controlInputHour) control.controlInputHour.classList.toggle("modified", true);
+    if (control.controlInputMinute) control.controlInputMinute.classList.toggle("modified", true);
+  }
+
+  class FreeFallApp {
+    constructor(api_uri, update_period, elements) {
+      this.apiUri = api_uri;
+      this.api = new FreeFallAPI(api_uri);
+      this.update_period = update_period;
+      this.tempUnit = 'F'; // Default to Fahrenheit, will be updated when config is fetched
+      this.inputTimeout = 30000;
+      this.historyThreshold = 60000; // 1 minute history reload threshold
+
+      // Populate object with element references
+      try {
+        this.statusBar = try_get(elements, "statusBar");
+        this.tabBar = try_get(elements, "tabBar");
+        this.tabButtons = try_get(elements, "tabButtons");
+        this.stickyTop = try_get(elements, "stickyTop");
+        this.chart = try_get(elements, "chart");
+        this.chartDownload = try_get(elements, "chartDownload");
+        const se = try_get(elements, "controlStatusElements");
+        const pe = try_get(se, "probe");
+
+        const powerToggle = try_get(se, "powerToggle");
+        const grillTempStatus = try_get(se, "grillTempStatus");
+        const grillTempControl = try_get(se, "grillTempControl");
+        const timerStatus = try_get(se, "timerStatus");
+        const timerControl = try_get(se, "timerControl");
+        const fanStatus = try_get(se, "fanStatus");
+
+        this.controlStatusControls = {
+          power: {
+            input: first(powerToggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(powerToggle, "toggle-label"),
+          },
+          lid: {
+            statusValue: first(try_get(se, "lidStatus"), "card-value"),
+            statusUnit: null,
+          },
+          grillTemp: {
+            statusValue: first(grillTempStatus, "card-value"),
+            statusUnit: first(grillTempStatus, "card-unit"),
+            controlInput: first(grillTempControl, "card-value"),
+            controlUnit: first(grillTempControl, "card-unit"),
+            controlApply: first(grillTempControl, "apply-btn"),
+            controlDisable: first(grillTempControl, "disable-btn"),
+            controlModifiedTime: null,
+          },
+          timer: {
+            statusValue: first(timerStatus, "card-value"),
+            statusUnit: null,
+            controlInputHour: timerControl.getElementsByClassName("card-value")[0],
+            controlInputMinute: timerControl.getElementsByClassName("card-value")[1],
+            controlUnit: null,
+            controlApply: first(timerControl, "apply-btn"),
+            controlDisable: first(timerControl, "disable-btn"),
+            controlModifiedTime: null,
+          },
+          probes: pe.map((p) => ({
+            alarmTemp: null,
+            statusValue: first(p.status, "card-value"),
+            statusUnit: first(p.status, "card-unit"),
+            controlInput: first(p.control, "card-value"),
+            controlUnit: first(p.control, "card-unit"),
+            controlApply: first(p.control, "apply-btn"),
+            controlDisable: first(p.control, "disable-btn"),
+            controlModifiedTime: null,
+          })),
+          fan: {
+            statusValue: first(fanStatus, "card-value"),
+            statusUnit: first(fanStatus, "card-unit"),
+          }
+        };
+
+        this.configControls = try_get(elements, "configElements");
+        let lidSwitchToggle = try_get(this.configControls, "lidSwitch");
+        this.configControls.lidSwitch = {
+          input: first(lidSwitchToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(lidSwitchToggle, "toggle-label"),
+        };
+        let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        this.configControls.tempUnit = {
+          input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(tempUnitToggle, "toggle-label"),
+        };
+        let wifiModeToggle = try_get(this.configControls.wifi, "mode");
+        this.configControls.wifi.mode = {
+          input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(wifiModeToggle, "toggle-label"),
+        };
+
+        this.spinnerButtons = try_get(elements, "spinnerButtons");
+        this.tempUnitLabels = try_get(elements, "tempUnitLabels");
+      } catch (error) {
+        console.error("Initialization Error:", error);
+        return;
+      }
+
+      // Create time cart
+      this.plot = new TimeChart(chart, {
+        yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
+        yRight: { min: -5, max: 105 },
+        xMinSpan:       10 * 60 * 1000, // 10 minutes
+        padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
+        maxSamples:     10000,
+
+        font:           "0.7rem sans-serif",  // any CSS font string (family required)
+        background:     "#161b22",         // area outside the plot axes
+        plotBackground: "#161b22",         // area inside the plot axes
+        gridColor:      "#30363d",
+        axisColor:      "#8b949e",
+        emptyMessage:   "Loading…",  // shown until the history endpoint responds
+        series: {
+           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
+           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right' },
+           "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left'  },
+           "Probe 1 Target Temperature":  { color: '#3498db', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Probe 2 Temperature":         { color: '#2ecc71', dash: [],     yAxis: 'left'  },
+           "Probe 2 Target Temperature":  { color: '#2ecc71', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Probe 3 Temperature":         { color: '#f39c12', dash: [],     yAxis: 'left'  },
+           "Probe 3 Target Temperature":  { color: '#f39c12', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Probe 4 Temperature":         { color: '#1abc9c', dash: [],     yAxis: 'left'  },
+           "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
+        }
+      });
+      this.chartDownload.addEventListener("click", () => this.downloadChartData());
+
+      this.showStatus("Initializing FreeFall 800...");
+
+      // Set up handlers for scroll/shrinking of the UI
+      window.addEventListener("scroll", () => {
+        this.updateChartCardShrink();
+        this.updateTabSelection();
+      }, { passive: true });
+      window.addEventListener("resize", () => {
+        this.chartCardShinkDistance = getChartCardShrinkAmount();
+        this.updateChartCardShrink();
+        this.updateTabSelection();
+      });
+
+      this.stickyResizeObserver = new ResizeObserver(() => {
+        document.documentElement.style.setProperty(
+          '--sticky-height', `${this.stickyTop.offsetHeight}px`);
+      });
+      this.stickyResizeObserver.observe(this.stickyTop);
+
+      // Initial update of scroll position
+      this.chartCardShinkDistance = getChartCardShrinkAmount();
+      this.updateChartCardShrink();
+      this.updateTabSelection();
+
+      // Initialize spinner buttons
+      this.spinnerButtons.forEach(button => {
+        const target = document.getElementById(button.dataset.target);
+        let zeroPad = target.classList.contains("zero-pad");
+        button.addEventListener("click", () => {
+          if (button.textContent === "+") {
+            target.stepUp();
+          } else {
+            target.stepDown();
+          }
+          if (zeroPad) {
+            target.value = Number(target.value).toString().padStart(2, '0');
+          }
+          target.dispatchEvent(new Event('change'));
+        });
+
+        if (zeroPad) {
+          target.addEventListener("input", () => {
+            target.value = Number(target.value).toString().padStart(2, '0');
+          });
+        }
+      });
+
+      // Register input modified listeners
+      for (const e of ['input', 'change']) {
+        this.controlStatusControls.grillTemp.controlInput.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.grillTemp));
+        this.controlStatusControls.timer.controlInputHour.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
+        this.controlStatusControls.timer.controlInputMinute.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
+        this.controlStatusControls.probes.forEach((probe) => probe.controlInput.addEventListener(e, () => inputModifiedListener(probe)));
+      }
+
+      // Register control button handlers
+      this.controlStatusControls.power.input.addEventListener('change', (e) => this.applyPowerState(e.target.checked));
+      this.controlStatusControls.grillTemp.controlDisable.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, true));
+      this.controlStatusControls.grillTemp.controlApply.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
+      addOnEnterListener(this.controlStatusControls.grillTemp.controlInput, () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
+      this.controlStatusControls.timer.controlDisable.addEventListener('click', () => this.applyTimerControl(this.controlStatusControls.timer, true));
+      this.controlStatusControls.timer.controlApply.addEventListener('click', () => this.applyTimerControl(this.controlStatusControls.timer, false));
+      addOnEnterListener(this.controlStatusControls.timer.controlInputHour, () => this.applyTimerControl(this.controlStatusControls.timer, false));
+      addOnEnterListener(this.controlStatusControls.timer.controlInputMinute, () => this.applyTimerControl(this.controlStatusControls.timer, false));
+      this.controlStatusControls.probes.forEach((probe, index) => {
+        probe.controlDisable.addEventListener('click', () => this.applyProbeTempControl(probe, index, true));
+        probe.controlApply.addEventListener('click', () => this.applyProbeTempControl(probe, index, false));
+        addOnEnterListener(probe.controlInput, () => this.applyProbeTempControl(probe, index, false));
+      })
+
+      // Register config button handlers
+      this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
+      this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
+      this.configControls.reboot.addEventListener('click', () => {
+        this.api.reboot().then(() => {
+          this.showStatus("Reboot command sent");
+        }).catch(error => {
+          this.showStatus(`Error sending reboot command: ${error.message}`, "error");
+        });
+      });
+      this.configControls.firmwareUpload.addEventListener('click', () => this.uploadFirmware());
+      this.configControls.save.addEventListener('click', () => this.saveConfig());
+    }
+
+    async start() {
+      // Start UI updates
+      await this.updateConfig();
+      this.lastUpdateTime = new Date(0);
+      await this.updateControlStatus();
+      setInterval(() => this.updateControlStatus(), this.update_period * 1000);
+    }
+
+    // Status bar helper method
+    showStatus(message, type = "success") {
+      console.log(`[${type}] ${message}`);
+      this.statusBar.textContent = message;
+      this.statusBar.className = `status-bar ${type}`;
+      this.statusBar.classList.remove("hidden");
+      if (type === 'success') {
+        setTimeout(() => { this.statusBar.className = 'status-bar hidden'; }, 3000);
+      }
+    }
+
+    // Scroll update handlers
+    updateChartCardShrink() {
+      const past = -this.stickyTop.previousElementSibling.getBoundingClientRect().bottom;
+      const p = Math.min(Math.max(past / this.chartCardShinkDistance, 0), 1);
+      this.plot.setShowLegend(p < 0.6);
+      document.documentElement.style.setProperty('--chart-card-shrink-pct', p);
+    }
+
+    updateTabSelection() {
+      const tabBottom = this.tabBar.getBoundingClientRect().bottom + 1;
+      let foundActive = false;
+      this.tabButtons.forEach((button, i) => {
+        const section = document.getElementById(button.dataset.target);
+        if (section.getBoundingClientRect().bottom <= tabBottom) {
+          button.classList.remove("active");
+        } else if (!foundActive) {
+          button.classList.add("active");
+          foundActive = true;
+        } else {
+          button.classList.remove("active");
+        }
+      });
+    }
+
+    buildSample(time, status, control) {
+      const t = (v) => this.tempCtoConfigUnit(v);
+      const sample = {
+        "time": time,
+        "Grill Temperature": t(status.current_temp_c),
+        "Grill Set Temperature": t(control.set_temp_c),
+        "Fan Speed": status.fan_speed_pct,
+      };
+      for (let i = 0; i < control.probe_set_temp_c.length; i++) {
+        sample[`Probe ${i + 1} Temperature`] = t(status.probe_temp_c[i]);
+        sample[`Probe ${i + 1} Target Temperature`] = t(control.probe_set_temp_c[i]);
+      }
+      return sample;
+    }
+
+    // Periodic update task
+    async updateControlStatus() {
+      const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+      const controlData = await this.api.getControl().then(controlData => {
+        try {
+          this.updateTempUnitLabels();
+          this.updateTempControl(this.controlStatusControls.grillTemp, controlData.set_temp_c);
+          this.updateTimerControl(this.controlStatusControls.timer, controlData.timer_duration_s);
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, controlData.probe_set_temp_c[index]));
+        } catch (error) {
+          this.showStatus(`Error updating controls: ${error.message}`, "error");
+        }
+        return controlData;
+      }).catch(error => {
+        this.showStatus(`Error fetching controls: ${error.message}`, "error");
+      });
+
+      const statusData = await this.api.getStatus().then(statusData => {
+        try {
+          this.updateTempUnitLabels();
+          this.setPowerState(statusData.power_on);
+          this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
+          this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
+          this.controlStatusControls.fan.statusValue.textContent = statusData.fan_speed_pct.toFixed(0);
+          this.updateLidStatus(this.controlStatusControls.lid, statusData.lid_open);
+        } catch (error) {
+          this.showStatus(`Error updating status: ${error.message}`, "error");
+        }
+        return statusData;
+      }).catch(error => {
+        this.showStatus(`Error fetching status: ${error.message}`, "error");
+      });
+
+      this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
+      this.lastUpdateTime = Date.now();
+
+      if (refresh_history) {
+        const snapshotTime = Date.now();
+        this.api.getHistory().then(historyData => {
+          try {
+            if (historyData.length > 0) {
+              this.plot.clear();
+            }
+
+            // /api/history is returned newest-first; reverse so addSample receives
+            // them in chronological order.
+            for (const sample of historyData.reverse()) {
+              const sampleTime = snapshotTime - sample.age * 1000;
+              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
+            }
+          } catch (error) {
+            this.showStatus(`Error updating history: ${error.message}`, "error");
+          }
+        }).catch(error => {
+          this.showStatus(`Error fetching history: ${error.message}`, "error");
+        });
+      }
+    }
+
+    setPowerState(on) {
+      this.controlStatusControls.power.input.checked = on;
+      this.controlStatusControls.power.label.textContent = on ? "ON" : "OFF";
+      this.controlStatusControls.power.label.classList.toggle("alarm", !on);
+    }
+
+    applyPowerState(on) {
+      this.setPowerState(on);
+      this.api.setControl({'power_on': on}).then(() => {
+        this.showStatus(`Power state set`);
+      }).catch(error => {
+        this.showStatus(`Error setting power state: ${error.message}`, "error");
+      });
+    }
+
+    tempCtoConfigUnit(temp_c) {
+      if (temp_c === null || temp_c === undefined) {
+        return null;
+      } else if (this.tempUnit === 'C') {
+        return temp_c;
+      } else if (this.tempUnit === 'F') {
+        return ((temp_c * 9) / 5) + 32;
+      } else {
+        return null;
+      }
+    }
+
+    formatTemp(temp) {
+      if (temp === null || temp === undefined) {
+        return '--';
+      } else {
+        return this.tempCtoConfigUnit(temp).toFixed(1);
+      }
+    }
+
+    updateTempStatus(control, temp) {
+      control.statusValue.textContent = this.formatTemp(temp);
+      control.statusValue.classList.toggle(
+        "alarm",
+        (temp !== null) && (control.alarmTemp !== undefined) && (control.alarmTemp !== null) && (temp >= control.alarmTemp));
+    }
+
+    updateTempControl(control, temp) {
+      // Only update the input if it's not in a modified state
+      if ((control.controlModifiedTime === null) ||
+          ((Date.now() - control.controlModifiedTime) > this.inputTimeout)) {
+        control.controlInput.value = this.formatTemp(temp);
+        control.controlInput.classList.toggle("modified", false);
+        control.controlModifiedTime = null;
+      }
+
+      // Always update alarm temp
+      if (control.alarmTemp !== undefined) {
+        control.alarmTemp = temp;
+      }
+    }
+
+    applyGrillTempControl(control, disable) {
+      let value = null
+      if (!disable && (control.controlInput.value !== null) && (control.controlInput.value.toString().trim() !== '')) {
+        value = Number(control.controlInput.value.toString().trim())
+        if (!Number.isFinite(value)) {
+          value = null;
+        } else if (this.tempUnit === 'F') {
+          value = ((value - 32) * 5) / 9;
+        }
+      }
+
+      this.api.setControl({'set_temp_c': value}).then(() => {
+        control.controlInput.classList.toggle("modified", false);
+        control.controlModifiedTime = null;
+        this.updateTempControl(control, value);
+        this.showStatus(`Grill temperature set`);
+      }).catch(error => {
+        this.showStatus(`Error setting grill temperature: ${error.message}`, "error");
+      });
+    }
+
+    applyProbeTempControl(control, probe_idx, disable) {
+      let value = null
+      if (!disable && (control.controlInput.value !== null) && (control.controlInput.value.toString().trim() !== '')) {
+        value = Number(control.controlInput.value.toString().trim())
+        if (!Number.isFinite(value)) {
+          value = null;
+        } else if (this.tempUnit === 'F') {
+          value = ((value - 32) * 5) / 9;
+        }
+      }
+
+      this.api.setControl({'probe_set_temp_c': { [probe_idx]: value} }).then(() => {
+        control.controlInput.classList.toggle("modified", false);
+        control.controlModifiedTime = null;
+        this.updateTempControl(control, value);
+        this.showStatus(`Probe temperature set`);
+      }).catch(error => {
+        this.showStatus(`Error setting probe temperature: ${error.message}`, "error");
+      });
+    }
+
+    updateTimerStatus(control, time) {
+      let time_str = '';
+      if (time === null || time === undefined) {
+        time_str = '--:--:--';
+      } else {
+        const hours = Math.floor(time / 3600);
+        const minutes = Math.floor((time % 3600) / 60);
+        const seconds = Math.floor(time % 60);
+        time_str = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+      }
+      control.statusValue.textContent = time_str;
+      control.statusValue.classList.toggle("alarm", (time !== null) && (time == 0));
+    }
+
+    updateTimerControl(control, time) {
+      if ((control.controlModifiedTime === null) ||
+          ((Date.now() - control.controlModifiedTime) > this.inputTimeout)) {
+        // Only update the input if it's not in a modified state
+        if (time === null || time === undefined) {
+          control.controlInputHour.value = "";
+          control.controlInputMinute.value = "";
+        } else {
+          control.controlInputHour.value = Math.floor(time / 3600).toString().padStart(2, '0');
+          control.controlInputMinute.value = Math.floor((time % 3600) / 60).toString().padStart(2, '0');
+        }
+        control.controlInputHour.classList.toggle("modified", false);
+        control.controlInputMinute.classList.toggle("modified", false);
+        control.controlModifiedTime = null;
+      }
+    }
+
+    applyTimerControl(control, disable) {
+      let value = null
+      if (!disable) {
+        let hours = ((control.controlInputHour.value === null) || (control.controlInputHour.value.toString().trim() === '')) ? 0 : Number(control.controlInputHour.value.toString().trim());
+        let minutes = ((control.controlInputMinute.value === null) || (control.controlInputMinute.value.toString().trim() === '')) ? 0 : Number(control.controlInputMinute.value.toString().trim());
+        if (!((hours === 0) && (minutes == 0)) && Number.isFinite(hours) && Number.isFinite(minutes)) {
+          value = ((hours * 60) + minutes) * 60;
+        }
+      }
+
+      this.api.setControl({'timer_duration_s': value}).then(() => {
+        control.controlInputHour.classList.toggle("modified", false);
+        control.controlInputMinute.classList.toggle("modified", false);
+        control.controlModifiedTime = null;
+        this.updateTimerControl(control, value);
+        this.showStatus(`Timer set`);
+      }).catch(error => {
+        this.showStatus(`Error setting timer: ${error.message}`, "error");
+      });
+    }
+
+    updateLidStatus(control, state) {
+      control.statusValue.textContent = state ? "Open" : "Closed";
+      control.statusValue.classList.toggle("alarm", state);
+    }
+
+    updateConfigToggleLabel(control, labelFalse, labelTrue) {
+      control.label.textContent = control.input.checked ? labelTrue : labelFalse;
+    }
+    updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
+    updateWifiModeToggleLabel() {
+      this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
+      this.configControls.wifi.ssid.disabled = !this.configControls.wifi.mode.input.checked;
+      this.configControls.wifi.password.disabled = !this.configControls.wifi.mode.input.checked;
+      this.configControls.wifi.passwordVisibility.disabled = !this.configControls.wifi.mode.input.checked;
+    }
+
+    updateTempUnitLabels() {
+      this.tempUnitLabels.forEach(label => {
+        label.textContent = `°${this.tempUnit}`;
+      });
+    }
+
+    async updateConfig() {
+      await this.api.getConfig().then(configData => {
+        try {
+          this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
+          this.updateLidSwitchToggleLabel();
+          this.configControls.tempUnit.input.checked = configData.temp_unit_f;
+          this.updateTempUnitToggleLabel();
+          this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
+          this.updateTempUnitLabels();
+          if ((configData.wifi_config != null) && (configData.wifi_config !== undefined)) {
+            this.configControls.wifi.mode.input.checked = true; // Default to Station mode
+            this.updateWifiModeToggleLabel();
+            this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
+            this.configControls.wifi.password.value = configData.wifi_config.password;
+          }
+          this.configControls.build.version.textContent = configData.version;
+          this.configControls.build.commit.textContent = configData.build_sha;
+          this.configControls.build.branch.textContent = configData.build_branch;
+          this.configControls.build.time.textContent = configData.build_time;
+          this.configControls.pid.proportional.value = configData.gain_p.toFixed(1);
+          this.configControls.pid.integral.value = configData.gain_i.toFixed(1);
+          this.configControls.pid.derivative.value = configData.gain_d.toFixed(1);
+          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(1);
+          this.configControls.tcCal.scale.value = configData.thermocouple_cal.scale;
+          this.configControls.tcCal.offset.value = configData.thermocouple_cal.offset;
+          this.configControls.ntcCal.board.t0.value = configData.board_ntc_cal.t0_c;
+          this.configControls.ntcCal.board.r0.value = configData.board_ntc_cal.r0_ohm;
+          this.configControls.ntcCal.board.beta.value = configData.board_ntc_cal.beta;
+          for (const idx of [0, 1, 2, 3]) {
+            this.configControls.ntcCal[`probe${idx}`].t0.value = configData.probe_cal[idx].t0_c;
+            this.configControls.ntcCal[`probe${idx}`].r0.value = configData.probe_cal[idx].r0_ohm;
+            this.configControls.ntcCal[`probe${idx}`].beta.value = configData.probe_cal[idx].beta;
+          }
+        } catch (error) {
+          this.showStatus(`Error updating config: ${error.message}`, "error");
+        }
+        return configData;
+      }).catch(error => {
+        this.showStatus(`Error fetching config: ${error.message}`, "error");
+      });
+    }
+
+    async saveConfig() {
+      const newConfigData = {
+        lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        temp_unit_f: this.configControls.tempUnit.input.checked,
+        wifi_config: this.configControls.wifi.mode.input.checked ? {
+          ssid: this.configControls.wifi.ssid.value,
+          password: this.configControls.wifi.password.value
+        } : null,
+        gain_p: Number(this.configControls.pid.proportional.value),
+        gain_i: Number(this.configControls.pid.integral.value),
+        gain_d: Number(this.configControls.pid.derivative.value),
+        integral_limit: Number(this.configControls.pid.integralLimit.value),
+        thermocouple_cal: {
+          scale: Number(this.configControls.tcCal.scale.value),
+          offset: Number(this.configControls.tcCal.offset.value)
+        },
+        board_ntc_cal: {
+          t0_c: Number(this.configControls.ntcCal.board.t0.value),
+          r0_ohm: Number(this.configControls.ntcCal.board.r0.value),
+          beta: Number(this.configControls.ntcCal.board.beta.value)
+        },
+        probe_cal: [0, 1, 2, 3].map(idx => ({
+          t0_c: Number(this.configControls.ntcCal[`probe${idx}`].t0.value),
+          r0_ohm: Number(this.configControls.ntcCal[`probe${idx}`].r0.value),
+          beta: Number(this.configControls.ntcCal[`probe${idx}`].beta.value)
+        }))
+      };
+      await this.api.setConfig(newConfigData).then(() => {
+        this.tempUnit = newConfigData.temp_unit_f ? 'F' : 'C';
+        this.showStatus("Configuration saved successfully");
+        this.plot.clear();
+        this.lastUpdateTime = new Date(0);
+      }).catch(error => {
+        this.showStatus(`Error saving config: ${error.message}`, "error");
+      });
+    }
+
+
+    async uploadFirmware() {
+      const file = this.configControls.firmwareFile.files && this.configControls.firmwareFile.files[0];
+      if (!file) { this.showStatus("Select a firmware .bin file first.", "error"); return; }
+
+      this.configControls.firmwareFile.disabled = true;
+      this.configControls.firmwareUpload.disabled = true;
+      this.configControls.firmwareUpload.textContent = "Uploading 0%";
+
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', `${this.apiUri}/ota`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) {
+              this.configControls.firmwareUpload.textContent = `Uploading ${Math.round((e.loaded / e.total) * 100)}%`;
+            }
+          };
+          xhr.upload.onload = () => { this.configControls.firmwareUpload.textContent = "Verifying..."; };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+            // The device replies with a short text/plain (or no) body; surface that,
+            // but not HTML error pages from a proxy / static dev server / wrong host.
+            const ct = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
+            const body = (xhr.responseText || '').trim();
+            const detail = body && (ct === '' || ct.startsWith('text/plain')) ? `: ${body}` : '';
+            reject(new Error(`HTTP ${xhr.status}${detail}`));
+          };
+          xhr.onerror = () => reject(new Error("connection lost during upload"));
+          xhr.send(file);
+        });
+
+        this.configControls.firmwareUpload.textContent = "Rebooting...";
+        this.showStatus("Firmware updated. Device is rebooting; this page will reload shortly.", "success");
+        setTimeout(() => window.location.reload(), 20000);
+      } catch (e) {
+        this.configControls.firmwareUpload.textContent = "Upload";
+        this.showStatus('Firmware update failed: ' + e.message, "error");
+        this.configControls.firmwareUpload.disabled = false;
+        this.configControls.firmwareFile.disabled = false;
+      }
+    }
+
+    downloadChartData() {
+      const samples = this.plot.getSamples();
+      if (!samples.length) {
+        this.showStatus('No chart data to download yet.', 'error');
+        return;
+      }
+      const series = this.plot.getSeriesNames();
+
+      // Quote a CSV field only when it contains a comma, quote, or newline.
+      const escape = (v) => {
+        const s = String(v);
+        return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+
+      // All temperature series are plotted in °F; fan speed is a percentage.
+      const unitFor = (name) => name === 'Fan Speed' ? ' (%)' : ` (°${this.tempUnit})`;
+      const rows = [['Time', ...series.map(n => n + unitFor(n))].map(escape).join(',')];
+      for (const sample of samples) {
+        const cells = [new Date(sample.time).toISOString()];
+        for (const name of series) {
+          const v = sample[name];
+          cells.push(v == null ? '' : v);
+        }
+        rows.push(cells.map(escape).join(','));
+      }
+
+      const blob = new Blob([rows.join('\r\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `freefall800-${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return FreeFallApp;
+});

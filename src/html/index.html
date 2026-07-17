@@ -5,882 +5,530 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Freefall 800</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" type="text/css" href="style.css"/>
   <script src="timechart.js"></script>
+  <script src="freefall_api.js"></script>
+  <script src="app.js"></script>
   <script>
-    let timePlot = null;
-    let statusData = null;
-    let controlData = null;
-    let configData = null;
-    let lastSampleTime = null;
-    const apiBase = '/api';
-    const INPUT_TIMEOUT_MS = 30000;
-    const HISTORY_REFRESH_GAP_MS = 60000;
-    const inputModificationTimes = {};
-
-    function markInputModified(inputId) {
-      inputModificationTimes[inputId] = Date.now();
-      const input = document.getElementById(inputId);
-      if (input) {
-        input.classList.add('modified');
-      }
-    }
-
-    function isInputRecentlyModified(inputId) {
-      const lastMod = inputModificationTimes[inputId];
-      return lastMod ? (Date.now() - lastMod) < INPUT_TIMEOUT_MS : false;
-    }
-
-    function clearInputModified(inputId) {
-      delete inputModificationTimes[inputId];
-      const input = document.getElementById(inputId);
-      if (input) {
-        input.classList.remove('modified');
-      }
-    }
-
-    function formatTemp(temp, unit) {
-      if (temp === null || temp === undefined) return '--';
-      return unit === 'C' ? temp.toFixed(1) : unit === 'F' ? (((temp * 9) / 5) + 32).toFixed(1) : 'N/A';
-    }
-
-    function formatTimer(duration_s) {
-      if (duration_s === null || duration_s === undefined) return '--:--:--';
-      const hours = Math.floor(duration_s / 3600);
-      const minutes = Math.floor((duration_s % 3600) / 60);
-      const seconds = Math.floor(duration_s % 60);
-      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }
-
-    function parseNumberOr(value, defaultValue = null) {
-      if (value === null || value === undefined) return defaultValue;
-      const trimmed = String(value).trim();
-      if (trimmed === '') return defaultValue;
-      const parsed = Number(trimmed);
-      return Number.isFinite(parsed) ? parsed : defaultValue;
-    }
-
-    function fahrenheitToCelsius(value) {
-      return ((value - 32) * 5) / 9;
-    }
-
-    function updateUnmodifiedInput(id, value) {
-      if (!isInputRecentlyModified(id)) {
-        document.getElementById(id).value = value;
-        document.getElementById(id).classList.remove('modified');
-      }
-    }
-
-    function updateControlInputs() {
-      if (!controlData) return;
-      document.getElementById('powerToggle').checked = !!statusData?.power_on;
-
-      const setTempTarget = controlData.set_temp_c != null && Number.isFinite(controlData.set_temp_c) ? formatTemp(controlData.set_temp_c, 'F') : '';
-      updateUnmodifiedInput('setTempInput', setTempTarget);
-
-      const totalMinutes = controlData.timer_duration_s != null && Number.isFinite(controlData.timer_duration_s) ? Math.round(controlData.timer_duration_s / 60) : null;
-      updateUnmodifiedInput('timerHours', totalMinutes !== null ? Math.floor(totalMinutes / 60) : '');
-      updateUnmodifiedInput('timerMinutes', totalMinutes !== null ? String(totalMinutes % 60).padStart(2, '0') : '');
-
-      for (let i = 0; i < 4; i++) {
-        const probeValue = controlData.probe_set_temp_c[i];
-        const probeTarget = probeValue != null && Number.isFinite(probeValue) ? formatTemp(probeValue, 'F') : '';
-        updateUnmodifiedInput(`probe${i}Input`, probeTarget);
-      }
-    }
-
-    async function refreshHistoryFromServer() {
-      try {
-        timePlot.setEmptyMessage('Loading…');
-        const samples = await fetch(`${apiBase}/history`).then(r => r.json());
-        // Approximate server snapshot time as "now"; per-sample wall clock = snapshot - age.
-        const snapshotTime = Date.now();
-
-        timePlot.clear();
-
-        // /api/history is returned newest-first; reverse so addSample receives
-        // them in chronological order.
-        for (const sample of samples.reverse()) {
-          const sampleTime = snapshotTime - sample.age * 1000;
-          timePlot.addSample({
-            "time": sampleTime,
-            "Grill Temperature": sample.current_temp_c == null ? null : sample.current_temp_c * 9 / 5 + 32,
-            "Grill Set Temperature": sample.set_temp_c == null ? null : sample.set_temp_c * 9 / 5 + 32,
-            "Probe 1 Temperature": sample.probe_temp_c[0] == null ? null : sample.probe_temp_c[0] * 9 / 5 + 32,
-            "Probe 1 Target Temperature": sample.probe_set_temp_c[0] == null ? null : sample.probe_set_temp_c[0] * 9 / 5 + 32,
-            "Probe 2 Temperature": sample.probe_temp_c[1] == null ? null : sample.probe_temp_c[1] * 9 / 5 + 32,
-            "Probe 2 Target Temperature": sample.probe_set_temp_c[1] == null ? null : sample.probe_set_temp_c[1] * 9 / 5 + 32,
-            "Probe 3 Temperature": sample.probe_temp_c[2] == null ? null : sample.probe_temp_c[2] * 9 / 5 + 32,
-            "Probe 3 Target Temperature": sample.probe_set_temp_c[2] == null ? null : sample.probe_set_temp_c[2] * 9 / 5 + 32,
-            "Probe 4 Temperature": sample.probe_temp_c[3] == null ? null : sample.probe_temp_c[3] * 9 / 5 + 32,
-            "Probe 4 Target Temperature": sample.probe_set_temp_c[3] == null ? null : sample.probe_set_temp_c[3] * 9 / 5 + 32,
-            "Fan Speed": sample.fan_speed_pct
-          });
-        }
-      } catch (e) {
-        console.error('Failed to fetch history:', e);
-      } finally {
-        timePlot.setEmptyMessage('No data');
-      }
-    }
-
-    async function updateState() {
-      try {
-        statusData = await fetch(`${apiBase}/status`).then(r => r.json());
-        controlData = await fetch(`${apiBase}/control`).then(r => r.json());
-
-        document.getElementById('powerState').textContent = statusData.power_on ? 'ON' : 'OFF';
-        document.getElementById('powerState').classList.toggle('alarm', !statusData.power_on);
-        document.getElementById('powerToggle').checked = !!statusData.power_on;
-
-        document.getElementById('lid').textContent = statusData.lid_open ? 'Open' : 'Closed';
-        document.getElementById('lid').classList.toggle('alarm', statusData.lid_open);
-
-        document.getElementById('temp').textContent = formatTemp(statusData.current_temp_c, 'F');
-        document.getElementById('timer').textContent = formatTimer(statusData.timer_remaining_s);
-        document.getElementById('timer').classList.toggle('alarm', statusData.timer_remaining_s == 0);
-        document.getElementById('fan').textContent = statusData.fan_speed_pct;
-        for (let i = 0; i < 4; i++) {
-          document.getElementById(`probe${i}`).textContent = formatTemp(statusData.probe_temp_c[i], 'F');
-          document.getElementById(`probe${i}`).classList.toggle('alarm', statusData.probe_temp_c[i] !== null && controlData.probe_set_temp_c[i] !== null && statusData.probe_temp_c[i] >= controlData.probe_set_temp_c[i]);
-        }
-        updateControlInputs();
-
-        // If this is the first successful sample, or we've gone >1 minute
-        // without one (e.g. transient network drop), repopulate the chart from
-        // the device's full history buffer before appending the current point.
-        const now = Date.now();
-        if (lastSampleTime === null || now - lastSampleTime > HISTORY_REFRESH_GAP_MS) {
-          await refreshHistoryFromServer();
-        }
-        lastSampleTime = now;
-
-        timePlot.addSample({
-          "time": now,
-          "Grill Temperature": statusData.current_temp_c == null ? null : statusData.current_temp_c * 9 / 5 + 32,
-          "Grill Set Temperature": controlData.set_temp_c == null ? null : controlData.set_temp_c * 9 / 5 + 32,
-          "Probe 1 Temperature": statusData.probe_temp_c[0] == null ? null : statusData.probe_temp_c[0] * 9 / 5 + 32,
-          "Probe 1 Target Temperature": controlData.probe_set_temp_c[0] == null ? null : controlData.probe_set_temp_c[0] * 9 / 5 + 32,
-          "Probe 2 Temperature": statusData.probe_temp_c[1] == null ? null : statusData.probe_temp_c[1] * 9 / 5 + 32,
-          "Probe 2 Target Temperature": controlData.probe_set_temp_c[1] == null ? null : controlData.probe_set_temp_c[1] * 9 / 5 + 32,
-          "Probe 3 Temperature": statusData.probe_temp_c[2] == null ? null : statusData.probe_temp_c[2] * 9 / 5 + 32,
-          "Probe 3 Target Temperature": controlData.probe_set_temp_c[2] == null ? null : controlData.probe_set_temp_c[2] * 9 / 5 + 32,
-          "Probe 4 Temperature": statusData.probe_temp_c[3] == null ? null : statusData.probe_temp_c[3] * 9 / 5 + 32,
-          "Probe 4 Target Temperature": controlData.probe_set_temp_c[3] == null ? null : controlData.probe_set_temp_c[3] * 9 / 5 + 32,
-          "Fan Speed": statusData.fan_speed_pct
-        });
-      } catch (e) {
-        console.error('Failed to fetch status:', e);
-      }
-    }
-
-    async function applySetTemp() {
-      const value = parseNumberOr(document.getElementById('setTempInput').value);
-      if (value === null) return showGlobalStatus('Invalid value.', 'error');
-      clearInputModified('setTempInput');
-      await sendControlUpdate({ set_temp_c: fahrenheitToCelsius(value) });
-    }
-
-    async function disableSetTemp() {
-      clearInputModified('setTempInput');
-      await sendControlUpdate({ set_temp_c: null });
-    }
-
-    async function togglePower() {
-      await sendControlUpdate({ power_on: document.getElementById('powerToggle').checked });
-    }
-
-    function stepTimerMinutes(delta) {
-      const input = document.getElementById('timerMinutes');
-      const val = parseInt(input.value) || 0;
-      const newVal = Math.max(0, Math.min(59, val + delta));
-      input.value = String(newVal).padStart(2, '0');
-      markInputModified('timerMinutes');
-    }
-
-    async function applyTimer() {
-      const hours = parseNumberOr(document.getElementById('timerHours').value) || 0;
-      const minutes = parseNumberOr(document.getElementById('timerMinutes').value) || 0;
-      if (hours < 0 || minutes < 0 || minutes >= 60) {
-        return showGlobalStatus('Invalid time. Hours and minutes must be non-negative, minutes < 60.', 'error');
-      }
-      const totalMinutes = hours * 60 + minutes;
-      if (totalMinutes === 0) return showGlobalStatus('Timer must be at least 1 minute.', 'error');
-      clearInputModified('timerHours');
-      clearInputModified('timerMinutes');
-      await sendControlUpdate({ timer_duration_s: totalMinutes * 60 });
-    }
-
-    async function disableTimer() {
-      clearInputModified('timerHours');
-      clearInputModified('timerMinutes');
-      await sendControlUpdate({ timer_duration_s: null });
-    }
-
-    async function applyProbe(index) {
-      const value = parseNumberOr(document.getElementById(`probe${index}Input`).value);
-      if (value === null) return showGlobalStatus('Invalid value.', 'error');
-      clearInputModified(`probe${index}Input`);
-      await sendControlUpdate({ probe_set_temp_c: { [index]: fahrenheitToCelsius(value) } });
-    }
-
-    async function disableProbe(index) {
-      clearInputModified(`probe${index}Input`);
-      await sendControlUpdate({ probe_set_temp_c: { [index]: null } });
-    }
-
-    async function sendControlUpdate(payload) {
-      try {
-        const response = await fetch(`${apiBase}/control`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (!response.ok) throw new Error(`Control update failed: ${response.status}`);
-        showGlobalStatus('Updated successfully.', 'success');
-        await updateState();
-      } catch (e) {
-        console.error('Failed to update control:', e);
-        showGlobalStatus('Update failed.', 'error');
-      }
-    }
-
-    function showGlobalStatus(message, type) {
-      const statusBar = document.getElementById('globalStatus');
-      statusBar.textContent = message;
-      statusBar.className = 'global-status-bar ' + type;
-      if (type === 'success') {
-        setTimeout(() => { statusBar.className = 'global-status-bar hidden'; }, 3000);
-      }
-    }
-
-    function setLidSwitchMode(checked) {
-      document.getElementById('configLidSwitchEnable').checked = checked;
-      document.getElementById('configLidSwitchEnableState').textContent = checked ? 'ON' : 'OFF';
-    }
-
-    function setWifiMode(checked) {
-      document.getElementById('configWiFiMode').checked = checked;
-      document.getElementById('configWiFiModeState').textContent = checked ? 'Station' : 'Access Point';
-      document.getElementById('configWiFiSSID').disabled = !checked;
-      document.getElementById('configWiFiPassword').disabled = !checked;
-      document.getElementById('configWiFiSSID').value = checked ? (configData.wifi_config?.ssid || "") : "";
-      document.getElementById('configWiFiPassword').value = checked ? (configData.wifi_config?.password || "") : "";
-    }
-
-    function togglePasswordVisibility() {
-      const input = document.getElementById('configWiFiPassword');
-      input.type = input.type === 'password' ? 'text' : 'password';
-    }
-
-    function readThermistorCal(prefix) {
-      return {
-        t0_c: parseNumberOr(document.getElementById('config' + prefix + 'T0').value, 0.0),
-        r0_ohm: parseNumberOr(document.getElementById('config' + prefix + 'R0').value, 0.0),
-        beta: parseNumberOr(document.getElementById('config' + prefix + 'Beta').value, 0.0),
-      };
-    }
-
-    function setThermistorCal(prefix, cal) {
-      document.getElementById('config' + prefix + 'T0').value = cal.t0_c;
-      document.getElementById('config' + prefix + 'R0').value = cal.r0_ohm;
-      document.getElementById('config' + prefix + 'Beta').value = cal.beta;
-    }
-
-    async function saveConfig() {
-      try {
-        const payload = {
-          gain_p: parseNumberOr(document.getElementById('configPIDGainP').value, 0.0),
-          gain_i: parseNumberOr(document.getElementById('configPIDGainI').value, 0.0),
-          gain_d: parseNumberOr(document.getElementById('configPIDGainD').value, 0.0),
-          integral_limit: parseNumberOr(document.getElementById('configPIDIntegralLimit').value, 0.0),
-          board_ntc_cal: readThermistorCal('Ntc'),
-          probe_cal: [0, 1, 2, 3].map(i => readThermistorCal('Probe' + i)),
-          thermocouple_cal: {
-            scale: parseNumberOr(document.getElementById('configTcScale').value, 0.0),
-            offset: parseNumberOr(document.getElementById('configTcOffset').value, 0.0),
+    app = null;
+    window.addEventListener('load', () => {
+      app = new FreeFallApp("http://grill.lan/api", 5, {
+        statusBar: document.getElementById("statusBar"),
+        tabBar: document.getElementById("tabBar"),
+        tabButtons: Array.from(document.getElementsByClassName("tab")),
+        stickyTop: document.getElementById("stickyTop"),
+        chart: document.getElementById("chart"),
+        chartDownload: document.getElementById("chartDownload"),
+        controlStatusElements: {
+          powerToggle: document.getElementById("PowerToggle"),
+          lidStatus: document.getElementById("lidStatus"),
+          grillTempStatus: document.getElementById("grillTempStatus"),
+          grillTempControl: document.getElementById("grillTempControl"),
+          timerStatus: document.getElementById("timerStatus"),
+          timerControl: document.getElementById("timerControl"),
+          probe: [
+            { status: document.getElementById("probe0Status"), control: document.getElementById("probe0Control") },
+            { status: document.getElementById("probe1Status"), control: document.getElementById("probe1Control") },
+            { status: document.getElementById("probe2Status"), control: document.getElementById("probe2Control") },
+            { status: document.getElementById("probe3Status"), control: document.getElementById("probe3Control") }
+          ],
+          fanStatus: document.getElementById("fanStatus"),
+        },
+        configElements: {
+          lidSwitch: document.getElementById("configLidSwitchToggle"),
+          tempUnit: document.getElementById("configTemperatureUnitToggle"),
+          wifi: {
+            mode: document.getElementById("configWiFiModeToggle"),
+            ssid: document.getElementById("configWifiSSIDInput"),
+            password: document.getElementById("configWifiPasswordInput"),
+            passwordVisibility: document.getElementById("configPasswordVisibilityButton")
           },
-          lid_switch_enable: document.getElementById('configLidSwitchEnable').checked
-        };
-
-        if (!document.getElementById('configWiFiMode').checked) {
-          payload.wifi_config = null;
-        } else if (document.getElementById('configWiFiSSID').value.trim() == '') {
-          throw new Error("Invalid WiFi SSID.");
-        } else if (document.getElementById('configWiFiPassword').value.trim() == '') {
-          throw new Error("Invalid WiFi Password.");
-        } else {
-          payload.wifi_config = {
-            ssid: document.getElementById('configWiFiSSID').value,
-            password: document.getElementById('configWiFiPassword').value
-          };
-        }
-
-        const response = await fetch(`${apiBase}/config`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (!response.ok) throw new Error(`${response.status}`);
-        showGlobalStatus('Config updated successfully.', 'success');
-        await updateConfig();
-      } catch (e) {
-        console.error('Failed to update config:', e);
-        showGlobalStatus('Update failed: ' + e.message, 'error');
-      }
-    }
-
-    function updateFirmwareFileName() {
-      const input = document.getElementById('firmwareFile');
-      const file = input.files && input.files[0];
-      const el = document.getElementById('firmwareFileName');
-      el.textContent = file ? file.name : 'No file chosen';
-      el.title = file ? file.name : '';
-    }
-
-    async function uploadFirmware() {
-      const input = document.getElementById('firmwareFile');
-      const file = input.files && input.files[0];
-      if (!file) { showGlobalStatus('Select a firmware .bin file first.', 'error'); return; }
-
-      const btn = document.getElementById('firmwareUploadBtn');
-      const progress = document.getElementById('firmwareProgress');
-      btn.disabled = true;
-      input.disabled = true;
-      progress.textContent = 'Uploading 0%';
-
-      try {
-        await new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.open('POST', `${apiBase}/ota`);
-          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-          xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) {
-              progress.textContent = `Uploading ${Math.round((e.loaded / e.total) * 100)}%`;
-            }
-          };
-          xhr.upload.onload = () => { progress.textContent = 'Verifying image…'; };
-          xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
-            // The device replies with a short text/plain (or no) body; surface that,
-            // but not HTML error pages from a proxy / static dev server / wrong host.
-            const ct = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
-            const body = (xhr.responseText || '').trim();
-            const detail = body && (ct === '' || ct.startsWith('text/plain')) ? `: ${body}` : '';
-            reject(new Error(`HTTP ${xhr.status}${detail}`));
-          };
-          xhr.onerror = () => reject(new Error('connection lost during upload'));
-          xhr.send(file);
-        });
-
-        progress.textContent = 'Update installed, device rebooting…';
-        showGlobalStatus('Firmware updated. Device is rebooting; this page will reload shortly.', 'success');
-        setTimeout(() => window.location.reload(), 20000);
-      } catch (e) {
-        progress.textContent = '';
-        showGlobalStatus('Firmware update failed: ' + e.message, 'error');
-        btn.disabled = false;
-        input.disabled = false;
-      }
-    }
-
-    async function rebootDevice() {
-      if (!confirm('Reboot the device?')) return;
-      const btn = document.getElementById('rebootBtn');
-      btn.disabled = true;
-      try {
-        const resp = await fetch(`${apiBase}/reboot`, { method: 'POST' });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        showGlobalStatus('Device is rebooting; this page will reload shortly.', 'success');
-        setTimeout(() => window.location.reload(), 10000);
-      } catch (e) {
-        showGlobalStatus('Reboot failed: ' + e.message, 'error');
-        btn.disabled = false;
-      }
-    }
-
-    async function updateConfig() {
-      try {
-        configData = await fetch(`${apiBase}/config`).then(r => r.json());
-        document.getElementById('configPIDGainP').value = configData.gain_p.toFixed(1);
-        document.getElementById('configPIDGainI').value = configData.gain_i.toFixed(1);
-        document.getElementById('configPIDGainD').value = configData.gain_d.toFixed(1);
-        document.getElementById('configPIDIntegralLimit').value = configData.integral_limit.toFixed(1);
-        setThermistorCal('Ntc', configData.board_ntc_cal);
-        configData.probe_cal.forEach((cal, i) => setThermistorCal('Probe' + i, cal));
-        document.getElementById('configTcScale').value = configData.thermocouple_cal.scale;
-        document.getElementById('configTcOffset').value = configData.thermocouple_cal.offset;
-        setLidSwitchMode(!!configData.lid_switch_enable);
-        setWifiMode(configData.wifi_config !== null && configData.wifi_config !== undefined);
-        document.getElementById('buildVersion').textContent = configData.version || '--';
-        document.getElementById('buildBranch').textContent = configData.build_branch || '--';
-        document.getElementById('buildSha').textContent = configData.build_sha || '--';
-        document.getElementById('buildTime').textContent = configData.build_time || '--';
-      } catch (e) {
-        showGlobalStatus('Failed to fetch config: ' + e, 'error');
-      }
-    }
-
-    async function init() {
-      timePlot = new TimeChart(document.getElementById('chart'), {
-        yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
-        yRight: { min: -5, max: 105 },
-        xMinSpan:       10 * 60 * 1000, // 10 minutes
-        padding:        { top: 5, right: 30, bottom: 30, left: 30  },  // optional
-        maxSamples:     10000,
-
-        font:           "0.7rem sans-serif",  // any CSS font string (family required)
-        background:     "#161b22",         // area outside the plot axes
-        plotBackground: "#161b22",         // area inside the plot axes
-        gridColor:      "#30363d",
-        axisColor:      "#8b949e",
-        emptyMessage:   "Loading…",  // shown until the history endpoint responds
-        series: {
-           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
-           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },
-           "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right' },
-           "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left'  },
-           "Probe 1 Target Temperature":  { color: '#3498db', dash: [6, 3], yAxis: 'left',  smooth: false },
-           "Probe 2 Temperature":         { color: '#2ecc71', dash: [],     yAxis: 'left'  },
-           "Probe 2 Target Temperature":  { color: '#2ecc71', dash: [6, 3], yAxis: 'left',  smooth: false },
-           "Probe 3 Temperature":         { color: '#f39c12', dash: [],     yAxis: 'left'  },
-           "Probe 3 Target Temperature":  { color: '#f39c12', dash: [6, 3], yAxis: 'left',  smooth: false },
-           "Probe 4 Temperature":         { color: '#1abc9c', dash: [],     yAxis: 'left'  },
-           "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
-        }
+          build: {
+            version: document.getElementById("configBuildVersionValue"),
+            branch: document.getElementById("configBuildBranchValue"),
+            commit: document.getElementById("configBuildCommitValue"),
+            time: document.getElementById("configBuildTimeValue")
+          },
+          reboot: document.getElementById("configRebootButton"),
+          firmwareFile: document.getElementById("configFirmwareFileInput"),
+          firmwareUpload: document.getElementById("configFirmwareUploadButton"),
+          pid: {
+            proportional: document.getElementById("configProportionalGainInput"),
+            integral: document.getElementById("configIntegralGainInput"),
+            derivative: document.getElementById("configDerivativeGainInput"),
+            integralLimit: document.getElementById("configIntegralLimitInput")
+          },
+          tcCal: {
+            scale: document.getElementById("configTcScaleInput"),
+            offset: document.getElementById("configTcOffsetInput")
+          },
+          ntcCal: Array("Board", "Probe0", "Probe1", "Probe2", "Probe3").reduce((obj, prefix) => {
+            obj[prefix.toLowerCase()] = {
+              t0: document.getElementById(`config${prefix}T0Input`),
+              r0: document.getElementById(`config${prefix}R0Input`),
+              beta: document.getElementById(`config${prefix}BetaInput`)
+            };
+            return obj;
+          }, {}),
+          save: document.getElementById("configSaveButton")
+        },
+        spinnerButtons: Array.from(document.querySelectorAll(".input-spinner button")),
+        tempUnitLabels: Array.from(document.querySelectorAll(".temp-unit"))
       });
-      timePlot.clear();
-      timePlot.resize();
-
-      await updateState();
-      await updateConfig();
-      setInterval(updateState, 5000);
-
-      const applyHandlers = {
-        setTempInput:  applySetTemp,
-        timerHours:    applyTimer,
-        timerMinutes:  applyTimer,
-        probe0Input:  () => applyProbe(0),
-        probe1Input:  () => applyProbe(1),
-        probe2Input:  () => applyProbe(2),
-        probe3Input:  () => applyProbe(3),
-      };
-      for (const [id, apply] of Object.entries(applyHandlers)) {
-        const input = document.getElementById(id);
-        if (input) {
-          input.addEventListener('input', () => markInputModified(id));
-          input.addEventListener('change', () => markInputModified(id));
-          input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              apply();
-            }
-          });
-        }
-      }
-    }
-    window.addEventListener('load', init);
+      app.start();
+    });
   </script>
-</head>
+ </head>
 <body>
   <header>
     <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
   </header>
 
-  <div class="grid chart-card">
-    <canvas id="chart"></canvas>
-  </div>
+  <section id="stickyTop" class="sticky-top">
+    <div class="card chart-card">
+      <canvas id="chart" class="chart"></canvas>
+      <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download Data</a>
+    </div>
+    <nav id="tabBar" class="tab-bar">
+      <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
+      <a href="#sectionControl" class="tab" data-target="sectionControl">Control</a>
+      <a href="#sectionConfig" class="tab" data-target="sectionConfig">Configuration</a>
+    </nav>
+  </section>
 
+  <section id="sectionStatus">
+    <header><h2>Status</h2></header>
 
-  <header><h2>Status</h2></header>
-  <div class="grid">
     <div class="card">
       <div class="card-label">&#128268;&#xFE0F; Power</div>
-      <div class="card-value">
-        <div class="toggle-switch">
-          <input type="checkbox" id="powerToggle" onclick="togglePower()">
-          <label for="powerToggle" class="toggle-slider"></label>
-        </div>
-        <span id="powerState" class="toggle-label">OFF</span>
+      <div id="PowerToggle" class="card-value-row alarm">
+        <div class="toggle-switch"><input type="checkbox" id="powerInput"><label class="toggle-slider" for="powerInput"></label></div>
+        <span class="toggle-label">OFF</span>
       </div>
       <div class="card-sub">Power state</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F9F0; Lid</div>
-      <div class="card-value"><span id="lid">Closed</span></div>
+      <div id="lidStatus" class="card-value-row"><span class="card-value">Closed</span></div>
       <div class="card-sub">Lid state</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Temperature</div>
-      <div class="card-value"><span id="temp">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="grillTempStatus" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Grill temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x23F0; Timer</div>
-      <div class="card-value"><span id="timer">--:--:--</span></div>
+      <div id="timerStatus" class="card-value-row"><span class="card-value">--:--:--</span></div>
       <div class="card-sub">Cook timer</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div class="card-value"><span id="probe0">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe0Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 1 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
-      <div class="card-value"><span id="probe1">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe1Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 2 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
-      <div class="card-value"><span id="probe2">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe2Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 3 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
-      <div class="card-value"><span id="probe3">N/A</span><span class="card-unit">&deg;F</span></div>
+      <div id="probe3Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 4 temperature</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x2668;&#xFE0F; Fan</div>
-      <div class="card-value"><span id="fan">0</span><span class="card-unit">%</span></div>
+      <div id="fanStatus" class="card-value-row"><span class="card-value">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>
   </div>
+  </section>
 
-  <header><h2>Controls</h2></header>
-  <div class="grid">
-    <div class="card">
+  <section id="sectionControl">
+    <header><h2>Control</h2></header>
+    <div id="grillTempControl" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Set Temp</div>
-      <div class="card-value">
+      <div class="card-value-row">
         <div class="input-wrapper">
-          <input id="setTempInput" type="number" placeholder="--" class="input-flex" min="0">
+          <input id="grillTempInput" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('setTempInput').stepUp(); markInputModified('setTempInput');">+</button>
-            <button type="button" onclick="document.getElementById('setTempInput').stepDown(); markInputModified('setTempInput');">−</button>
+            <button type="button" data-target="grillTempInput">+</button>
+            <button type="button" data-target="grillTempInput">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableSetTemp()">Disable</button>
-        <button type="button" onclick="applySetTemp()">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Grill target temperature</div>
     </div>
 
-    <div class="card">
+    <div id="timerControl" class="card">
       <div class="card-label">&#x23F0; Timer</div>
-      <div class="card-value">
-        <div class="time-input">
-          <div class="input-wrapper">
-            <input id="timerHours" type="number" placeholder="--" class="input-flex" min="0">
-            <div class="input-spinner">
-              <button type="button" onclick="document.getElementById('timerHours').stepUp(); markInputModified('timerHours');">+</button>
-              <button type="button" onclick="document.getElementById('timerHours').stepDown(); markInputModified('timerHours');">−</button>
-            </div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="timerHourInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="timerHourInput">+</button>
+            <button type="button" data-target="timerHourInput">−</button>
           </div>
-          <span>:</span>
-          <div class="input-wrapper">
-            <input id="timerMinutes" type="text" inputmode="numeric" placeholder="--" class="input-flex">
-            <div class="input-spinner">
-              <button type="button" onclick="stepTimerMinutes(1)">+</button>
-              <button type="button" onclick="stepTimerMinutes(-1)">−</button>
-            </div>
+        </div>
+        <span>:</span>
+        <div class="input-wrapper">
+          <input id="timerMinuteInput" type="number" placeholder="--" class="card-value zero-pad">
+          <div class="input-spinner">
+            <button type="button" data-target="timerMinuteInput">+</button>
+            <button type="button" data-target="timerMinuteInput">−</button>
           </div>
         </div>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableTimer()">Disable</button>
-        <button type="button" onclick="applyTimer()">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Cook timer</div>
     </div>
 
-    <div class="card">
+    <div id="probe0Control" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 1</div>
-      <div class="card-value">
+      <div class="card-value-row">
         <div class="input-wrapper">
-          <input id="probe0Input" type="number" placeholder="--" class="input-flex" min="0">
+          <input id="probe0Input" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe0Input').stepUp(); markInputModified('probe0Input');">+</button>
-            <button type="button" onclick="document.getElementById('probe0Input').stepDown(); markInputModified('probe0Input');">−</button>
+            <button type="button" data-target="probe0Input">+</button>
+            <button type="button" data-target="probe0Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableProbe(0)">Disable</button>
-        <button type="button" onclick="applyProbe(0)">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Probe 1 target temperature</div>
     </div>
 
-    <div class="card">
+    <div id="probe1Control" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 2</div>
-      <div class="card-value">
+      <div class="card-value-row">
         <div class="input-wrapper">
-          <input id="probe1Input" type="number" placeholder="--" class="input-flex" min="0">
+          <input id="probe1Input" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe1Input').stepUp(); markInputModified('probe1Input');">+</button>
-            <button type="button" onclick="document.getElementById('probe1Input').stepDown(); markInputModified('probe1Input');">−</button>
+            <button type="button" data-target="probe1Input">+</button>
+            <button type="button" data-target="probe1Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableProbe(1)">Disable</button>
-        <button type="button" onclick="applyProbe(1)">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Probe 2 target temperature</div>
     </div>
 
-    <div class="card">
+    <div id="probe2Control" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 3</div>
-      <div class="card-value">
+      <div class="card-value-row">
         <div class="input-wrapper">
-          <input id="probe2Input" type="number" placeholder="--" class="input-flex" min="0">
+          <input id="probe2Input" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe2Input').stepUp(); markInputModified('probe2Input');">+</button>
-            <button type="button" onclick="document.getElementById('probe2Input').stepDown(); markInputModified('probe2Input');">−</button>
+            <button type="button" data-target="probe2Input">+</button>
+            <button type="button" data-target="probe2Input">−</button>
           </div>
         </div>
-        <span class="card-unit">&deg;F</span>
+        <span class="card-unit temp-unit">&deg;F</span>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableProbe(2)">Disable</button>
-        <button type="button" onclick="applyProbe(2)">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Probe 3 target temperature</div>
     </div>
 
-    <div class="card">
+    <div id="probe3Control" class="card">
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
-      <div class="card-value">
+      <div class="card-value-row">
         <div class="input-wrapper">
-          <input id="probe3Input" type="number" placeholder="--" class="input-flex" min="0">
+          <input id="probe3Input" type="number" placeholder="--" class="card-value" min="0">
           <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('probe3Input').stepUp(); markInputModified('probe3Input');">+</button>
-            <button type="button" onclick="document.getElementById('probe3Input').stepDown(); markInputModified('probe3Input');">−</button>
+            <button type="button" data-target="probe3Input">+</button>
+            <button type="button" data-target="probe3Input">−</button>
           </div>
         </div>
         <span class="card-unit">&deg;F</span>
       </div>
       <div class="control-row">
-        <button type="button" onclick="disableProbe(3)">Disable</button>
-        <button type="button" onclick="applyProbe(3)">Apply</button>
+        <button type="button" class="disable-btn">Disable</button>
+        <button type="button" class="apply-btn">Apply</button>
       </div>
       <div class="card-sub">Probe 4 target temperature</div>
     </div>
-  </div>
+  </section>
 
-  <header><h2>Configuration</h2></header>
-  <div class="grid">
+  <section id="sectionConfig">
+    <header><h2>Config</h2></header>
     <div class="card">
-      <div class="card-label">&#x1F5D8; PID Loop Configuration</div>
-      <div class="card-value">
-        <div class="input-wrapper">
-          <input id="configPIDGainP" type="number" placeholder="--" step="0.1" class="config-input input-flex">
-          <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('configPIDGainP').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('configPIDGainP').stepDown();">−</button>
-          </div>
+      <div class="card-label">&#x2699; General</div>
+      <div class="card-sub">Lid Switch</div>
+      <div class="card-value-row">
+        <div id="configLidSwitchToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="lidSwitchInput"><label class="toggle-slider" for="lidSwitchInput"></label></div>
+          <span class="toggle-label">OFF</span>
         </div>
       </div>
-      <div class="card-sub">Proportional Gain</div>
 
-      <div class="card-value">
-        <div class="input-wrapper">
-          <input id="configPIDGainI" type="number" placeholder="--" step="0.1" class="config-input input-flex">
-          <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('configPIDGainI').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('configPIDGainI').stepDown();">−</button>
-          </div>
+      <div class="card-sub">Temperature Unit</div>
+      <div class="card-value-row">
+        <div id="configTemperatureUnitToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="temperatureUnitInput"><label class="toggle-slider" for="temperatureUnitInput"></label></div>
+          <span class="toggle-label">&deg;C</span>
         </div>
       </div>
-      <div class="card-sub">Integral Gain</div>
-
-      <div class="card-value">
-        <div class="input-wrapper">
-          <input id="configPIDGainD" type="number" placeholder="--" step="0.1" class="config-input input-flex">
-          <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('configPIDGainD').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('configPIDGainD').stepDown();">−</button>
-          </div>
-        </div>
-      </div>
-      <div class="card-sub">Derivative Gain</div>
-
-      <div class="card-value">
-        <div class="input-wrapper">
-          <input id="configPIDIntegralLimit" type="number" placeholder="--" step="0.1" class="config-input input-flex">
-          <div class="input-spinner">
-            <button type="button" onclick="document.getElementById('configPIDIntegralLimit').stepUp();">+</button>
-            <button type="button" onclick="document.getElementById('configPIDIntegralLimit').stepDown();">−</button>
-          </div>
-        </div>
-      </div>
-      <div class="card-sub">Integral Limit</div>
-    </div>
-    
-    <div class="card">
-      <div class="card-label">&#128268;&#xFE0F; Lid Switch</div>
-      <div class="card-value">
-        <div class="toggle-switch">
-          <input type="checkbox" id="configLidSwitchEnable" checked onclick="setLidSwitchMode(this.checked)">
-          <label for="configLidSwitchEnable" class="toggle-slider"></label>
-        </div>
-        <span id="configLidSwitchEnableState" class="toggle-label config-input">ON</span>
-      </div>
-      <div class="card-sub">Enable Lid Switch</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple Calibration</div>
-      <div class="card-value">
-        <input id="configTcScale" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Scale (&deg;C/LSB)</div>
-      <div class="card-value">
-        <input id="configTcOffset" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Offset (&deg;C)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Board Temp Sensor Calibration</div>
-      <div class="card-value">
-        <input id="configNtcT0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">T&#8320; (&deg;C)</div>
-      <div class="card-value">
-        <input id="configNtcR0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">R&#8320; (&Omega;)</div>
-      <div class="card-value">
-        <input id="configNtcBeta" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Beta (K)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Probe 1 Calibration</div>
-      <div class="card-value">
-        <input id="configProbe0T0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">T&#8320; (&deg;C)</div>
-      <div class="card-value">
-        <input id="configProbe0R0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">R&#8320; (&Omega;)</div>
-      <div class="card-value">
-        <input id="configProbe0Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Beta (K)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Probe 2 Calibration</div>
-      <div class="card-value">
-        <input id="configProbe1T0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">T&#8320; (&deg;C)</div>
-      <div class="card-value">
-        <input id="configProbe1R0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">R&#8320; (&Omega;)</div>
-      <div class="card-value">
-        <input id="configProbe1Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Beta (K)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Probe 3 Calibration</div>
-      <div class="card-value">
-        <input id="configProbe2T0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">T&#8320; (&deg;C)</div>
-      <div class="card-value">
-        <input id="configProbe2R0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">R&#8320; (&Omega;)</div>
-      <div class="card-value">
-        <input id="configProbe2Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Beta (K)</div>
-    </div>
-
-    <div class="card">
-      <div class="card-label">&#x1F321;&#xFE0F; Probe 4 Calibration</div>
-      <div class="card-value">
-        <input id="configProbe3T0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">T&#8320; (&deg;C)</div>
-      <div class="card-value">
-        <input id="configProbe3R0" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">R&#8320; (&Omega;)</div>
-      <div class="card-value">
-        <input id="configProbe3Beta" type="number" placeholder="--" step="any" class="config-input input-flex">
-      </div>
-      <div class="card-sub">Beta (K)</div>
     </div>
 
     <div class="card">
       <div class="card-label">&#x1F6DC; WiFi Configuration</div>
-      <div class="card-value">
-          <div class="toggle-switch">
-            <input type="checkbox" id="configWiFiMode" class="config-input" onclick="setWifiMode(this.checked)">
-            <label for="configWiFiMode" class="toggle-slider"></label>
-          </div>
-          <span id="configWiFiModeState" class="toggle-label config-input">Access Point</span>
-      </div>
       <div class="card-sub">Wifi Mode</div>
-      <div class="card-value">
-        <input id="configWiFiSSID" type="text" disabled class="config-input input-flex">
+      <div class="card-value-row">
+        <div id="configWiFiModeToggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configWiFiModeInput"><label class="toggle-slider" for="configWiFiModeInput"></label></div>
+          <span class="toggle-label">Access Point</span>
+        </div>
       </div>
-      <div class="card-sub">Network SSID</div>
 
-      <div class="card-value" style="gap: 0; align-items: stretch;">
-        <input id="configWiFiPassword" type="password" disabled class="config-input input-flex">
-        <button type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()">&#x1F441;</button>
+      <div class="card-sub">Network SSID</div>
+      <div class="card-value-row">
+        <input id="configWifiSSIDInput" type="text" disabled class="config-input ">
       </div>
+
       <div class="card-sub">Network Password</div>
+      <div class="card-value-row">
+        <input id="configWifiPasswordInput" type="password" disabled class="config-input ">
+        <button type="button" id="configPasswordVisibilityButton">&#x1F441;</button>
+      </div>
     </div>
+
     <div class="card">
       <div class="card-label">&#x1F4BE; Firmware</div>
-      <div class="card-sub" style="margin-top:.25rem">
-        <div>Version: <code id="buildVersion">--</code></div>
-        <div>Branch: <code id="buildBranch">--</code></div>
-        <div>Commit: <code id="buildSha">--</code></div>
-        <div>Built: <code id="buildTime">--</code></div>
+      <div class="card-sub">Version</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildVersionValue">--</code></span>
       </div>
-      <div class="control-row" style="margin-top:1rem">
-        <button type="button" id="rebootBtn" onclick="rebootDevice()">Reboot</button>
+
+      <div class="card-sub">Branch</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildBranchValue">--</code></span>
       </div>
-      <div class="card-sub" style="margin-top:2rem">Update Firmware:</div>
-      <div class="card-sub">Select a firmware <code>.bin</code> image to flash the inactive slot.</div>
-      <div class="file-picker" style="margin-top:.75rem">
-        <input id="firmwareFile" type="file" accept=".bin" hidden onchange="updateFirmwareFileName()">
-        <label for="firmwareFile" class="file-button">Choose File</label>
-        <span id="firmwareFileName" class="file-name">No file chosen</span>
+
+      <div class="card-sub">Commit</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildCommitValue">--</code></span>
       </div>
-      <div id="firmwareProgress" class="card-sub"></div>
-      <div class="control-row">
-        <button type="button" id="firmwareUploadBtn" onclick="uploadFirmware()">Upload &amp; Install</button>
+
+      <div class="card-sub">Built</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildTimeValue">--</code></span>
+      </div>
+
+      <div class="card-sub">Reboot Device</div>
+      <div class="card-value-row">
+        <button type="button" id="configRebootButton">Reboot</button>
+      </div>
+
+      <div class="card-sub" style="border:0; grid-column: 1 / -1;">Update Firmware</div>
+      <input type="file"  accept=".bin" id="configFirmwareFileInput">
+      <div class="card-value-row">
+        <button type="button" id="configFirmwareUploadButton">Upload</button>
       </div>
     </div>
-    <button type="button" style="grid-column: 1/-1" onclick="saveConfig()">Save</button>
-  </div>
 
-  <div id="globalStatus" class="global-status-bar hidden"></div>
+    <div class="card">
+      <div class="card-label">&#x1F5D8; PID Loop</div>
+      <div class="card-sub">Proportional Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configProportionalGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configProportionalGainInput">+</button>
+            <button type="button" data-target="configProportionalGainInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Integral Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configIntegralGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configIntegralGainInput">+</button>
+            <button type="button" data-target="configIntegralGainInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Derivative Gain</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configDerivativeGainInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configDerivativeGainInput">+</button>
+            <button type="button" data-target="configDerivativeGainInput">−</button>
+          </div>
+        </div>
+      </div> 
+
+      <div class="card-sub">Integral Limit</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configIntegralLimitInput" type="number" placeholder="--" class="card-value" min="0">
+          <div class="input-spinner">
+            <button type="button" data-target="configIntegralLimitInput">+</button>
+            <button type="button" data-target="configIntegralLimitInput">−</button>
+          </div>
+        </div>
+      </div> 
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple Calibration</div>
+      <div class="card-sub">Scale</div>
+      <div class="card-value-row">
+        <input id="configTcScaleInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C/LSB</span>
+      </div>
+
+      <div class="card-sub">Offset</div>
+      <div class="card-value-row">
+        <input id="configTcOffsetInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Board Temp Sensor Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configBoardT0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configBoardR0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configBoardBetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 1 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe0T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe0R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe0BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 2 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe1T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe1R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe1BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 3 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe2T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe2R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe2BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Probe 4 Calibration</div>
+      <div class="card-sub">T&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe3T0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&deg;C</span>
+      </div>
+
+      <div class="card-sub">R&#8320;</div>
+      <div class="card-value-row">
+        <input id="configProbe3R0Input" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">&Omega;</span>
+      </div>
+
+      <div class="card-sub">Beta</div>
+      <div class="card-value-row">
+        <input id="configProbe3BetaInput" type="number" placeholder="--" step="any" class="config-input ">
+        <span class="card-unit">K</span>
+      </div>
+    </div>
+
+    <button id="configSaveButton" type="button">Save</button>
+  </section>
+
+  <div id="statusBar" class="status-bar hidden"></div>
 </body>
 </html>

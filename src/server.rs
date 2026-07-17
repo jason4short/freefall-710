@@ -84,6 +84,7 @@ pub struct ApiDeviceConfig {
     pub probe_cal: [ApiThermistorCalibration; 4],
     pub thermocouple_cal: ApiThermocoupleCalibration,
     pub lid_switch_enable: bool,
+    pub temp_unit_f: bool,
     pub wifi_config: Option<ApiWifiConfig>,
     // Build metadata, output-only (populated from build.rs env vars on GET,
     // ignored on POST).
@@ -258,6 +259,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
             probe_cal: config.probe_cal.map(Into::into),
             thermocouple_cal: config.thermocouple_cal.into(),
             lid_switch_enable: config.lid_switch_enable,
+            temp_unit_f: matches!(config.temp_unit, device_config::TemperatureUnit::Fahrenheit),
             wifi_config: config.wifi_config.map(|wifi| ApiWifiConfig {
                 ssid: String::from(wifi.ssid.as_str()),
                 password: wifi.password.into(),
@@ -649,6 +651,11 @@ async fn handle_config_post(
             probe_cal: config.probe_cal.map(Into::into),
             thermocouple_cal: config.thermocouple_cal.into(),
             lid_switch_enable: config.lid_switch_enable,
+            temp_unit: if config.temp_unit_f {
+                device_config::TemperatureUnit::Fahrenheit
+            } else {
+                device_config::TemperatureUnit::Celsius
+            },
             wifi_config,
         })
         .await;
