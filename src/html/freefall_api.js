@@ -7,16 +7,27 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
     class FreeFallAPI {
-        constructor(base_uri) {
+        constructor(base_uri, requestTimeoutMs = 4000) {
             this.base_uri = base_uri;
+            this.requestTimeoutMs = requestTimeoutMs;
         }
 
         async _request(path, options) {
-            const response = await fetch(`${this.base_uri}${path}`, options);
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
+            // Bound how long a stalled request can hold open one of the
+            // device's few HTTP connection slots - an aborted request closes
+            // the underlying socket immediately instead of leaving it to
+            // linger until the device's own (much longer) socket timeout.
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+            try {
+                const response = await fetch(`${this.base_uri}${path}`, { ...options, signal: controller.signal });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return response;
+            } finally {
+                clearTimeout(timeout);
             }
-            return response;
         }
 
         async _get(path) {

@@ -12,7 +12,7 @@
   <script>
     app = null;
     window.addEventListener('load', () => {
-      app = new FreeFallApp("http://grill.lan/api", 5, {
+      app = new FreeFallApp("/api", 5, {
         statusBar: document.getElementById("statusBar"),
         tabBar: document.getElementById("tabBar"),
         tabButtons: Array.from(document.getElementsByClassName("tab")),

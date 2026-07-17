@@ -316,6 +316,7 @@
     // Periodic update task
     async updateControlStatus() {
       const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+      let updateSucceeded = true;
       const controlData = await this.api.getControl().then(controlData => {
         try {
           this.updateTempUnitLabels();
@@ -328,6 +329,7 @@
         return controlData;
       }).catch(error => {
         this.showStatus(`Error fetching controls: ${error.message}`, "error");
+        updateSucceeded = false;
       });
 
       const statusData = await this.api.getStatus().then(statusData => {
@@ -345,14 +347,17 @@
         return statusData;
       }).catch(error => {
         this.showStatus(`Error fetching status: ${error.message}`, "error");
+        updateSucceeded = false;
       });
 
       this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
-      this.lastUpdateTime = Date.now();
+      if (updateSucceeded) {
+        this.lastUpdateTime = Date.now();
+      }
 
       if (refresh_history) {
         const snapshotTime = Date.now();
-        this.api.getHistory().then(historyData => {
+        await this.api.getHistory().then(historyData => {
           try {
             if (historyData.length > 0) {
               this.plot.clear();
