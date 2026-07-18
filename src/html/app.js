@@ -169,8 +169,6 @@
       });
       this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
-      this.showStatus("Initializing FreeFall 800...");
-
       // Set up handlers for scroll/shrinking of the UI
       window.addEventListener("scroll", () => {
         this.updateChartCardShrink();
