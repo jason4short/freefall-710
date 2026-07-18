@@ -1,6 +1,7 @@
 stages:
   - lint
   - build
+  - publish
 
 variables:
   # Keep cargo's registry/cache inside the project dir so GitLab can cache it.
@@ -50,3 +51,17 @@ build:
       - target/xtensa-esp32-none-elf/release/freefall_800_fw
       - target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin
     expire_in: 1 week
+
+publish:
+  stage: publish
+  needs:
+    - build
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - |
+      for file in freefall_800_fw freefall_800_fw.ota.bin; do
+        curl --fail-with-body --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --upload-file "target/xtensa-esp32-none-elf/release/${file}" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/freefall_800/${CI_COMMIT_SHORT_SHA}/${file}"
+      done
