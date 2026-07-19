@@ -32,6 +32,7 @@ embassy-net = { version = "0.9.1", features = [
   "dhcpv4",
   "log",
   "tcp",
+  "udp",
 ] }
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
@@ -64,6 +65,7 @@ picoserve = { version = "0.18.0", features = ["json", "embassy"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless = "0.9.3"
 nb = "1.1"
+edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 
 [profile.dev.package.esp-storage]
 opt-level = 3

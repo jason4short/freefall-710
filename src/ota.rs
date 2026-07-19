@@ -3,7 +3,6 @@ extern crate alloc;
 use alloc::vec;
 use embassy_futures::join::join;
 use embassy_futures::select::{Either, select};
-use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Timer};
@@ -16,8 +15,9 @@ use esp_hal::sha::{Sha, Sha256};
 use esp_storage::FlashStorage;
 use log::{error, info};
 
+use crate::device_state;
+use crate::network;
 use crate::shared_flash;
-use crate::{device_config, device_state};
 
 /// Flash sector / erase granularity.
 const SECTOR: usize = 4096;
@@ -277,7 +277,7 @@ const TRIAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// After an OTA reboot, confirm the new firmware once it proves healthy, or roll
 /// back if it doesn't within [`TRIAL_TIMEOUT`]. A no-op on a normal boot.
 #[embassy_executor::task]
-pub async fn boot_check_task(net_stack: &'static Stack<'static>) {
+pub async fn boot_check_task() {
     let trial = match OTA.lock().await.as_mut() {
         Some(ctx) => ctx.is_trial_boot().await,
         None => false,
@@ -290,7 +290,7 @@ pub async fn boot_check_task(net_stack: &'static Stack<'static>) {
         "[ota] trial boot: awaiting health checkpoint ({}s)",
         TRIAL_TIMEOUT.as_secs()
     );
-    match select(await_healthy(net_stack), Timer::after(TRIAL_TIMEOUT)).await {
+    match select(await_healthy(), Timer::after(TRIAL_TIMEOUT)).await {
         Either::First(()) => {
             info!("[ota] firmware healthy, committing update");
             if let Some(ctx) = OTA.lock().await.as_mut()
@@ -309,19 +309,10 @@ pub async fn boot_check_task(net_stack: &'static Stack<'static>) {
 }
 
 /// Resolve once the new firmware looks healthy: a thermocouple reading has been
-/// produced, and — if Wi-Fi is configured — the network stack has reconnected.
-async fn await_healthy(net_stack: &'static Stack<'static>) {
-    let wifi_configured = device_config::DEVICE_CONFIG
-        .anon_receiver()
-        .try_get()
-        .map(|cfg| cfg.wifi_config.is_some())
-        .unwrap_or(false);
-
-    if wifi_configured {
-        join(await_thermocouple(), net_stack.wait_config_up()).await;
-    } else {
-        await_thermocouple().await;
-    }
+/// produced, and the network stack has come up (station connected, or the
+/// access point has assigned itself its static IP).
+async fn await_healthy() {
+    join(await_thermocouple(), network::NETWORK_READY.wait()).await;
 }
 
 /// Resolve once the device state has reported a thermocouple temperature.

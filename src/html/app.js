@@ -539,9 +539,6 @@
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
-      this.configControls.wifi.ssid.disabled = !this.configControls.wifi.mode.input.checked;
-      this.configControls.wifi.password.disabled = !this.configControls.wifi.mode.input.checked;
-      this.configControls.wifi.passwordVisibility.disabled = !this.configControls.wifi.mode.input.checked;
     }
 
     updateTempUnitLabels() {
@@ -559,12 +556,10 @@
           this.updateTempUnitToggleLabel();
           this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
           this.updateTempUnitLabels();
-          if ((configData.wifi_config != null) && (configData.wifi_config !== undefined)) {
-            this.configControls.wifi.mode.input.checked = true; // Default to Station mode
-            this.updateWifiModeToggleLabel();
-            this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
-            this.configControls.wifi.password.value = configData.wifi_config.password;
-          }
+          this.configControls.wifi.mode.input.checked = configData.wifi_config.station_mode;
+          this.updateWifiModeToggleLabel();
+          this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
+          this.configControls.wifi.password.value = configData.wifi_config.password;
           this.configControls.build.version.textContent = configData.version;
           this.configControls.build.commit.textContent = configData.build_sha;
           this.configControls.build.branch.textContent = configData.build_branch;
@@ -596,10 +591,11 @@
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
-        wifi_config: this.configControls.wifi.mode.input.checked ? {
+        wifi_config: {
+          station_mode: this.configControls.wifi.mode.input.checked,
           ssid: this.configControls.wifi.ssid.value,
           password: this.configControls.wifi.password.value
-        } : null,
+        },
         gain_p: Number(this.configControls.pid.proportional.value),
         gain_i: Number(this.configControls.pid.integral.value),
         gain_d: Number(this.configControls.pid.derivative.value),
