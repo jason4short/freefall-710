@@ -40,6 +40,14 @@ impl<const N: usize> From<FixedStr<N>> for String {
 #[derive(Debug)]
 pub struct StrTooLongError;
 
+impl<const N: usize> FixedStr<N> {
+    pub fn as_str(&self) -> &str {
+        // Safety/invariant: only ever constructed via `TryFrom<&str>`, which
+        // copies bytes from a valid `&str`, so this slice is always valid UTF-8.
+        core::str::from_utf8(&self.buf[..self.len as usize]).unwrap()
+    }
+}
+
 impl<const N: usize> TryFrom<&str> for FixedStr<N> {
     type Error = StrTooLongError;
 
@@ -129,6 +137,7 @@ pub struct DeviceConfig {
     pub lid_switch_enable: bool,
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
+    pub mdns_hostname: FixedStr<63>,
 }
 
 impl Default for DeviceConfig {
@@ -174,6 +183,7 @@ impl Default for DeviceConfig {
                 },
                 _ => WifiConfig::default(),
             },
+            mdns_hostname: "freefall800".try_into().unwrap(),
         }
     }
 }
@@ -218,16 +228,14 @@ impl DeviceConfig {
         );
 
         write_str(nvs, KEY_WIFI_SSID, self.wifi_config.ssid.as_str());
-        write_str(
-            nvs,
-            KEY_WIFI_PWD,
-            String::from(self.wifi_config.password).as_str(),
-        );
+        write_str(nvs, KEY_WIFI_PWD, self.wifi_config.password.as_str());
         write_bool(
             nvs,
             KEY_WIFI_MODE,
             matches!(self.wifi_config.mode, WifiMode::AccessPoint),
         );
+
+        write_str(nvs, KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
     }
 
     fn load_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
@@ -251,6 +259,10 @@ impl DeviceConfig {
             } else {
                 WifiConfig::default()
             };
+
+        let mdns_hostname = read_str(nvs, KEY_MDNS_HOSTNAME)
+            .and_then(|s| FixedStr::try_from(s.as_str()).ok())
+            .unwrap_or(defaults.mdns_hostname);
 
         let mut probe_cal = defaults.probe_cal;
         for (cal, keys) in probe_cal.iter_mut().zip(PROBE_KEYS.iter()) {
@@ -281,6 +293,7 @@ impl DeviceConfig {
                 TemperatureUnit::Celsius
             },
             wifi_config,
+            mdns_hostname,
         }
     }
 
@@ -384,6 +397,7 @@ const KEY_TEMP_UNIT: &str = "temp_unit";
 const KEY_WIFI_SSID: &str = "wifi_ssid";
 const KEY_WIFI_PWD: &str = "wifi_pwd";
 const KEY_WIFI_MODE: &str = "wifi_mode";
+const KEY_MDNS_HOSTNAME: &str = "mdns_host";
 
 // Key triplet for one ThermistorCalibration; the board NTC and each probe get
 // their own set so all five calibrations live under distinct keys.

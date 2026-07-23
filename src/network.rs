@@ -2,7 +2,7 @@ use alloc::string::String;
 use core::net::Ipv4Addr;
 use core::pin::pin;
 
-use embassy_futures::select::{Either, Either5, select, select5};
+use embassy_futures::select::{Either, Either6, select, select6};
 use embassy_net::{Ipv4Cidr, StackResources, StaticConfigV4};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -23,13 +23,14 @@ pub mod dhcp;
 pub mod http;
 pub mod l3;
 pub mod l4;
+pub mod mdns;
 
 pub const STATION_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const STATION_RETRY_DELAY: Duration = Duration::from_secs(5);
 
-// Number of concurrent sockets to support. We need one per supported HTTP connection
-// plus one for the DHCP server
-pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 1;
+// Number of concurrent sockets to support. We need one per supported HTTP connection,
+// plus one for the DHCP server and one for the mDNS responder
+pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 2;
 
 /// Static IP the device takes on when running as an access point.
 pub const AP_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
@@ -38,10 +39,10 @@ pub const AP_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
 /// `ota::boot_check_task` knows it's safe to confirm the running firmware.
 pub static NETWORK_READY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// Blocks until a `DEVICE_CONFIG` update arrives whose WiFi configuration differs from
-/// the current configuration. Unrelated config edits (PID tuning, calibration, etc.) are
-/// ignored here.
-async fn wait_for_mode_change(
+/// Blocks until a `DEVICE_CONFIG` update arrives whose WiFi configuration
+/// differs from the current configuration. Unrelated config edits (mDNS
+/// hostname, PID tuning, calibration, etc.) are ignored here
+async fn wait_for_wifi_config_change(
     config_rx: &mut Receiver<'_, CriticalSectionRawMutex, device_config::DeviceConfig, 1>,
     wifi_config: device_config::WifiConfig,
 ) {
@@ -169,7 +170,7 @@ pub async fn network_task(
         let mut resources = StackResources::<NUM_SOCKETS>::new();
         let (net_stack, runner) = embassy_net::new(device, net_config, &mut resources, seed);
 
-        let result = select5(
+        let result = select6(
             pin!(l3::run(net_stack, &NETWORK_READY)),
             pin!(l4::run(runner)),
             pin!(http::run(net_stack)),
@@ -179,14 +180,15 @@ pub async fn network_task(
                     device_config::WifiMode::Station => wifi_station_monitor(&mut controller).await,
                 };
             }),
-            pin!(wait_for_mode_change(&mut config_rx, wifi_config)),
+            pin!(wait_for_wifi_config_change(&mut config_rx, wifi_config)),
+            pin!(mdns::run(net_stack)),
         )
         .await;
 
         wifi_config = match result {
             // Only reachable via the Station arm's `break` above (AccessPoint's
             // dhcp::run never returns), i.e. a reconnect attempt was exhausted.
-            Either5::Fourth(()) => device_config::WifiConfig::default(),
+            Either6::Fourth(()) => device_config::WifiConfig::default(),
             _ => config_rx.try_get().unwrap().wifi_config,
         };
 

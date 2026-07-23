@@ -560,6 +560,7 @@
           this.updateWifiModeToggleLabel();
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
           this.configControls.wifi.password.value = configData.wifi_config.password;
+          this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
           this.configControls.build.version.textContent = configData.version;
           this.configControls.build.commit.textContent = configData.build_sha;
           this.configControls.build.branch.textContent = configData.build_branch;
@@ -596,6 +597,7 @@
           ssid: this.configControls.wifi.ssid.value,
           password: this.configControls.wifi.password.value
         },
+        mdns_hostname: this.configControls.wifi.mdnsHostname.value,
         gain_p: Number(this.configControls.pid.proportional.value),
         gain_i: Number(this.configControls.pid.integral.value),
         gain_d: Number(this.configControls.pid.derivative.value),

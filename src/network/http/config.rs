@@ -46,6 +46,7 @@ pub struct ApiDeviceConfig {
     pub lid_switch_enable: bool,
     pub temp_unit_f: bool,
     pub wifi_config: ApiWifiConfig,
+    pub mdns_hostname: String,
     // Build metadata, output-only (populated from build.rs env vars on GET,
     // ignored on POST).
     #[serde(skip_deserializing)]
@@ -113,6 +114,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
                 ssid: String::from(config.wifi_config.ssid.as_str()),
                 password: config.wifi_config.password.into(),
             },
+            mdns_hostname: config.mdns_hostname.into(),
             version: env!("CARGO_PKG_VERSION"),
             build_sha: env!("GIT_SHA"),
             build_branch: env!("GIT_BRANCH"),
@@ -151,6 +153,20 @@ pub(crate) async fn handle_config_post(
             .with_headers(CORS_ORIGIN);
     }
 
+    if config.mdns_hostname.is_empty() {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "mDNS hostname cannot be empty",
+        )
+        .with_headers(CORS_ORIGIN);
+    } else if config.mdns_hostname.len() > 63 {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "mDNS hostname too long",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
     let wifi_config = device_config::WifiConfig {
         mode: if config.wifi_config.station_mode {
             device_config::WifiMode::Station
@@ -180,6 +196,7 @@ pub(crate) async fn handle_config_post(
                 device_config::TemperatureUnit::Celsius
             },
             wifi_config,
+            mdns_hostname: config.mdns_hostname.as_str().try_into().unwrap(),
         })
         .await;
 

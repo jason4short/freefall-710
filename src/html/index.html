@@ -41,7 +41,8 @@
             mode: document.getElementById("configWiFiModeToggle"),
             ssid: document.getElementById("configWifiSSIDInput"),
             password: document.getElementById("configWifiPasswordInput"),
-            passwordVisibility: document.getElementById("configPasswordVisibilityButton")
+            passwordVisibility: document.getElementById("configPasswordVisibilityButton"),
+            mdnsHostname: document.getElementById("configMdnsHostnameInput")
           },
           build: {
             version: document.getElementById("configBuildVersionValue"),
@@ -304,7 +305,7 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x1F6DC; WiFi Configuration</div>
+      <div class="card-label">&#x1F6DC; Network Configuration</div>
       <div class="card-sub">Wifi Mode</div>
       <div class="card-value-row">
         <div id="configWiFiModeToggle" class="card-value-row">
@@ -322,6 +323,12 @@
       <div class="card-value-row">
         <input id="configWifiPasswordInput" type="password" class="config-input ">
         <button type="button" id="configPasswordVisibilityButton">&#x1F441;</button>
+      </div>
+
+      <div class="card-sub">mDNS Hostname</div>
+      <div class="card-value-row">
+        <input id="configMdnsHostnameInput" type="text" class="config-input ">
+        <span class="card-unit">.local</span>
       </div>
     </div>
 
