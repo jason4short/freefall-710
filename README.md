@@ -59,8 +59,6 @@ To build, flash, and run FreeFall 800 you'll need:
 - A [3.3 volt USB-Serial adapter](https://www.sparkfun.com/sparkfun-ftdi-basic-breakout-3-3v.html) and a few jumper wires — see [Flashing Firmware](#flashing-firmware).
 - The controller connected to its normal power supply while flashing. The serial adapter only carries the UART and boot-select lines; it does not power the board.
 
-<p><img src="doc/PLACEHOLDER-front-panel.png" alt="Front panel button layout" width="800" ></p>
-
 ## Building
 Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
 
