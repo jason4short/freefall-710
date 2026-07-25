@@ -60,12 +60,7 @@ Currently, there are no binary releases of **FreeFall 800** firmware, you will n
    source ~/export-esp.sh
    ```
 5. Build firmware:
-   >>> [!important]
-   You must set default WiFi settings in environment right now, as there is no method to do initial network configuration.
-   >>>
    ```bash
-   export DEFAULT_SSID=<SSID>
-   export DEFAULT_PASSWORD=<WPA Password>
    cargo build --release
    ```
 
