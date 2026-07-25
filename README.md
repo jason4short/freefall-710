@@ -1,11 +1,13 @@
 <h1>FreeFall 800</h1>
 Open source and stand alone firmware for MasterBuilt Gravity 800 charcoal smoker/grill.
 
+<p><img src="doc/web_app.png" alt="FreeFall 800 Web App" height="400" ></p>
+
 [[_TOC_]]
 
 This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
 
->>> [!caution] Caution - Pre-Alpha Firmware
+>>> [!caution] Caution - Alpha Firmware
 So far this project has mainly just been hacked together as a proof of concept. This shouldn't even be considered Alpha firmware:
 
 1. No thought has been put into security or authentication.
@@ -33,14 +35,15 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
 - [x] Load calibration values from factory firmware when first loaded
 - [x] Thermocouple and thermistor calibration, exposed in API, UI, and stored in NVS.
 - [x] OTA firmware upgrading
-- [X] Download temperature history
+- [x] Download temperature history
+- [x] Support for access point WiFi mode, for initial setup or standalone operation
+- [x] Enable mDNS to simplify connecting to device
 
 ### To Do
-- [ ] Enable mDNS to simplify connecting to device
-- [ ] Support for access point WiFi mode, for initial setup or standalone operation
 - [ ] Interface refinements
 - [ ] Calibration interface
    - Partially implemented, can manually enter calibration values, no helper UI.
+- [ ] Improve Wifi configuration UI. Provide list of available networks to select from.
 
 ## Building
 Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
@@ -59,12 +62,7 @@ Currently, there are no binary releases of **FreeFall 800** firmware, you will n
    source ~/export-esp.sh
    ```
 5. Build firmware:
-   >>> [!important]
-   You must set default WiFi settings in environment right now, as there is no method to do initial network configuration.
-   >>>
    ```bash
-   export DEFAULT_SSID=<SSID>
-   export DEFAULT_PASSWORD=<WPA Password>
    cargo build --release
    ```
 
@@ -85,11 +83,10 @@ The programming header is located on the back of the controller board with the f
 
 Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT` directly to ground if you just want to program the controller, if you want serial debug while firmware is running, connect to `GND` with a switch.
 
-![Programming Setup](doc/programming_setup.png)
-
+<p><img src="doc/programming_setup.png" alt="Programming Setup" width="800" ></p>
 
 >>> [!warning] Warning - Always back Up Your Firmware
-This is pre-alpha firmware. There are likely bugs, it very well may corrupt NVS storage used to hold calibration values, tuning paramters, and keys. If you don't save a flash dump, you will not be able to restore factory firmware in case of failure.
+This is alpha firmware. There are likely bugs, it very well may corrupt NVS storage used to hold calibration values, tuning paramters, and keys. If you don't save a flash dump, you will not be able to restore factory firmware in case of failure.
 >>>
 
 1. Install espflash:
@@ -106,6 +103,44 @@ This is pre-alpha firmware. There are likely bugs, it very well may corrupt NVS 
    cargo run --release
    ```
 5. Release the `boot` pin, and power controller off and back on. You should see the firmware booting in the console. You can now unplug programming header and device should run on its own.
+
+## Connecting to WiFi
+To use the web app to control your smoker, you must be connected to the same network. FreeFall 800 can either act as its own WiFi access point (Access Point mode), or it can connect to an existing WiFi network (Station mode).
+
+### Access Point Mode
+In Access Point mode the firmware creates its own WiFi network that you can connect your device to.
+
+If no network has been configured — including nothing migrated from the factory firmware (see [NVS Migration](#non-volatile-storage-nvs-migration)) — the controller starts in Access Point mode with these defaults:
+
+|              |                                                                 |
+|--------------|-----------------------------------------------------------------|
+|**SSID**      |`freefall_800_XXXXXX` (where Xs are lower 3 bytes of MAC address)|
+|**Password**  |`Gravity800`                                                     |
+|**IP Address**|[`192.168.4.1`](http://192.168.4.1)                              |
+|**Hostname**  |[`freefall800.local`](http://freefall800.local)                  |
+
+### Station Mode
+When configured in Station mode, the device connects to a configured existing network. The IP address is assigned by the router over DHCP, but the controller still advertises an mDNS hostname: [`freefall800.local`](http://freefall800.local) by default, but this can be changed from the web app.
+
+FreeFall 800 will attempt to connect to the configured network for 1 minute. If the connection fails (wrong password, incorrect SSID, etc.) it falls back to Access Point mode with the default parameters above. On the next power cycle it will try the configured network again, falling back to Access Point mode if it still can't connect.
+
+### Connecting and Configuring
+1. Connect your phone or computer to the device's network — its access point (SSID/password above) if this is a first-time setup, or your own WiFi if it's already in Station mode.
+2. Navigate your browser to the configured mDNS hostname: by default [`freefall800.local`](http://freefall800.local).
+3. Once connected, you can reconfigure the network (mode, SSID, hostname) as desired.
+<p><img src="doc/network_configuration.png" alt="Network configuration options" width="800" ></p>
+
+## Non-Volatile Storage (NVS) Migration
+FreeFall 800 keeps its configuration and calibration values in its own NVS namespace (`freefall`), separate from the factory firmware's namespace (`storage`), so flashing FreeFall 800 should not overwrite anything the factory firmware stores.
+
+The first time FreeFall 800 boots on a controller (`freefall` namespace does not exist) it will attempt to migrate the following values out of the factory firmware's `storage` namespace, if present:
+
+- Last connected WiFi SSID and password
+- Thermocouple offset calibration
+- Temperature probe offset calibration
+
+If your controller was previously connected to your network before flashing FreeFall 800, existing connection information should be migrated and it should automatically connect to your network.
+
 
 ## Restoring Factory Firmware
 If you would like to put the factory firmware back on your controller, run the following using the `firmware_dump.bin` image captured in step 2 of [Flashing Firmware](#flashing-firmware):

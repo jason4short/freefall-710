@@ -8,7 +8,6 @@
 #![deny(clippy::large_stack_frames)]
 
 use embassy_executor::Spawner;
-use embassy_net::{Stack, StackResources};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Timer};
@@ -23,7 +22,7 @@ use log::error;
 use log::info;
 
 use freefall_800_fw::{
-    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, ota, server,
+    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, network, ota,
     shared_flash, thermocouple, ui_state,
 };
 
@@ -79,17 +78,8 @@ async fn main(spawner: Spawner) -> ! {
     // Configure network stack
     let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, Default::default())
         .expect("Failed to initialize Wi-Fi controller");
-    let wifi_device = interfaces.station;
     let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-
-    let (net_stack, runner) = embassy_net::new(
-        wifi_device,
-        embassy_net::Config::dhcpv4(Default::default()),
-        server::RESOURCES.init(StackResources::<{ server::MAX_CONNECTIONS }>::new()),
-        seed,
-    );
-    let net_stack: &'static Stack = server::STACK.init(net_stack);
 
     // Configure display peripherals
     let lcd_display = lcd::LcdDisplay::new(
@@ -131,17 +121,10 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ui_state::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
-
-    // Spawn network stack processes
-    spawner.spawn(server::l2_network_task(wifi_controller).unwrap());
-    spawner.spawn(server::l3_network_task(net_stack).unwrap());
-    spawner.spawn(server::l4_network_task(runner).unwrap());
-    for _ in 0..server::MAX_CONNECTIONS - 1 {
-        spawner.spawn(server::l7_network_task(net_stack).unwrap());
-    }
+    spawner.spawn(network::network_task(wifi_controller, interfaces, seed).unwrap());
 
     // After an OTA, confirm the new firmware once healthy or roll back on timeout.
-    spawner.spawn(ota::boot_check_task(net_stack).unwrap());
+    spawner.spawn(ota::boot_check_task().unwrap());
 
     info!("FreFall 800 firmware initialized!");
     info!("Version: {}", env!("CARGO_PKG_VERSION"));

@@ -7,7 +7,7 @@ use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 #[allow(unused_imports)]
 use log::info;
 
-use crate::{adc, fan, history_store, lid_switch, server, thermocouple, ui_state};
+use crate::{adc, fan, history_store, lid_switch, network::http::control, thermocouple, ui_state};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
 
@@ -43,7 +43,7 @@ impl DeviceState {
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
     let ui_state_update = ui_state::UI_DEVICE_STATE_UPDATE.receiver();
-    let server_state_update = server::SERVER_DEVICE_STATE_UPDATE.receiver();
+    let server_state_update = control::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
     let mut last_sample_time = Instant::now();
     let mut sample_interval = history_store::current_interval();
@@ -123,7 +123,7 @@ pub async fn device_state_task() {
                 }
             },
             Either6::Sixth(update) => match update {
-                server::ServerDeviceStateUpdate::Power(on) => {
+                control::ServerDeviceStateUpdate::Power(on) => {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
                         record_now = true;
@@ -140,11 +140,11 @@ pub async fn device_state_task() {
                     }
                     state.power_on = on;
                 }
-                server::ServerDeviceStateUpdate::SetTemp(temp) => {
+                control::ServerDeviceStateUpdate::SetTemp(temp) => {
                     state.set_temp = temp;
                     record_now = true;
                 }
-                server::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
+                control::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
                         if state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
@@ -158,7 +158,7 @@ pub async fn device_state_task() {
                         }
                     }
                 },
-                server::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
+                control::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
                     record_now = true;
                 }

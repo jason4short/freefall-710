@@ -9,7 +9,7 @@ use libm::{expf, logf};
 #[allow(unused_imports)]
 use log::{error, info};
 
-use crate::server;
+use crate::network::http::config as http_config;
 use crate::shared_flash;
 use crate::shared_flash::SharedFlash;
 use crate::thermistor;
@@ -22,6 +22,14 @@ pub struct FixedStr<const N: usize> {
     buf: [u8; N],
 }
 
+impl<const N: usize> PartialEq for FixedStr<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.buf[..self.len as usize] == other.buf[..other.len as usize]
+    }
+}
+
+impl<const N: usize> Eq for FixedStr<N> {}
+
 impl<const N: usize> From<FixedStr<N>> for String {
     fn from(s: FixedStr<N>) -> Self {
         let valid = &s.buf[..s.len as usize];
@@ -31,6 +39,14 @@ impl<const N: usize> From<FixedStr<N>> for String {
 
 #[derive(Debug)]
 pub struct StrTooLongError;
+
+impl<const N: usize> FixedStr<N> {
+    pub fn as_str(&self) -> &str {
+        // Safety/invariant: only ever constructed via `TryFrom<&str>`, which
+        // copies bytes from a valid `&str`, so this slice is always valid UTF-8.
+        core::str::from_utf8(&self.buf[..self.len as usize]).unwrap()
+    }
+}
 
 impl<const N: usize> TryFrom<&str> for FixedStr<N> {
     type Error = StrTooLongError;
@@ -49,10 +65,40 @@ impl<const N: usize> TryFrom<&str> for FixedStr<N> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WifiMode {
+    Station,
+    AccessPoint,
+}
+
 #[derive(Clone, Copy)]
 pub struct WifiConfig {
+    pub mode: WifiMode,
     pub ssid: Ssid,
-    pub password: FixedStr<256>,
+    pub password: FixedStr<64>,
+}
+
+const DEFAULT_WIFI_PASSWORD: &str = "Gravity800";
+
+impl Default for WifiConfig {
+    fn default() -> Self {
+        WifiConfig {
+            mode: WifiMode::AccessPoint,
+            ssid: default_ssid().as_str().into(),
+            password: DEFAULT_WIFI_PASSWORD.try_into().unwrap(),
+        }
+    }
+}
+
+fn default_ssid() -> String {
+    let mac = esp_hal::efuse::base_mac_address();
+    let bytes = mac.as_bytes();
+    alloc::format!(
+        "freefall_800_{:02X}{:02X}{:02X}",
+        bytes[3],
+        bytes[4],
+        bytes[5]
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -90,7 +136,8 @@ pub struct DeviceConfig {
     pub thermocouple_cal: ThermocoupleCalibration,
     pub lid_switch_enable: bool,
     pub temp_unit: TemperatureUnit,
-    pub wifi_config: Option<WifiConfig>,
+    pub wifi_config: WifiConfig,
+    pub mdns_hostname: FixedStr<63>,
 }
 
 impl Default for DeviceConfig {
@@ -129,12 +176,14 @@ impl Default for DeviceConfig {
             lid_switch_enable: true,
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
-                (Some(ssid), Some(password)) => Some(WifiConfig {
+                (Some(ssid), Some(password)) => WifiConfig {
+                    mode: WifiMode::Station,
                     ssid: ssid.into(),
                     password: password.try_into().unwrap(),
-                }),
-                _ => None,
+                },
+                _ => WifiConfig::default(),
             },
+            mdns_hostname: "freefall800".try_into().unwrap(),
         }
     }
 }
@@ -178,34 +227,42 @@ impl DeviceConfig {
             matches!(self.temp_unit, TemperatureUnit::Fahrenheit),
         );
 
-        match &self.wifi_config {
-            Some(wifi) => {
-                write_str(nvs, KEY_WIFI_SSID, wifi.ssid.as_str());
-                write_str(nvs, KEY_WIFI_PWD, String::from(wifi.password).as_str());
-            }
-            None => {
-                delete_key(nvs, KEY_WIFI_SSID);
-                delete_key(nvs, KEY_WIFI_PWD);
-            }
-        }
+        write_str(nvs, KEY_WIFI_SSID, self.wifi_config.ssid.as_str());
+        write_str(nvs, KEY_WIFI_PWD, self.wifi_config.password.as_str());
+        write_bool(
+            nvs,
+            KEY_WIFI_MODE,
+            matches!(self.wifi_config.mode, WifiMode::AccessPoint),
+        );
+
+        write_str(nvs, KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
     }
 
     fn load_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
         let defaults = DeviceConfig::default();
 
-        let wifi_config = match read_str(nvs, KEY_WIFI_SSID) {
-            Some(ssid) => {
-                let password = read_str(nvs, KEY_WIFI_PWD)
-                    .and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok())
-                    .unwrap_or(EMPTY_PASSWORD);
-                Some(WifiConfig {
-                    ssid: ssid.as_str().into(),
+        let wifi_mode = try_read_bool(nvs, KEY_WIFI_MODE);
+        let wifi_ssid: Option<Ssid> = read_str(nvs, KEY_WIFI_SSID).map(|ssid| ssid.as_str().into());
+        let wifi_pwd: Option<FixedStr<64>> =
+            read_str(nvs, KEY_WIFI_PWD).and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok());
+
+        let wifi_config =
+            if let (Some(mode), Some(ssid), Some(password)) = (wifi_mode, wifi_ssid, wifi_pwd) {
+                WifiConfig {
+                    mode: match mode {
+                        true => WifiMode::AccessPoint,
+                        false => WifiMode::Station,
+                    },
+                    ssid,
                     password,
-                })
-            }
-            // No SSID key means wifi was explicitly cleared
-            None => None,
-        };
+                }
+            } else {
+                WifiConfig::default()
+            };
+
+        let mdns_hostname = read_str(nvs, KEY_MDNS_HOSTNAME)
+            .and_then(|s| FixedStr::try_from(s.as_str()).ok())
+            .unwrap_or(defaults.mdns_hostname);
 
         let mut probe_cal = defaults.probe_cal;
         for (cal, keys) in probe_cal.iter_mut().zip(PROBE_KEYS.iter()) {
@@ -236,6 +293,7 @@ impl DeviceConfig {
                 TemperatureUnit::Celsius
             },
             wifi_config,
+            mdns_hostname,
         }
     }
 
@@ -269,10 +327,11 @@ impl DeviceConfig {
             && !pwd.is_empty()
             && let Ok(password) = FixedStr::try_from(pwd.as_str())
         {
-            config.wifi_config = Some(WifiConfig {
+            config.wifi_config = WifiConfig {
+                mode: WifiMode::Station,
                 ssid: ssid.as_str().into(),
                 password,
-            });
+            };
         }
 
         config
@@ -305,7 +364,7 @@ pub async fn device_config_task(
 ) -> ! {
     // Update flash on each config update.
     // Requires locking shared flash object if OTA write is writing image
-    let new_config_rcvr = server::DEVICE_CONFIG_UPDATE.receiver();
+    let new_config_rcvr = http_config::DEVICE_CONFIG_UPDATE.receiver();
     loop {
         let config = new_config_rcvr.receive().await;
         {
@@ -337,6 +396,8 @@ const KEY_LID_SW: &str = "lid_sw";
 const KEY_TEMP_UNIT: &str = "temp_unit";
 const KEY_WIFI_SSID: &str = "wifi_ssid";
 const KEY_WIFI_PWD: &str = "wifi_pwd";
+const KEY_WIFI_MODE: &str = "wifi_mode";
+const KEY_MDNS_HOSTNAME: &str = "mdns_host";
 
 // Key triplet for one ThermistorCalibration; the board NTC and each probe get
 // their own set so all five calibrations live under distinct keys.
@@ -374,11 +435,6 @@ const PROBE_KEYS: [ThermistorKeys; 4] = [
     },
 ];
 
-const EMPTY_PASSWORD: FixedStr<256> = FixedStr {
-    len: 0,
-    buf: [0u8; 256],
-};
-
 fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &str) -> bool {
     nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
 }
@@ -391,9 +447,13 @@ fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &str, default: f32) -> f32 {
     }
 }
 
-fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
+fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<bool> {
     nvs.get::<bool>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .unwrap_or(default)
+        .ok()
+}
+
+fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
+    try_read_bool(nvs, key).unwrap_or(default)
 }
 
 fn read_str(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<String> {
@@ -423,11 +483,6 @@ fn write_str(nvs: &mut shared_flash::FlashNvs, key: &str, value: &str) {
     }
 }
 
-fn delete_key(nvs: &mut shared_flash::FlashNvs, key: &str) {
-    if let Err(e) = nvs.delete(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
-        error!("Failed to delete {key} from NVS: {e:?}");
-    }
-}
 // Read a string the old firmware stored as a NUL-padded blob. Returns None if
 // the key is missing/unreadable or the bytes aren't valid UTF-8.
 fn read_old_blob_string(

@@ -56,11 +56,26 @@ package "ui_state.rs" {
     [UI Task] --> BUZZ_CMD
 }
 
-package "server.rs" {
-    interface SERVER_DEVICE_UPDATE
+package "device_config.rs" {
+    interface DEVICE_CONFIG
+    [Device Config Task] --> DEVICE_CONFIG
+}
+
+package "network.rs" {
+    interface SERVER_DEVICE_STATE_UPDATE
     interface DEVICE_CONFIG_UPDATE
-    [Server Task] --> SERVER_DEVICE_UPDATE
-    [Server Task] --> DEVICE_CONFIG_UPDATE
+
+    component "Network Task" {
+        [WiFi Supervisor] as wifi
+        [l3 Supervisor] as l3
+        [l4 Runner] as l4
+        [dhcp Server] as dhcp
+        [http Server] as http
+        [mDNS Responder] as mdns
+    }
+
+    http ---> SERVER_DEVICE_STATE_UPDATE
+    http ---> DEVICE_CONFIG_UPDATE
 }
 
     BOARD_TEMP -left-> [Thermocouple Task]
@@ -69,10 +84,14 @@ package "server.rs" {
     LID_STATE_SIGNAL --> [Device State Task]
     FAN_DUT_STATE_UPDATE --> [Device State Task]
     UI_DEVICE_STATE_UPDATE --> [Device State Task]
-    SERVER_DEVICE_UPDATE --> [Device State Task]
-    DEVICE_CONFIG_UPDATE --> [Device State Task]
-    DEVICE_STATE_CHANGE --> [Server Task]
-    HISTORY --> [Server Task]
+    SERVER_DEVICE_STATE_UPDATE --> [Device State Task]
+    DEVICE_CONFIG_UPDATE --> [Device Config Task]
+    DEVICE_CONFIG ----> [Network Task]
+    DEVICE_CONFIG ---> [mdns]
+    DEVICE_CONFIG --> [Fan Task]
+    DEVICE_CONFIG --> [UI Task]
+    DEVICE_STATE_CHANGE --> http
+    HISTORY --> http
     DEVICE_STATE_CHANGE --> [UI Task]
     BUTTON_CHANNEL --> [UI Task]
     ENCODER_CHANNEL --> [UI Task]
