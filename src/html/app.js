@@ -267,9 +267,7 @@
       this.statusBar.textContent = message;
       this.statusBar.className = `status-bar ${type}`;
       this.statusBar.classList.remove("hidden");
-      if (type === 'success') {
-        setTimeout(() => { this.statusBar.className = 'status-bar hidden'; }, 3000);
-      }
+      setTimeout(() => { this.statusBar.className = 'status-bar hidden'; }, (type === 'success' ? 3000 : 30000));
     }
 
     // Scroll update handlers
