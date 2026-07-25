@@ -8,7 +8,7 @@ Open source and stand alone firmware for MasterBuilt Gravity 800 charcoal smoker
 This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
 
 >>> [!caution] Caution - Alpha Firmware
-So far this project has mainly just been hacked together as a proof of concept. This shouldn't even be considered Alpha firmware:
+So far this project has mainly just been hacked together as a proof of concept. Expect that there will be bugs, you may need to touch the source code.
 
 1. No thought has been put into security or authentication.
 2. Do not expose this device to the internet. Even outside the lack of authentication, I cannot promise it is safe in any other way.
@@ -16,6 +16,12 @@ So far this project has mainly just been hacked together as a proof of concept. 
 >>>
 
 The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary MCU. The control board exposes an easily accessible UART programming header, and neither the MCU nor the factory firmware enable any flash-read or secure-boot protection — so we are free to load our own firmware. You just need the right firmware, and that is **FreeFall 800**.
+
+>>> [!note] Compatibility
+This has been built and tested against a Gravity 800 controller board with hardware version `ZH-PCB-331802-C-V09` running factory firmware version `3.0.01`.
+
+If you have a different board revision or firmware version it is possible there will be compatability issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
+>>>
 
 ## Feature Status
 ### Implemented
@@ -44,6 +50,16 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
 - [ ] Calibration interface
    - Partially implemented, can manually enter calibration values, no helper UI.
 - [ ] Improve Wifi configuration UI. Provide list of available networks to select from.
+
+## Requirements
+To build, flash, and run FreeFall 800 you'll need:
+
+- A computer running Linux, macOS, or Windows, with Rust installed (see [Building](#building)).
+- The Gravity 800 controller board, accessible enough to reach its programming header.
+- A [3.3 volt USB-Serial adapter](https://www.sparkfun.com/sparkfun-ftdi-basic-breakout-3-3v.html) and a few jumper wires — see [Flashing Firmware](#flashing-firmware).
+- The controller connected to its normal power supply while flashing. The serial adapter only carries the UART and boot-select lines; it does not power the board.
+
+<p><img src="doc/PLACEHOLDER-front-panel.png" alt="Front panel button layout" width="800" ></p>
 
 ## Building
 Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
@@ -83,6 +99,8 @@ The programming header is located on the back of the controller board with the f
 
 Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT` directly to ground if you just want to program the controller, if you want serial debug while firmware is running, connect to `GND` with a switch.
 
+The commands below use `/dev/ttyUSB0`, the typical Linux device name. On macOS look for `/dev/cu.usbserial-*`; on Windows use the `COMx` port shown in Device Manager.
+
 <p><img src="doc/programming_setup.png" alt="Programming Setup" width="800" ></p>
 
 >>> [!warning] Warning - Always back Up Your Firmware
@@ -97,7 +115,7 @@ This is alpha firmware. There are likely bugs, it very well may corrupt NVS stor
    ```bash
    espflash read-flash --port /dev/ttyUSB0 --baud 115200 --chip esp32 0 0x800000 firmware_dump.bin
    ```
-3. Tie "Boot Mode" pin (pin 4) on programming header to ground, and power up the controller. Screen should stay blank.
+3. Tie "Boot Mode" pin (pin 4) on programming header to ground, then power up the controller from its normal power supply (the serial adapter does not power the board). Screen should stay blank.
 4. Load firmware:
    ```bash
    cargo run --release
@@ -130,6 +148,52 @@ FreeFall 800 will attempt to connect to the configured network for 1 minute. If 
 3. Once connected, you can reconfigure the network (mode, SSID, hostname) as desired.
 <p><img src="doc/network_configuration.png" alt="Network configuration options" width="800" ></p>
 
+## OTA (Over-the-Air) Firmware Updates
+Once FreeFall 800 is flashed and on your network, you can update it again without reconnecting the serial adapter.
+
+### Building the OTA Image
+The firmware image used for OTA firmware updates is formatted slightly differently than the full ELF binary used with directly flahsing the controller. Use the `ota.sh` script to build the firmware and package the image using the `espflash save-image` utility:
+```bash
+$ ./ota.sh
+Building release firmware...
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.32s
+Creating OTA image...
+[2026-07-25T17:20:39Z INFO ] 🚀 A new version of espflash is available: v4.5.0
+Chip type:         esp32
+Merge:             false
+Skip padding:      false
+App/part. size:    970,720/2,097,152 bytes, 46.29%
+[2026-07-25T17:20:39Z INFO ] Image successfully saved!
+OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)./ota.sh
+```
+
+### Updating from the Command Line
+Once the OTA image is built, you can also use the `ota.sh` script to directly update firmware from the command line. Run `ota.sh` with the device's IP address or hostname, like: 
+```bash
+$ ./ota.sh freefall800.local
+Building release firmware...
+   Compiling freefall_800_fw v0.1.0 (~/freefall_800)
+    Finished `release` profile [optimized + debuginfo] target(s) in 23.26s
+Creating OTA image...
+Chip type:         esp32
+Merge:             false
+Skip padding:      false
+App/part. size:    970,720/2,097,152 bytes, 46.29%
+[2026-07-25T17:05:16Z INFO ] Image successfully saved!
+OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)
+Uploading to http://freefall800.local/api/ota ...
+Firmware updated, rebooting
+Update accepted; the device is verifying and rebooting
+```
+
+### Updating from the Web App
+If you already have a pre-built firmware image, such as one from the [release page](https://gitlab.com/prbs23/freefall_800/-/releases), you can update the FreeFall 800 firmware from the web app:
+1. Open the web app and go to the Firmware configuration section.
+2. Select  the `.ota.bin` OTA image file and click Upload.
+3. Once the firmware is uploaded it will show "Verifying..." and then the device will reboot and the app will reload.
+
+<p><img src="doc/ota_update.png" alt="Firmware update card in the web app" width="800" ></p>
+
 ## Non-Volatile Storage (NVS) Migration
 FreeFall 800 keeps its configuration and calibration values in its own NVS namespace (`freefall`), separate from the factory firmware's namespace (`storage`), so flashing FreeFall 800 should not overwrite anything the factory firmware stores.
 
@@ -148,6 +212,22 @@ If you would like to put the factory firmware back on your controller, run the f
 espflash write-bin --port /dev/ttyUSB0 --baud 115200 --chip esp32 0 firmware_dump.bin
 ```
 
+## Troubleshooting
+**espflash can't find the serial adapter, or "Permission denied" opening the port (Linux)**
+Add your user to the `dialout` group (`sudo usermod -aG dialout $USER`, then log out and back in), or run espflash with `sudo`.
+
+**espflash is able to find serial adapter, but fails to flash firmware**
+Check that the `BOOT` pin isn't reaching ground before power is applied — recheck the connection and make sure it's tied low first, then power on.
+
+**Can't reach `freefall800.local`**
+mDNS resolution isn't reliable on every network. Windows machines may need [Bonjour](https://support.apple.com/kb/DL999) installed, and some routers block multicast between an AP-mode device and its clients. As a fallback, connect directly by IP — `192.168.4.1` in Access Point mode, or check your router's DHCP client list in Station mode.
+
+**Device fell back to Access Point mode unexpectedly**
+It couldn't connect to the configured network within 60 seconds. Reconnect to the device's AP network and check the WiFi settings in the web app — a wrong password or an out-of-range network are the usual causes.
+
+**OTA update rejected with "current firmware not yet confirmed"**
+The currently running firmware is still within its 30-second trial boot window (see [OTA Firmware Updates](#ota-over-the-air-firmware-updates)). Wait a few seconds and retry.
+
 ## Architecture
 
 ### Tasks
@@ -164,6 +244,9 @@ The front panel UI roughly follows the state machine shown below. There are some
 ::include{file=doc/front_panel_ui.puml}
 ```
 
+
+## Reporting Issues
+Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).
 
 ## License
 Licensed under the GNU General Public License v3.0 — see [LICENSE](LICENSE).
