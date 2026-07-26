@@ -60,7 +60,7 @@ To build, flash, and run FreeFall 800 you'll need:
 - The controller connected to its normal power supply while flashing. The serial adapter only carries the UART and boot-select lines; it does not power the board.
 
 ## Building
-Currently, there are no binary releases of FreeFall 800 firmware, you will need to build the firmware from source. To build FreeFall 800 do the following:
+Pre-built firmware images are available on the [release page](https://gitlab.com/prbs23/freefall_800/-/releases). However, if you want to build FreeFall 800 from source instead use the following:
 
 1. Install Rust via [rustup](https://rustup.rs/) (this provides `cargo`).
 2. Install espup toolchain installer:
@@ -85,7 +85,7 @@ Currently, there are no binary releases of FreeFall 800 firmware, you will need 
 To flash the FreeFall 800 firmware onto the controller you will need a [3.3 volt USB-Serial adapter](https://www.sparkfun.com/sparkfun-ftdi-basic-breakout-3-3v.html).
 
 >>> [!warning]
-Using a 5V or other voltage serial adapter could damange your controller. Some adapters are configurable, make sure you are using 3.3 volts.
+Using a 5V or other voltage serial adapter could damage your controller. Some adapters are configurable, make sure you are using 3.3 volts.
 >>>
 
 The programming header is located on the back of the controller board with the following pinout:
@@ -115,9 +115,14 @@ This is alpha firmware. There are likely bugs, it very well may corrupt NVS stor
    ```
 3. Tie "Boot Mode" pin (pin 4) on programming header to ground, then power up the controller from its normal power supply (the serial adapter does not power the board). Screen should stay blank.
 4. Load firmware:
-   ```bash
-   cargo run --release
-   ```
+   - If you built from source:
+     ```bash
+     cargo run --release
+     ```
+   - If you downloaded a pre-built `Firmware Image` from the [release page](https://gitlab.com/prbs23/freefall_800/-/releases):
+     ```bash
+     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_800_fw
+     ```
 5. Release the `boot` pin, and power controller off and back on. You should see the firmware booting in the console. You can now unplug programming header and device should run on its own.
 
 ## Connecting to WiFi
