@@ -43,10 +43,6 @@ impl<'a> FanController<'a> {
 #[embassy_executor::task]
 pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
     const PERIOD: Duration = Duration::from_millis(1000);
-    const INTEGRAL_LIMIT: f32 = 100.0;
-    const GAIN_P: f32 = 5.0;
-    const GAIN_I: f32 = 0.5;
-    const GAIN_D: f32 = 1.0;
 
     let mut device_state_receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
     let mut device_state = device_state_receiver.get().await;
@@ -85,17 +81,22 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
                     .unwrap()
                     .lid_switch_enable))
         {
+            let pid_config = device_config::DEVICE_CONFIG
+                .anon_receiver()
+                .try_get()
+                .unwrap()
+                .pid_config;
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;
 
             let dt_s = (iter_start - prev_iter_start).as_millis() as f32 / 1000.0;
-            let p_term = GAIN_P * error;
-            let d_term = GAIN_D * (error - prev_error) / dt_s;
+            let p_term = pid_config.gain_p * error;
+            let d_term = pid_config.gain_d * (error - prev_error) / dt_s;
 
             // Tentatively integrate
-            let tentative_accum =
-                (error_accum + error * dt_s).clamp(-INTEGRAL_LIMIT, INTEGRAL_LIMIT);
-            let tentative_output = p_term + GAIN_I * tentative_accum + d_term;
+            let tentative_accum = (error_accum + error * dt_s)
+                .clamp(-pid_config.integral_limit, pid_config.integral_limit);
+            let tentative_output = p_term + pid_config.gain_i * tentative_accum + d_term;
 
             // Only commit the integration if it's not pushing further into saturation
             let saturated_high = tentative_output > 100.0 && error > 0.0;
@@ -104,7 +105,7 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
                 error_accum = tentative_accum;
             }
 
-            let pid_result = p_term + GAIN_I * error_accum + d_term;
+            let pid_result = p_term + pid_config.gain_i * error_accum + d_term;
             let fan_speed = pid_result.clamp(0.0, 100.0) as u8;
 
             fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);

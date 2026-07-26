@@ -39,7 +39,7 @@ pub struct ButtonEvent {
 
 pub static BUTTON_CHANNEL: Channel<CriticalSectionRawMutex, ButtonEvent, 2> = Channel::new();
 pub static BOARD_TEMP: Mutex<CriticalSectionRawMutex, RefCell<f32>> =
-    Mutex::new(RefCell::new(75.0));
+    Mutex::new(RefCell::new(25.0));
 pub static PROBE_TEMPS: Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
 
 #[derive(Debug, Clone, Copy, PartialEq)]

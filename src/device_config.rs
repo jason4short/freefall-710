@@ -144,8 +144,8 @@ impl Default for DeviceConfig {
     fn default() -> Self {
         DeviceConfig {
             pid_config: PIDConfig {
-                gain_p: 0.2,
-                gain_i: 0.05,
+                gain_p: 5.0,
+                gain_i: 0.5,
                 gain_d: 1.0,
                 integral_limit: 100.0,
             },
