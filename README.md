@@ -59,10 +59,8 @@ To build, flash, and run FreeFall 800 you'll need:
 - A [3.3 volt USB-Serial adapter](https://www.sparkfun.com/sparkfun-ftdi-basic-breakout-3-3v.html) and a few jumper wires — see [Flashing Firmware](#flashing-firmware).
 - The controller connected to its normal power supply while flashing. The serial adapter only carries the UART and boot-select lines; it does not power the board.
 
-<p><img src="doc/PLACEHOLDER-front-panel.png" alt="Front panel button layout" width="800" ></p>
-
 ## Building
-Currently, there are no binary releases of **FreeFall 800** firmware, you will need to build the firmware from source. To build **FreeFall 800** do the following:
+Currently, there are no binary releases of FreeFall 800 firmware, you will need to build the firmware from source. To build FreeFall 800 do the following:
 
 1. Install Rust via [rustup](https://rustup.rs/) (this provides `cargo`).
 2. Install espup toolchain installer:
@@ -243,7 +241,6 @@ The front panel UI roughly follows the state machine shown below. There are some
 ```plantuml
 ::include{file=doc/front_panel_ui.puml}
 ```
-
 
 ## Reporting Issues
 Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).
