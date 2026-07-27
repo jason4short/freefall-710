@@ -10,9 +10,10 @@ variables:
   # The "esp" toolchain is installed for the image's "esp" user. Pin RUSTUP_HOME
   # so rustup finds it regardless of which user the runner executes as.
   RUSTUP_HOME: "/home/esp/.rustup"
+  GIT_COMMIT_BRANCH: $CI_COMMIT_BRANCH
 
 default:
-  image: espressif/idf-rust:esp32_latest
+  image: espressif/idf-rust:esp32_1.95.0.0
   cache:
     # Invalidate the cache when dependencies change.
     key:
@@ -21,9 +22,16 @@ default:
     paths:
       - .cargo-home/registry/index/
       - .cargo-home/registry/cache/
+      - .cargo-home/registry/src/
       - .cargo-home/git/db/
+      - .cargo-home/git/checkouts/
       - target/
   before_script:
+    # The runner checks the repo out as a different user than the image's
+    # "esp" user builds as. Git refuses to touch a repo it doesn't own
+    # unless told it's safe, which prevents build.sh from running Git commands
+    # to determine build sha and branch.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # Puts the xtensa-esp-elf GCC linker (used for the final link) on PATH.
     # The image only sources this from .bashrc, which CI's non-interactive
     # shell does not read.
