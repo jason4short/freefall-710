@@ -21,13 +21,15 @@ default:
     paths:
       - .cargo-home/registry/index/
       - .cargo-home/registry/cache/
+      - .cargo-home/registry/src/
       - .cargo-home/git/db/
+      - .cargo-home/git/checkouts/
       - target/
   before_script:
     # The runner checks the repo out as a different user than the image's
-    # "esp" user builds as; git refuses to touch a repo it doesn't own
-    # unless told it's safe, which otherwise breaks build.rs's `git`
-    # invocations (GIT_SHA/GIT_BRANCH end up "unknown"/"-dirty").
+    # "esp" user builds as. Git refuses to touch a repo it doesn't own
+    # unless told it's safe, which prevents build.sh from running Git commands
+    # to determine build sha and branch.
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # Puts the xtensa-esp-elf GCC linker (used for the final link) on PATH.
     # The image only sources this from .bashrc, which CI's non-interactive
