@@ -48,7 +48,11 @@ fn main() {
     if dirty(&["diff", "--quiet"]) || dirty(&["diff", "--cached", "--quiet"]) {
         sha.push_str("-dirty");
     }
-    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    // If the GIT_COMMIT_BRANCH environment variable is set, use it. Otherwise try to get the branch from git.
+    let branch = env::var("GIT_COMMIT_BRANCH")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"]));
 
     let build_time = Command::new("date")
         .args(["-u", "+%Y-%m-%d %H:%M:%S UTC"])

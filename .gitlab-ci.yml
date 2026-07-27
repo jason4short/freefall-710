@@ -10,6 +10,7 @@ variables:
   # The "esp" toolchain is installed for the image's "esp" user. Pin RUSTUP_HOME
   # so rustup finds it regardless of which user the runner executes as.
   RUSTUP_HOME: "/home/esp/.rustup"
+  GIT_COMMIT_BRANCH: $CI_COMMIT_BRANCH
 
 default:
   image: espressif/idf-rust:esp32_1.95.0.0
