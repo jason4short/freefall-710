@@ -1,4 +1,5 @@
 use alloc::string::String;
+use core::fmt::Write as _;
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use picoserve::response::StatusCode;
@@ -47,8 +48,8 @@ pub struct ApiDeviceConfig {
     pub temp_unit_f: bool,
     pub wifi_config: ApiWifiConfig,
     pub mdns_hostname: String,
-    // Build metadata, output-only (populated from build.rs env vars on GET,
-    // ignored on POST).
+    // Device identity/build metadata, output-only (populated from efuse and
+    // build.rs env vars on GET, ignored on POST).
     #[serde(skip_deserializing)]
     pub version: &'static str,
     #[serde(skip_deserializing)]
@@ -57,6 +58,8 @@ pub struct ApiDeviceConfig {
     pub build_branch: &'static str,
     #[serde(skip_deserializing)]
     pub build_time: &'static str,
+    #[serde(skip_deserializing)]
+    pub mac_address: String,
 }
 
 impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
@@ -115,6 +118,18 @@ impl From<DeviceConfig> for ApiDeviceConfig {
                 password: config.wifi_config.password.into(),
             },
             mdns_hostname: config.mdns_hostname.into(),
+            mac_address: {
+                let bytes = esp_hal::efuse::base_mac_address();
+                let bytes = bytes.as_bytes();
+                let mut mac_address = String::with_capacity(17);
+                write!(
+                    mac_address,
+                    "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+                    bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
+                )
+                .unwrap();
+                mac_address
+            },
             version: env!("CARGO_PKG_VERSION"),
             build_sha: env!("GIT_SHA"),
             build_branch: env!("GIT_BRANCH"),

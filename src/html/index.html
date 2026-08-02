@@ -48,7 +48,8 @@
             version: document.getElementById("configBuildVersionValue"),
             branch: document.getElementById("configBuildBranchValue"),
             commit: document.getElementById("configBuildCommitValue"),
-            time: document.getElementById("configBuildTimeValue")
+            time: document.getElementById("configBuildTimeValue"),
+            mac: document.getElementById("configMacAddressValue")
           },
           reboot: document.getElementById("configRebootButton"),
           firmwareFile: document.getElementById("configFirmwareFileInput"),
@@ -352,6 +353,11 @@
       <div class="card-sub">Built</div>
       <div class="card-value-row">
         <span class="card-unit"><code id="configBuildTimeValue">--</code></span>
+      </div>
+
+      <div class="card-sub">MAC Address</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configMacAddressValue">--</code></span>
       </div>
 
       <div class="card-sub">Reboot Device</div>
