@@ -1,0 +1,208 @@
+# HTTP API Reference
+
+FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication, and returns CORS headers to allow access from any host.
+
+## Conventions
+
+- All request/response bodies are JSON (`Content-Type: application/json`)
+  unless noted otherwise (firmware upload uses raw bytes).
+- Temperatures are always in Celsius, regardless of the `temp_unit_f` display
+  preference in `/api/config`.
+- Durations are always represented in seconds.
+- Fields typed `Option<T>` are serialized as the value or JSON `null`.
+- Endpoints that don't return a body respond `200 OK` with an empty body.
+
+| Method | Path           | Description                                       |
+|--------|----------------|---------------------------------------------------|
+| GET    | `/api/status`  | Live sensor/device status                         |
+| GET    | `/api/control` | Current setpoints                                 |
+| POST   | `/api/control` | Update setpoints                                  |
+| GET    | `/api/config`  | Device configuration, calibration, and build info |
+| POST   | `/api/config`  | Update device configuration, and calibration      |
+| GET    | `/api/history` | Status and control sample history (newest-first)  |
+| POST   | `/api/ota`     | Over-The-Air firmware image upload                |
+| POST   | `/api/reboot`  | Reboot the device                                 |
+
+---
+
+## GET /api/status
+
+Live, read-only device status. Returns the current measured grill and probe temperatures, as well as the remaining timer duration, fan speed, and lid state.
+
+### Response `200 OK`
+
+```jsonc
+{
+  "current_temp_c": 182.4,      // grill temp, null if no valid reading
+  "timer_remaining_s": 1734,    // null if timer is not set
+  "probe_temp_c": [145.0, null, null, null], // probe temperatures, null if disconnected
+  "fan_speed_pct": 62,
+  "power_on": true,
+  "lid_open": false
+}
+```
+
+---
+
+## GET /api/control
+
+Returns current control setpoints for grill temperature, probe alarm temperatures, and timer duration. A null value indicates that control has not been set.
+
+### Response `200 OK`
+
+```jsonc
+{
+  "set_temp_c": 135.0,             // null if no setpoint
+  "timer_duration_s": 5400,        // null if no timer is set
+  "probe_set_temp_c": [71.0, null, null, null]
+}
+```
+
+## POST /api/control
+
+Update control setpoints. Only the fields present in the POST request are modified; missing fields are not modified.
+
+- **Field omitted** — left unchanged.
+- **Field `null`** — cleared/reset (see per-field behavior below).
+- **Field set to a value** — applied.
+
+| Field               | Type                         | On explicit `null`                              |
+|---------------------|-------------------------------|--------------------------------------------------|
+| `power_on`          | `bool`                        | Treated as `false` (device is powered off)        |
+| `set_temp_c`        | `f32`                         | Clears the setpoint                               |
+| `timer_duration_s`  | `u64`                         | Cancels the running timer, if one is active       |
+| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32` | Clears that probe's setpoint                    |
+
+>>> [!note] Note:
+`probe_set_temp_c` is an **object keyed by probe index as a string**
+(`"0"`–`"3"`) for PUT requests, unlike the 4-element array returned by GET
+endpoints. This allows any subset of the probes to be modified without modifying all four.
+
+### Request example
+
+```json
+{
+  "power_on": true,
+  "set_temp_c": 135.0,
+  "timer_duration_s": null,
+  "probe_set_temp_c": {
+    "0": 71.0,
+    "1": null
+  }
+}
+```
+
+### Response
+
+`200 OK`, empty body.
+
+---
+
+## GET /api/config
+
+Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi configuration, mDNS hostname. In addition to configurable values, the `/api/config` endpoint also returns read-only device identity/build metadata.
+
+### Response `200 OK`
+
+```jsonc
+{
+  "gain_p": 5.0,
+  "gain_i": 0.5,
+  "gain_d": 1.0,
+  "integral_limit": 100.0,
+  "board_ntc_cal": { "t0_c": 25.0, "r0_ohm": 10000.0, "beta": 4104.0 },
+  "probe_cal": [
+    { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
+    { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
+    { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
+    { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 }
+  ],
+  "thermocouple_cal": { "scale": 0.002169683, "offset": 0.0 },
+  "lid_switch_enable": true,
+  "temp_unit_f": true,
+  "wifi_config": {
+    "station_mode": false,
+    "ssid": "freefall_800_A1B2C3",
+    "password": "Gravity800"
+  },
+  "mdns_hostname": "freefall800",
+
+  // Output-only: ignored if present in a POST body.
+  "version": "x.x.x",
+  "build_sha": "xxxxxxx",
+  "build_branch": "main",
+  "build_time": "0000-00-00T00:00:00Z",
+  "mac_address": "A1:B2:C3:D4:E5:F6"
+}
+```
+
+### POST /api/config
+
+Update the entire configuration state (this does not support the PATCH behavior used by the `/api/control` endpoint). Output-only fields (`version`,
+`build_sha`, `build_branch`, `build_time`, `mac_address`) are ignored if
+present in the body.
+
+FreeFall 800 firmware validates the provided configuration. It will return `400 Bad Request` with a plain-text message on failure:
+
+| Field                    | Constraint                          |
+|--------------------------|-------------------------------------|
+| `wifi_config.ssid`       | ≤ 32 bytes                          |
+| `wifi_config.password`   | 8–64 bytes                          |
+| `mdns_hostname`          | non-empty, ≤ 63 bytes               |
+
+Applying WiFi/mDNS changes typically causes the device to re-associate and
+its IP/hostname to change; the client that issued the request may lose its
+connection when that happens.
+
+### Response
+
+`200 OK` with empty body on success, `400 Bad Request` with a plain-text
+error message on validation failure.
+
+---
+
+## GET /api/history
+
+Streams historical samples of status and control values. FreeFall 800 stores up to 760 samples and 12 hours of samples. When the history buffer is filled it is decimated by a factor of 2 and sampling continues. Samples are returned as a list of objects in reverse chronological order (newest first), using HTTP chunked transfer encoding.
+
+### Response `200 OK`
+
+```jsonc
+[
+  {
+    "age": 12,                 // seconds before the response snapshot time
+    "current_temp_c": 181.9,
+    "probe_temp_c": [144.5, null, null, null],
+    "set_temp_c": 135.0,
+    "probe_set_temp_c": [71.0, null, null, null],
+    "fan_speed_pct": 60
+  },
+  // ...
+]
+```
+
+---
+
+## POST /api/ota
+
+Endpoint for Over-The-Air firmware uploads. On a successful upload the firmware will reboot into the new firmware image. The body of the request is the OTA firmware image as raw bytes (`Content-Type: application/octet-stream`). The `ota.sh` script should be used to produce the OTA firmware image, this works by extracting the firmware flash sector using `espflash save-image` and appending a SHA-256 digest to the end.
+
+>>> [!note] Note:
+Only one OTA firmware upload can be active at a time. If a second upload is attempted while there is already one in progress a 409 Conflict status code is returned.
+
+### Response
+
+| Status                     | Meaning                                                        |
+|-----------------------------|------------------------------------------------------------------|
+| `200 OK`                    | Firmware updated, device will reboot and reconnect shortly |
+| `400 Bad Request`            | Image too small or large, bad firmware magic bytes, SHA mismatch, or read error |
+| `409 Conflict`               | An OTA update is already in progress, or current firmware isn't confirmed yet |
+| `500 Internal Server Error`  | Flash/bootloader error                                          |
+
+## POST /api/reboot
+
+Reboots the device unconditionally. Does not require any payload, an empty POST request will initiate a reboot.
+
+### Response
+
+`200 OK`, `"Rebooting"`. The device resets ~500ms after the response is sent.

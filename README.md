@@ -247,6 +247,9 @@ The front panel UI roughly follows the state machine shown below. There are some
 ::include{file=doc/front_panel_ui.puml}
 ```
 
+## HTTP API
+FreeFall 800 exposes a JSON HTTP API on port 80, used by the web app. See [doc/api.md](doc/api.md) for the full API reference.
+
 ## Reporting Issues
 Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).
 

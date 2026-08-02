@@ -563,6 +563,7 @@
           this.configControls.build.commit.textContent = configData.build_sha;
           this.configControls.build.branch.textContent = configData.build_branch;
           this.configControls.build.time.textContent = configData.build_time;
+          this.configControls.build.mac.textContent = configData.mac_address;
           this.configControls.pid.proportional.value = configData.gain_p.toFixed(1);
           this.configControls.pid.integral.value = configData.gain_i.toFixed(1);
           this.configControls.pid.derivative.value = configData.gain_d.toFixed(1);
