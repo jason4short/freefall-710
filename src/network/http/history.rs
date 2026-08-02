@@ -46,37 +46,39 @@ impl HistoryResponseSample {
 // Using Serde serialization would force a heap allocation per sample, where as
 // if we manually implement our own serialization that can operate on a the ChunkWriter
 // the json data is writen directly into the reponse buffer with no allocation.
+//
+// Floats are formatted with `ryu` rather than `{}` (core's default float Display).
+// core's shortest-round-trip formatter (grisu) reserves >1.5KB of stack per call
+// for its digit-generation buffers; with only ~39KB of stack total (shared by every
+// embassy task on this single-core executor) and up to 9 floats formatted per sample,
+// that was enough to trip the stack guard and hang the device. ryu's formatter has a
+// small, fixed-size buffer and is what picoserve's own JSON serializer uses for floats.
+fn write_temp(f: &mut fmt::Formatter<'_>, t: Option<f32>) -> fmt::Result {
+    match t {
+        Some(t) => f.write_str(ryu::Buffer::new().format_finite(t)),
+        None => f.write_str("null"),
+    }
+}
+
 impl fmt::Display for HistoryResponseSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{{\"age\":{},\"current_temp_c\":", self.age)?;
-        match self.current_temp_c {
-            Some(t) => write!(f, "{t}")?,
-            None => write!(f, "null")?,
-        }
+        write_temp(f, self.current_temp_c)?;
         write!(f, ",\"probe_temp_c\":[")?;
         for (i, p) in self.probe_temp_c.iter().enumerate() {
             if i > 0 {
                 write!(f, ",")?;
             }
-            match p {
-                Some(t) => write!(f, "{t}")?,
-                None => write!(f, "null")?,
-            }
+            write_temp(f, *p)?;
         }
         write!(f, "],\"set_temp_c\":")?;
-        match self.set_temp_c {
-            Some(t) => write!(f, "{t}")?,
-            None => write!(f, "null")?,
-        }
+        write_temp(f, self.set_temp_c)?;
         write!(f, ",\"probe_set_temp_c\":[")?;
         for (i, p) in self.probe_set_temp_c.iter().enumerate() {
             if i > 0 {
                 write!(f, ",")?;
             }
-            match p {
-                Some(t) => write!(f, "{t}")?,
-                None => write!(f, "null")?,
-            }
+            write_temp(f, *p)?;
         }
         write!(f, "],\"fan_speed_pct\":{}}}", self.fan_speed_pct)
     }
