@@ -44,6 +44,9 @@ If you have a different board revision or firmware version it is possible there 
 - [x] Download temperature history
 - [x] Support for access point WiFi mode, for initial setup or standalone operation
 - [x] Enable mDNS to simplify connecting to device
+- [x] [Home Assistant](https://www.home-assistant.io/) integration
+  - Install the [prbs23/freefall_800_ha_integration](https://gitlab.com/prbs23/freefall_800_ha_integration) integration into your Home Assistant instance.
+  - Provides basic control and monitoring of FreeFall 800 firmware.
 
 ### To Do
 - [ ] Interface refinements
