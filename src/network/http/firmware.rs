@@ -89,9 +89,12 @@ fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
 pub(crate) async fn handle_ota_post(
     OtaUpload(outcome): OtaUpload,
 ) -> impl picoserve::response::IntoResponse {
-     match outcome {
+    match outcome {
         Ok(()) => MaybeReboot {
-            response: picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting"),
+            response: picoserve::response::Response::new(
+                StatusCode::OK,
+                "Firmware updated, rebooting",
+            ),
             reboot: true,
         },
         Err((status, msg)) => MaybeReboot {
