@@ -40,7 +40,7 @@ const CORS_PREFLIGHT: &[(&str, &str)] = &[
 ];
 
 // Number of concurrent HTTP connections supported, each one needs it's own "thread"
-pub const MAX_CONNECTIONS: usize = 3;
+pub const MAX_CONNECTIONS: usize = 6;
 
 static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
     start_read_request: Duration::from_secs(5),
@@ -68,10 +68,13 @@ pub(crate) enum ConnectionState {
 
 pub async fn run(net_stack: Stack<'_>) {
     const _: () = assert!(
-        MAX_CONNECTIONS == 3,
+        MAX_CONNECTIONS == 6,
         "Update the pinned locals below to match MAX_CONNECTIONS"
     );
     embassy_futures::join::join_array([
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
