@@ -1,5 +1,8 @@
+use core::cell::{Ref, RefCell};
+
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
+use picoserve::extract::State;
 use serde::{Deserialize, Deserializer, Serialize};
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -8,7 +11,7 @@ use log::info;
 
 use crate::device_state::{self, DeviceState};
 
-use super::CORS_ORIGIN;
+use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
@@ -92,13 +95,21 @@ where
     }
 }
 
-pub(crate) async fn handle_control_get() -> impl picoserve::response::IntoResponse {
+pub(crate) async fn handle_control_get(
+    State(scratch): State<&RefCell<ConnectionState>>,
+) -> impl picoserve::response::IntoResponse {
     let state = device_state::DEVICE_STATE_CHANGE
         .anon_receiver()
         .try_get()
         .unwrap_or_else(DeviceState::idle);
 
-    picoserve::response::Json(ApiControlResponse::from(state))
+    scratch.replace(ConnectionState::Control(ApiControlResponse::from(state)));
+    let control_ref = Ref::map(scratch.borrow(), |s| match s {
+        ConnectionState::Control(v) => v,
+        _ => unreachable!(),
+    });
+
+    picoserve::response::Json(SerializeRef(control_ref))
         .into_response()
         .with_headers(CORS_ORIGIN)
 }

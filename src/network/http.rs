@@ -1,8 +1,9 @@
-use core::cell::Cell;
+use alloc::vec;
+use core::cell::RefCell;
 use core::pin::pin;
 
 use embassy_net::{Stack, tcp::Error as TcpError, tcp::TcpSocket};
-use embassy_time::{Duration, Timer};
+use embassy_time::Duration;
 use picoserve::{
     Error as ServerError,
     response::StatusCode,
@@ -19,6 +20,17 @@ pub mod firmware;
 pub mod history;
 pub mod status;
 
+// Wrapper type around a reference to allow `picoserve::response::Json` to
+// serialize it. Functionally this just dereferences the value before
+// calling serialize. Used by the http endpoints.
+pub(crate) struct SerializeRef<'a, T: serde::Serialize>(pub core::cell::Ref<'a, T>);
+
+impl<T: serde::Serialize> serde::Serialize for SerializeRef<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (*self.0).serialize(serializer)
+    }
+}
+
 const CORS_ORIGIN: (&str, &str) = ("Access-Control-Allow-Origin", "*");
 const CORS_PREFLIGHT: &[(&str, &str)] = &[
     ("Access-Control-Allow-Origin", "*"),
@@ -28,7 +40,7 @@ const CORS_PREFLIGHT: &[(&str, &str)] = &[
 ];
 
 // Number of concurrent HTTP connections supported, each one needs it's own "thread"
-pub const MAX_CONNECTIONS: usize = 3;
+pub const MAX_CONNECTIONS: usize = 6;
 
 static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
     start_read_request: Duration::from_secs(5),
@@ -46,12 +58,23 @@ async fn handle_options() -> impl picoserve::response::IntoResponse {
     picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
 }
 
+// Connection thread local storage buffer that is passed as reference to handlers.
+pub(crate) enum ConnectionState {
+    Empty,
+    Status(status::ApiStatusResponse),
+    Control(control::ApiControlResponse),
+    Config(config::ApiDeviceConfig),
+}
+
 pub async fn run(net_stack: Stack<'_>) {
     const _: () = assert!(
-        MAX_CONNECTIONS == 3,
+        MAX_CONNECTIONS == 6,
         "Update the pinned locals below to match MAX_CONNECTIONS"
     );
     embassy_futures::join::join_array([
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
         pin!(serve_connection(net_stack)),
@@ -62,7 +85,7 @@ pub async fn run(net_stack: Stack<'_>) {
 // Single connection HTTP server process. Run as many instances in paralllel as
 // supported connections
 async fn serve_connection(net_stack: Stack<'_>) {
-    let reboot_pending: Cell<bool> = Cell::new(false);
+    let conn_state: RefCell<ConnectionState> = RefCell::new(ConnectionState::Empty);
 
     let app = picoserve::Router::new()
         .route(
@@ -76,33 +99,44 @@ async fn serve_connection(net_stack: Stack<'_>) {
                 ],
             )),
         )
-        .route("/api/status", get(status::handle_status))
-        .route("/api/history", get(history::handle_history))
+        .route(
+            "/api/status",
+            get::<&RefCell<ConnectionState>, (), _, _>(status::handle_status),
+        )
+        .route(
+            "/api/history",
+            get::<&RefCell<ConnectionState>, (), _, _>(history::handle_history),
+        )
         .route(
             "/api/control",
-            get(control::handle_control_get)
+            get::<&RefCell<ConnectionState>, (), _, _>(control::handle_control_get)
                 .post(control::handle_control_post)
                 .options(handle_options),
         )
         .route(
             "/api/config",
-            get(config::handle_config_get)
+            get::<&RefCell<ConnectionState>, (), _, _>(config::handle_config_get)
                 .post(config::handle_config_post)
                 .options(handle_options),
         )
         .route(
             "/api/ota",
-            post(firmware::handle_ota_post).options(handle_options),
+            post::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_ota_post)
+                .options(handle_options),
         )
         .route(
             "/api/reboot",
-            post(firmware::handle_reboot_post).options(handle_options),
+            post::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_reboot_post)
+                .options(handle_options),
         )
-        .with_state(&reboot_pending);
+        .with_state(&conn_state);
 
-    let mut rx_buf = [0u8; 1536];
-    let mut tx_buf = [0u8; 1536];
-    let mut http_buf = [0u8; 2048];
+    // Connection buffers are heap allocated. This should be okay because they are a fixed size and
+    // number of instances that are allocated when the network stack starts. So if this over-subscribes
+    // the heap we will see it immediately.
+    let mut rx_buf = vec![0u8; 1536];
+    let mut tx_buf = vec![0u8; 1536];
+    let mut http_buf = vec![0u8; 2048];
 
     loop {
         let mut socket = TcpSocket::new(net_stack, &mut rx_buf, &mut tx_buf);
@@ -131,12 +165,6 @@ async fn serve_connection(net_stack: Stack<'_>) {
             Err(e) => {
                 info!("[http] accept error: {:?}", e);
             }
-        }
-
-        // If we've just done a OTA update, issue a reboot from the thread that handled the OTA request
-        if reboot_pending.get() {
-            Timer::after(Duration::from_millis(500)).await;
-            esp_hal::system::software_reset();
         }
     }
 }

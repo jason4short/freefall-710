@@ -1,8 +1,9 @@
 use alloc::string::String;
+use core::cell::{Ref, RefCell};
 use core::fmt::Write as _;
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use picoserve::response::StatusCode;
+use picoserve::{extract::State, response::StatusCode};
 use serde::{Deserialize, Serialize};
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -11,7 +12,7 @@ use log::info;
 
 use crate::device_config::{self, DeviceConfig};
 
-use super::CORS_ORIGIN;
+use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
 
 pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 2> = Channel::new();
 
@@ -138,13 +139,21 @@ impl From<DeviceConfig> for ApiDeviceConfig {
     }
 }
 
-pub(crate) async fn handle_config_get() -> impl picoserve::response::IntoResponse {
+pub(crate) async fn handle_config_get(
+    State(scratch): State<&RefCell<ConnectionState>>,
+) -> impl picoserve::response::IntoResponse {
     let config = device_config::DEVICE_CONFIG
         .anon_receiver()
         .try_get()
         .unwrap();
 
-    picoserve::response::Json(ApiDeviceConfig::from(config))
+    scratch.replace(ConnectionState::Config(ApiDeviceConfig::from(config)));
+    let config_ref = Ref::map(scratch.borrow(), |s| match s {
+        ConnectionState::Config(v) => v,
+        _ => unreachable!(),
+    });
+
+    picoserve::response::Json(SerializeRef(config_ref))
         .into_response()
         .with_headers(CORS_ORIGIN)
 }
