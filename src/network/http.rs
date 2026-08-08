@@ -1,4 +1,4 @@
-use core::cell::Cell;
+use alloc::vec;
 use core::pin::pin;
 
 use embassy_net::{Stack, tcp::Error as TcpError, tcp::TcpSocket};
@@ -98,11 +98,13 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/reboot",
             post(firmware::handle_reboot_post).options(handle_options),
         )
-        .with_state(&reboot_pending);
 
-    let mut rx_buf = [0u8; 1536];
-    let mut tx_buf = [0u8; 1536];
-    let mut http_buf = [0u8; 2048];
+    // Connection buffers are heap allocated. This should be okay because they are a fixed size and
+    // number of instances that are allocated when the network stack starts. So if this over-subscribes
+    // the heap we will see it immediately.
+    let mut rx_buf = vec![0u8; 1536];
+    let mut tx_buf = vec![0u8; 1536];
+    let mut http_buf = vec![0u8; 2048];
 
     loop {
         let mut socket = TcpSocket::new(net_stack, &mut rx_buf, &mut tx_buf);
