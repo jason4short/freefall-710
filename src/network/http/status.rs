@@ -1,4 +1,7 @@
+use core::cell::{Ref, RefCell};
+
 use esp_hal::time::Instant as HalInstant;
+use picoserve::extract::State;
 use serde::Serialize;
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -10,7 +13,7 @@ use crate::{
     lid_switch::LidState,
 };
 
-use super::CORS_ORIGIN;
+use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
 
 #[derive(Clone, Serialize)]
 pub struct ApiStatusResponse {
@@ -44,13 +47,21 @@ impl From<DeviceState> for ApiStatusResponse {
     }
 }
 
-pub(crate) async fn handle_status() -> impl picoserve::response::IntoResponse {
+pub(crate) async fn handle_status(
+    State(scratch): State<&RefCell<ConnectionState>>,
+) -> impl picoserve::response::IntoResponse {
     let state = device_state::DEVICE_STATE_CHANGE
         .anon_receiver()
         .try_get()
         .unwrap_or_else(DeviceState::idle);
 
-    picoserve::response::Json(ApiStatusResponse::from(state))
+    scratch.replace(ConnectionState::Status(ApiStatusResponse::from(state)));
+    let status_ref = Ref::map(scratch.borrow(), |s| match s {
+        ConnectionState::Status(v) => v,
+        _ => unreachable!(),
+    });
+
+    picoserve::response::Json(SerializeRef(status_ref))
         .into_response()
         .with_headers(CORS_ORIGIN)
 }

@@ -1,6 +1,5 @@
-use core::cell::Cell;
-
-use picoserve::{extract::State, response::StatusCode};
+use embassy_time::{Duration, Timer};
+use picoserve::response::StatusCode;
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
@@ -9,6 +8,30 @@ use log::info;
 use crate::ota;
 
 use super::CORS_ORIGIN;
+
+// Wraps a response that can optionally trigger a device reboot after the response is sent.
+struct MaybeReboot<R> {
+    response: R,
+    reboot: bool,
+}
+
+impl<R: picoserve::response::IntoResponse> picoserve::response::IntoResponse for MaybeReboot<R> {
+    async fn write_to<
+        Conn: picoserve::io::Read,
+        W: picoserve::response::ResponseWriter<Error = Conn::Error>,
+    >(
+        self,
+        connection: picoserve::response::Connection<'_, Conn>,
+        response_writer: W,
+    ) -> Result<picoserve::ResponseSent, W::Error> {
+        let sent = self.response.write_to(connection, response_writer).await?;
+        if self.reboot {
+            Timer::after(Duration::from_millis(500)).await;
+            esp_hal::system::software_reset();
+        }
+        Ok(sent)
+    }
+}
 
 /// Extractor that streams the request body (a firmware image) straight into the
 /// inactive OTA slot. The whole update happens in `from_request`, where the body
@@ -64,22 +87,24 @@ fn ota_error_response(e: ota::OtaError) -> (StatusCode, &'static str) {
 }
 
 pub(crate) async fn handle_ota_post(
-    State(reboot_pending): State<&Cell<bool>>,
     OtaUpload(outcome): OtaUpload,
 ) -> impl picoserve::response::IntoResponse {
-    match outcome {
-        Ok(()) => {
-            reboot_pending.set(true);
-            picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting")
-        }
-        Err((status, msg)) => picoserve::response::Response::new(status, msg),
+     match outcome {
+        Ok(()) => MaybeReboot {
+            response: picoserve::response::Response::new(StatusCode::OK, "Firmware updated, rebooting"),
+            reboot: true,
+        },
+        Err((status, msg)) => MaybeReboot {
+            response: picoserve::response::Response::new(status, msg),
+            reboot: false,
+        },
     }
-    .with_headers(CORS_ORIGIN)
 }
 
-pub(crate) async fn handle_reboot_post(
-    State(reboot_pending): State<&Cell<bool>>,
-) -> impl picoserve::response::IntoResponse {
-    reboot_pending.set(true);
-    picoserve::response::Response::new(StatusCode::OK, "Rebooting").with_headers(CORS_ORIGIN)
+pub(crate) async fn handle_reboot_post() -> impl picoserve::response::IntoResponse {
+    MaybeReboot {
+        response: picoserve::response::Response::new(StatusCode::OK, "Rebooting")
+            .with_headers(CORS_ORIGIN),
+        reboot: true,
+    }
 }
