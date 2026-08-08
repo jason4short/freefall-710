@@ -62,7 +62,7 @@ smoltcp = { version = "0.13.0", default-features = false, features = [
 critical-section = "1.2.0"
 static_cell      = "2.1.1"
 libm = "0.2.16"
-picoserve = { version = "0.18.0", features = ["json", "embassy"] }
+picoserve = { git = "https://github.com/sammhicks/picoserve", branch = "development", features = ["json", "embassy"] }
 ryu = { version = "1.0.23", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless = "0.9.3"
