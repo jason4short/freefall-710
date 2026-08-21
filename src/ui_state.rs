@@ -15,10 +15,37 @@ use crate::thermistor::degrees_c_to_f;
 use crate::{
     adc::{self, Button, ButtonEventType},
     device_state::{self, DeviceState},
-    encoder::{self, EncoderEventType, EncoderSpeed},
+    encoder::{self, EncoderEvent, EncoderEventType},
     lcd, thermistor,
 };
 use crate::{buzzer, device_config};
+
+fn timer_increment(interval: Duration) -> HalDuration {
+    match interval.as_millis() as u32 {
+        300.. => HalDuration::from_minutes(1),
+        150..300 => HalDuration::from_minutes(2),
+        90..150 => HalDuration::from_minutes(5),
+        55..90 => HalDuration::from_minutes(10),
+        30..55 => HalDuration::from_minutes(20),
+        15..30 => HalDuration::from_minutes(30),
+        0..15 => HalDuration::from_minutes(60),
+    }
+}
+
+fn temp_increment(event: EncoderEvent) -> i16 {
+    (match event.interval.as_millis() as u32 {
+        300.. => 1i16,
+        150..300 => 2i16,
+        90..150 => 5i16,
+        55..90 => 10i16,
+        30..55 => 20i16,
+        15..30 => 50i16,
+        0..15 => 100i16,
+    }) * (match event.event_type {
+        EncoderEventType::Up => 1i16,
+        EncoderEventType::Down => -1i16,
+    })
+}
 
 #[derive(Clone)]
 pub enum UIDeviceStateUpdate {
@@ -603,11 +630,7 @@ async fn ui_on_state_set_timer<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 }
             }
             Either3::Second(encoder_event) => {
-                let change = match encoder_event.speed {
-                    EncoderSpeed::Fast => HalDuration::from_hours(1),
-                    EncoderSpeed::Medium => HalDuration::from_minutes(10),
-                    EncoderSpeed::Slow => HalDuration::from_minutes(1),
-                };
+                let change = timer_increment(encoder_event.interval);
                 state.set_timer_cur = match encoder_event.event_type {
                     EncoderEventType::Up => {
                         if (state.set_timer_cur + change)
@@ -704,16 +727,8 @@ async fn ui_on_state_set_temp<'a>(mut state: UIState<'a>) -> UIState<'a> {
                 }
             }
             Either3::Second(encoder_event) => {
-                state.set_temp_cur = (state.set_temp_cur as i16
-                    + match encoder_event.speed {
-                        EncoderSpeed::Fast => 100,
-                        EncoderSpeed::Medium => 10,
-                        EncoderSpeed::Slow => 1,
-                    } * match encoder_event.event_type {
-                        EncoderEventType::Up => 1,
-                        EncoderEventType::Down => -1,
-                    })
-                .clamp(0, 800) as u16;
+                state.set_temp_cur = (state.set_temp_cur as i16 + temp_increment(encoder_event))
+                    .clamp(0, 800) as u16;
             }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
@@ -818,16 +833,8 @@ async fn ui_on_state_set_probe_temp<'a>(mut state: UIState<'a>, probe: u8) -> UI
                 }
             }
             Either3::Second(encoder_event) => {
-                state.set_probe_cur = (state.set_probe_cur as i16
-                    + match encoder_event.speed {
-                        EncoderSpeed::Fast => 100,
-                        EncoderSpeed::Medium => 10,
-                        EncoderSpeed::Slow => 1,
-                    } * match encoder_event.event_type {
-                        EncoderEventType::Up => 1,
-                        EncoderEventType::Down => -1,
-                    })
-                .clamp(0, 800) as u16;
+                state.set_probe_cur = (state.set_probe_cur as i16 + temp_increment(encoder_event))
+                    .clamp(0, 800) as u16;
             }
             Either3::Third(new_state) => {
                 state.device_state = new_state;
