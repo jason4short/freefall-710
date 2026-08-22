@@ -9,6 +9,7 @@ use serde::Serialize;
 use log::info;
 
 use crate::{
+    device_config::{self, TemperatureUnit},
     device_state::{self, DeviceState},
     lid_switch::LidState,
 };
@@ -18,15 +19,19 @@ use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
 #[derive(Clone, Serialize)]
 pub struct ApiStatusResponse {
     pub current_temp_c: Option<f32>,
+    pub set_temp_c: Option<f32>,
     pub timer_remaining_s: Option<u64>,
+    pub timer_duration_s: Option<u64>,
     pub probe_temp_c: [Option<f32>; 4],
+    pub probe_set_temp_c: [Option<f32>; 4],
     pub fan_speed_pct: u8,
     pub power_on: bool,
     pub lid_open: bool,
+    pub temp_unit_f: bool,
 }
 
-impl From<DeviceState> for ApiStatusResponse {
-    fn from(state: DeviceState) -> Self {
+impl From<(DeviceState, bool)> for ApiStatusResponse {
+    fn from((state, temp_unit_f): (DeviceState, bool)) -> Self {
         let timer_remaining = state.timer.map(|(dur, start)| {
             let elapsed = HalInstant::now() - start;
             if dur > elapsed {
@@ -38,11 +43,15 @@ impl From<DeviceState> for ApiStatusResponse {
 
         ApiStatusResponse {
             current_temp_c: state.current_temp,
+            set_temp_c: state.set_temp,
             fan_speed_pct: state.fan_speed,
             timer_remaining_s: timer_remaining,
+            timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             probe_temp_c: state.probe_temp,
+            probe_set_temp_c: state.probe_set_temp,
             power_on: state.power_on,
             lid_open: state.lid_state == LidState::Open,
+            temp_unit_f,
         }
     }
 }
@@ -54,8 +63,16 @@ pub(crate) async fn handle_status(
         .anon_receiver()
         .try_get()
         .unwrap_or_else(DeviceState::idle);
+    let temp_unit_f = device_config::DEVICE_CONFIG
+        .anon_receiver()
+        .try_get()
+        .map(|config| config.temp_unit == TemperatureUnit::Fahrenheit)
+        .unwrap_or(false);
 
-    scratch.replace(ConnectionState::Status(ApiStatusResponse::from(state)));
+    scratch.replace(ConnectionState::Status(ApiStatusResponse::from((
+        state,
+        temp_unit_f,
+    ))));
     let status_ref = Ref::map(scratch.borrow(), |s| match s {
         ConnectionState::Status(v) => v,
         _ => unreachable!(),

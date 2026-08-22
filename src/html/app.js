@@ -294,17 +294,17 @@
       });
     }
 
-    buildSample(time, status, control) {
+    buildSample(time, status) {
       const t = (v) => this.tempCtoConfigUnit(v);
       const sample = {
         "time": time,
         "Grill Temperature": t(status.current_temp_c),
-        "Grill Set Temperature": t(control.set_temp_c),
+        "Grill Set Temperature": t(status.set_temp_c),
         "Fan Speed": status.fan_speed_pct,
       };
-      for (let i = 0; i < control.probe_set_temp_c.length; i++) {
+      for (let i = 0; i < status.probe_set_temp_c.length; i++) {
         sample[`Probe ${i + 1} Temperature`] = t(status.probe_temp_c[i]);
-        sample[`Probe ${i + 1} Target Temperature`] = t(control.probe_set_temp_c[i]);
+        sample[`Probe ${i + 1} Target Temperature`] = t(status.probe_set_temp_c[i]);
       }
       return sample;
     }
@@ -313,21 +313,6 @@
     async updateControlStatus() {
       const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
       let updateSucceeded = true;
-      const controlData = await this.api.getControl().then(controlData => {
-        try {
-          this.updateTempUnitLabels();
-          this.updateTempControl(this.controlStatusControls.grillTemp, controlData.set_temp_c);
-          this.updateTimerControl(this.controlStatusControls.timer, controlData.timer_duration_s);
-          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, controlData.probe_set_temp_c[index]));
-        } catch (error) {
-          this.showStatus(`Error updating controls: ${error.message}`, "error");
-        }
-        return controlData;
-      }).catch(error => {
-        this.showStatus(`Error fetching controls: ${error.message}`, "error");
-        updateSucceeded = false;
-      });
-
       const statusData = await this.api.getStatus().then(statusData => {
         try {
           this.updateTempUnitLabels();
@@ -337,6 +322,9 @@
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
           this.controlStatusControls.fan.statusValue.textContent = statusData.fan_speed_pct.toFixed(0);
           this.updateLidStatus(this.controlStatusControls.lid, statusData.lid_open);
+          this.updateTempControl(this.controlStatusControls.grillTemp, statusData.set_temp_c);
+          this.updateTimerControl(this.controlStatusControls.timer, statusData.timer_duration_s);
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, statusData.probe_set_temp_c[index]));
         } catch (error) {
           this.showStatus(`Error updating status: ${error.message}`, "error");
         }
@@ -346,7 +334,7 @@
         updateSucceeded = false;
       });
 
-      this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
+      this.plot.addSample(this.buildSample(Date.now(), statusData));
       if (updateSucceeded) {
         this.lastUpdateTime = Date.now();
       }
