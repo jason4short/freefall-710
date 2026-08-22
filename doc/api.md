@@ -34,11 +34,15 @@ Live, read-only device status. Returns the current measured grill and probe temp
 ```jsonc
 {
   "current_temp_c": 182.4,      // grill temp, null if no valid reading
+  "set_temp_c": 135.0,             // null if no setpoint
   "timer_remaining_s": 1734,    // null if timer is not set
+  "timer_duration_s": 5400,        // null if no timer is set
   "probe_temp_c": [145.0, null, null, null], // probe temperatures, null if disconnected
+  "probe_set_temp_c": [71.0, null, null, null], // probe set temperatures, null if not set
   "fan_speed_pct": 62,
   "power_on": true,
-  "lid_open": false
+  "lid_open": false,
+  "temp_unit_f": true,
 }
 ```
 
