@@ -39,6 +39,7 @@ Live, read-only device status. Returns the current measured grill and probe temp
   "timer_duration_s": 5400,        // null if no timer is set
   "probe_temp_c": [145.0, null, null, null], // probe temperatures, null if disconnected
   "probe_set_temp_c": [71.0, null, null, null], // probe set temperatures, null if not set
+  "probe_name": ["Chicken Thigh", null, null, null], // configured probe names, null if unnamed
   "fan_speed_pct": 62,
   "power_on": true,
   "lid_open": false,
@@ -58,7 +59,8 @@ Returns current control setpoints for grill temperature, probe alarm temperature
 {
   "set_temp_c": 135.0,             // null if no setpoint
   "timer_duration_s": 5400,        // null if no timer is set
-  "probe_set_temp_c": [71.0, null, null, null]
+  "probe_set_temp_c": [71.0, null, null, null],
+  "probe_name": ["Chicken Thigh", null, null, null] // configured probe names, null if unnamed
 }
 ```
 
@@ -70,17 +72,20 @@ Update control setpoints. Only the fields present in the POST request are modifi
 - **Field `null`** — cleared/reset (see per-field behavior below).
 - **Field set to a value** — applied.
 
-| Field               | Type                         | On explicit `null`                              |
-|---------------------|-------------------------------|--------------------------------------------------|
-| `power_on`          | `bool`                        | Treated as `false` (device is powered off)        |
-| `set_temp_c`        | `f32`                         | Clears the setpoint                               |
-| `timer_duration_s`  | `u64`                         | Cancels the running timer, if one is active       |
-| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32` | Clears that probe's setpoint                    |
+| Field               | Type                            | On explicit `null`                                |
+|---------------------|----------------------------------|----------------------------------------------------|
+| `power_on`          | `bool`                           | Treated as `false` (device is powered off)          |
+| `set_temp_c`        | `f32`                            | Clears the setpoint                                 |
+| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active         |
+| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                        |
+| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name             |
 
 >>> [!note] Note:
-`probe_set_temp_c` is an **object keyed by probe index as a string**
-(`"0"`–`"3"`) for PUT requests, unlike the 4-element array returned by GET
-endpoints. This allows any subset of the probes to be modified without modifying all four.
+`probe_set_temp_c` and `probe_name` are **objects keyed by probe index as a
+string** (`"0"`–`"3"`) for PUT requests, unlike the 4-element arrays returned
+by GET endpoints. This allows any subset of the probes to be modified without
+modifying all four. `probe_name` is independent of `probe_set_temp_c`
+clearing a probe's setpoint does not clear its name.
 
 ### Request example
 
@@ -92,13 +97,19 @@ endpoints. This allows any subset of the probes to be modified without modifying
   "probe_set_temp_c": {
     "0": 71.0,
     "1": null
+  },
+  "probe_name": {
+    "0": "Chicken Thigh",
+    "1": null
   }
 }
 ```
 
 ### Response
 
-`200 OK`, empty body.
+`200 OK` with empty body on success.
+
+`400 Bad Request` with a plain-text error message if any `probe_name` value exceeds 128 bytes.
 
 ---
 

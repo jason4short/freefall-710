@@ -298,6 +298,13 @@ input.modified {
   background: rgba(88, 166, 255, 0.12);
   border-color: var(--accent);
 }
+.card-name-input {
+  border-radius: 6px;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--text);
+  margin-bottom: 0.75rem;
+}
 .input-wrapper {
   display: flex;
   min-width: 0;
