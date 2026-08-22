@@ -44,6 +44,11 @@
     if (control.controlInputMinute) control.controlInputMinute.classList.toggle("modified", true);
   }
 
+  function nameInputModifiedListener(control) {
+    control.nameModifiedTime = Date.now();
+    control.nameInput.classList.toggle("modified", true);
+  }
+
   class FreeFallApp {
     constructor(api_uri, update_period, elements) {
       this.apiUri = api_uri;
@@ -99,15 +104,19 @@
             controlDisable: first(timerControl, "disable-btn"),
             controlModifiedTime: null,
           },
-          probes: pe.map((p) => ({
+          probes: pe.map((p, index) => ({
             alarmTemp: null,
             statusValue: first(p.status, "card-value"),
             statusUnit: first(p.status, "card-unit"),
+            statusSub: first(p.status.parentElement, "card-sub"),
             controlInput: first(p.control, "card-value"),
             controlUnit: first(p.control, "card-unit"),
+            nameInput: first(p.control, "card-name-input"),
             controlApply: first(p.control, "apply-btn"),
             controlDisable: first(p.control, "disable-btn"),
+            defaultName: `Probe ${index + 1}`,
             controlModifiedTime: null,
+            nameModifiedTime: null,
           })),
           fan: {
             statusValue: first(fanStatus, "card-value"),
@@ -220,6 +229,7 @@
         this.controlStatusControls.timer.controlInputHour.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
         this.controlStatusControls.timer.controlInputMinute.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
         this.controlStatusControls.probes.forEach((probe) => probe.controlInput.addEventListener(e, () => inputModifiedListener(probe)));
+        this.controlStatusControls.probes.forEach((probe) => probe.nameInput.addEventListener(e, () => nameInputModifiedListener(probe)));
       }
 
       // Register control button handlers
@@ -235,6 +245,7 @@
         probe.controlDisable.addEventListener('click', () => this.applyProbeTempControl(probe, index, true));
         probe.controlApply.addEventListener('click', () => this.applyProbeTempControl(probe, index, false));
         addOnEnterListener(probe.controlInput, () => this.applyProbeTempControl(probe, index, false));
+        addOnEnterListener(probe.nameInput, () => this.applyProbeTempControl(probe, index, false));
       })
 
       // Register config button handlers
@@ -320,6 +331,7 @@
           this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateProbeName(probe, statusData.probe_name[index]));
           this.controlStatusControls.fan.statusValue.textContent = statusData.fan_speed_pct.toFixed(0);
           this.updateLidStatus(this.controlStatusControls.lid, statusData.lid_open);
           this.updateTempControl(this.controlStatusControls.grillTemp, statusData.set_temp_c);
@@ -440,6 +452,18 @@
       });
     }
 
+    updateProbeName(control, name) {
+      control.statusSub.textContent = `${name || control.defaultName} temperature`;
+
+      // Only update the input if it's not in a modified state
+      if ((control.nameModifiedTime === null) ||
+          ((Date.now() - control.nameModifiedTime) > this.inputTimeout)) {
+        control.nameInput.value = name || '';
+        control.nameInput.classList.toggle("modified", false);
+        control.nameModifiedTime = null;
+      }
+    }
+
     applyProbeTempControl(control, probe_idx, disable) {
       let value = null
       if (!disable && (control.controlInput.value !== null) && (control.controlInput.value.toString().trim() !== '')) {
@@ -451,10 +475,24 @@
         }
       }
 
-      this.api.setControl({'probe_set_temp_c': { [probe_idx]: value} }).then(() => {
+      const payload = { 'probe_set_temp_c': { [probe_idx]: value } };
+      let name = null;
+      if (!disable) {
+        // Apply sets the name alongside the temperature; an empty box clears it.
+        const trimmed = control.nameInput.value.toString().trim();
+        name = trimmed === '' ? null : trimmed;
+        payload.probe_name = { [probe_idx]: name };
+      }
+
+      this.api.setControl(payload).then(() => {
         control.controlInput.classList.toggle("modified", false);
         control.controlModifiedTime = null;
         this.updateTempControl(control, value);
+        if (!disable) {
+          this.updateProbeName(control, name);
+          control.nameInput.classList.toggle("modified", false);
+          control.nameModifiedTime = null;
+        }
         this.showStatus(`Probe temperature set`);
       }).catch(error => {
         this.showStatus(`Error setting probe temperature: ${error.message}`, "error");

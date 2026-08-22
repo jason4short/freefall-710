@@ -1,3 +1,4 @@
+use alloc::string::String;
 use core::cell::{Ref, RefCell};
 
 use esp_hal::time::Instant as HalInstant;
@@ -24,6 +25,7 @@ pub struct ApiStatusResponse {
     pub timer_duration_s: Option<u64>,
     pub probe_temp_c: [Option<f32>; 4],
     pub probe_set_temp_c: [Option<f32>; 4],
+    pub probe_name: [Option<String>; 4],
     pub fan_speed_pct: u8,
     pub power_on: bool,
     pub lid_open: bool,
@@ -49,6 +51,7 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
             timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             probe_temp_c: state.probe_temp,
             probe_set_temp_c: state.probe_set_temp,
+            probe_name: state.probe_names.map(|n| n.map(String::from)),
             power_on: state.power_on,
             lid_open: state.lid_state == LidState::Open,
             temp_unit_f,

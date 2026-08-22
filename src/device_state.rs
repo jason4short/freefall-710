@@ -7,7 +7,10 @@ use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 #[allow(unused_imports)]
 use log::info;
 
-use crate::{adc, fan, history_store, lid_switch, network::http::control, thermocouple, ui_state};
+use crate::{
+    adc, device_config::FixedStr, fan, history_store, lid_switch, network::http::control,
+    thermocouple, ui_state,
+};
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
 
@@ -17,6 +20,7 @@ pub struct DeviceState {
     pub set_temp: Option<f32>,
     pub timer: Option<(HalDuration, HalInstant)>,
     pub probe_set_temp: [Option<f32>; 4],
+    pub probe_names: [Option<FixedStr<128>>; 4],
     pub lid_state: lid_switch::LidState,
 
     pub current_temp: Option<f32>,
@@ -31,6 +35,7 @@ impl DeviceState {
             set_temp: None,
             timer: None,
             probe_set_temp: [None; 4],
+            probe_names: [None; 4],
             lid_state: lid_switch::LidState::Closed,
             current_temp: None,
             probe_temp: [None; 4],
@@ -161,6 +166,9 @@ pub async fn device_state_task() {
                 control::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
                     state.probe_set_temp[probe as usize] = temp;
                     record_now = true;
+                }
+                control::ServerDeviceStateUpdate::SetProbeName(probe, name) => {
+                    state.probe_names[probe as usize] = name;
                 }
             },
         }
