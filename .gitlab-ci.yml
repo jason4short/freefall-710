@@ -7,6 +7,9 @@ variables:
   # Keep cargo's registry/cache inside the project dir so GitLab can cache it.
   CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
   CARGO_TERM_COLOR: always
+  # CI builds are one-shot; incremental artifacts only bloat target/ and slow
+  # down cache save/restore without ever being reused.
+  CARGO_INCREMENTAL: 0
   # The "esp" toolchain is installed for the image's "esp" user. Pin RUSTUP_HOME
   # so rustup finds it regardless of which user the runner executes as.
   RUSTUP_HOME: "/home/esp/.rustup"
@@ -22,9 +25,7 @@ default:
     paths:
       - .cargo-home/registry/index/
       - .cargo-home/registry/cache/
-      - .cargo-home/registry/src/
       - .cargo-home/git/db/
-      - .cargo-home/git/checkouts/
       - target/
   before_script:
     # The runner checks the repo out as a different user than the image's
@@ -41,11 +42,15 @@ default:
 
 fmt:
   stage: lint
+  cache:
+    policy: pull
   script:
     - cargo fmt --all -- --check
 
 clippy:
   stage: lint
+  cache:
+    policy: pull
   script:
     - cargo clippy --lib --bins -- -D warnings
 
