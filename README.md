@@ -50,6 +50,7 @@ If you have a different board revision or firmware version it is possible there 
   - Provides basic control and monitoring of FreeFall 800 firmware.
 - [x] Configurable temperature feedback, from thermocouple and/or any of the temperature probes.
 - [x] Nameable temperature probes
+- [x] [Android App](https://gitlab.com/prbs23/freefall_800_android) available for mobile notifications
 
 ### Future Improvements
 Future features that are either being considered or are in development can be found under the [Feature Requests](https://gitlab.com/prbs23/freefall_800/-/work_items/views/1026528) work items.
