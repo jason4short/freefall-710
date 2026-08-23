@@ -108,7 +108,7 @@ section#sectionConfig {
   row-gap: 0.5rem;
   column-gap: 1rem;
 }
-#sectionConfig :is(.card-sub, .card-value-row, input, .toggle-label) {
+#sectionConfig :is(.card-sub, .card-value-row, input, select, .toggle-label) {
   font-size: 1rem !important;
   margin: 0;
 }
@@ -130,7 +130,7 @@ section#sectionConfig {
     grid-column: 2;
   }
 }
-#sectionConfig input {
+#sectionConfig :is(input, select) {
   width: 100%;
   min-width: 12rem;
 }
@@ -271,7 +271,7 @@ button:disabled {
 .card-value-row button {
   padding: 0.25rem;
 }
-input {
+input, select {
   width: 100%;
   min-width: 0;
   padding: .3rem .35rem;

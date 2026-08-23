@@ -140,6 +140,18 @@
           input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(wifiModeToggle, "toggle-label"),
         };
+        let feedbackSourceToggles = try_get(this.configControls, "feedbackSource");
+        this.configControls.feedbackSource = {
+          thermocouple: {
+            input: first(feedbackSourceToggles.thermocouple, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(feedbackSourceToggles.thermocouple, "toggle-label"),
+          },
+          probe: feedbackSourceToggles.probe.map(toggle => ({
+            input: first(toggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(toggle, "toggle-label"),
+          })),
+          combine: feedbackSourceToggles.combine,
+        };
 
         this.spinnerButtons = try_get(elements, "spinnerButtons");
         this.tempUnitLabels = try_get(elements, "tempUnitLabels");
@@ -252,6 +264,8 @@
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
+      this.configControls.feedbackSource.probe.forEach(p => p.input.addEventListener('change', () => this.updateConfigToggleLabel(p, "Off", "On")));
       this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
       this.configControls.reboot.addEventListener('click', () => {
         this.api.reboot().then(() => {
@@ -582,6 +596,13 @@
           this.updateTempUnitLabels();
           this.configControls.wifi.mode.input.checked = configData.wifi_config.station_mode;
           this.updateWifiModeToggleLabel();
+          this.configControls.feedbackSource.thermocouple.input.checked = configData.feedback_thermocouple;
+          this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On");
+          this.configControls.feedbackSource.probe.forEach((p, idx) => {
+            p.input.checked = configData.feedback_probe[idx];
+            this.updateConfigToggleLabel(p, "Off", "On");
+          });
+          this.configControls.feedbackSource.combine.value = configData.feedback_combine;
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
           this.configControls.wifi.password.value = configData.wifi_config.password;
           this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
@@ -614,9 +635,19 @@
     }
 
     async saveConfig() {
+      const feedbackThermocouple = this.configControls.feedbackSource.thermocouple.input.checked;
+      const feedbackProbe = this.configControls.feedbackSource.probe.map(p => p.input.checked);
+      if (!feedbackThermocouple && !feedbackProbe.some(selected => selected)) {
+        this.showStatus("Select at least one temperature feedback source", "error");
+        return;
+      }
+
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
+        feedback_thermocouple: feedbackThermocouple,
+        feedback_probe: feedbackProbe,
+        feedback_combine: this.configControls.feedbackSource.combine.value,
         wifi_config: {
           station_mode: this.configControls.wifi.mode.input.checked,
           ssid: this.configControls.wifi.ssid.value,

@@ -117,6 +117,8 @@ clearing a probe's setpoint does not clear its name.
 
 Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi configuration, mDNS hostname. In addition to configurable values, the `/api/config` endpoint also returns read-only device identity/build metadata.
 
+`feedback_thermocouple` and `feedback_probe` select which sensor(s) feed the PID control loop. When more than one source is selected, `feedback_combine` chooses how they're combined: `"average"`, `"median"`, or `"midrange"`).
+
 ### Response `200 OK`
 
 ```jsonc
@@ -133,6 +135,9 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 }
   ],
   "thermocouple_cal": { "scale": 0.002169683, "offset": 0.0 },
+  "feedback_thermocouple": true,
+  "feedback_probe": [false, false, false, false],
+  "feedback_combine": "average",
   "lid_switch_enable": true,
   "temp_unit_f": true,
   "wifi_config": {
@@ -159,11 +164,13 @@ present in the body.
 
 FreeFall 800 firmware validates the provided configuration. It will return `400 Bad Request` with a plain-text message on failure:
 
-| Field                    | Constraint                          |
-|--------------------------|-------------------------------------|
-| `wifi_config.ssid`       | ≤ 32 bytes                          |
-| `wifi_config.password`   | 8–64 bytes                          |
-| `mdns_hostname`          | non-empty, ≤ 63 bytes               |
+| Field                                    | Constraint                                       |
+|------------------------------------------|--------------------------------------------------|
+| `wifi_config.ssid`                       | ≤ 32 bytes                                       |
+| `wifi_config.password`                   | 8–64 bytes                                       |
+| `mdns_hostname`                          | non-empty, ≤ 63 bytes                            |
+| `feedback_thermocouple`/`feedback_probe` | at least one source must be selected             |
+| `feedback_combine`                       | must be `"average"`, `"median"`, or `"midrange"` |
 
 Applying WiFi/mDNS changes typically causes the device to re-associate and
 its IP/hostname to change; the client that issued the request may lose its
