@@ -319,7 +319,7 @@ async fn await_healthy() {
 async fn await_thermocouple() {
     loop {
         if let Some(state) = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get()
-            && state.current_temp.is_some()
+            && state.thermocouple_temp.is_some()
         {
             return;
         }

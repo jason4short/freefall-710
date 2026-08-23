@@ -128,12 +128,37 @@ pub enum TemperatureUnit {
     Fahrenheit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FeedbackCombine {
+    Average,
+    Median,
+    Midrange,
+}
+
+#[derive(Clone, Copy)]
+pub struct FeedbackSourceConfig {
+    pub thermocouple: bool,
+    pub probe: [bool; 4],
+    pub combine: FeedbackCombine,
+}
+
+impl Default for FeedbackSourceConfig {
+    fn default() -> Self {
+        FeedbackSourceConfig {
+            thermocouple: true,
+            probe: [false; 4],
+            combine: FeedbackCombine::Average,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct DeviceConfig {
     pub pid_config: PIDConfig,
     pub board_ntc_cal: ThermistorCalibration,
     pub probe_cal: [ThermistorCalibration; 4],
     pub thermocouple_cal: ThermocoupleCalibration,
+    pub feedback_source: FeedbackSourceConfig,
     pub lid_switch_enable: bool,
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
@@ -172,6 +197,8 @@ impl Default for DeviceConfig {
                 scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
             },
+
+            feedback_source: FeedbackSourceConfig::default(),
 
             lid_switch_enable: true,
             temp_unit: TemperatureUnit::Fahrenheit,
@@ -219,6 +246,20 @@ impl DeviceConfig {
 
         write_f32(nvs, KEY_TC_SCALE, self.thermocouple_cal.scale);
         write_f32(nvs, KEY_TC_OFFSET, self.thermocouple_cal.offset);
+
+        write_bool(nvs, KEY_FB_TC, self.feedback_source.thermocouple);
+        for (selected, key) in self.feedback_source.probe.iter().zip(FB_PROBE_KEYS.iter()) {
+            write_bool(nvs, key, *selected);
+        }
+        write_u8(
+            nvs,
+            KEY_FB_COMBINE,
+            match self.feedback_source.combine {
+                FeedbackCombine::Average => 0,
+                FeedbackCombine::Median => 1,
+                FeedbackCombine::Midrange => 2,
+            },
+        );
 
         write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
         write_bool(
@@ -281,6 +322,29 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration {
                 scale: read_f32(nvs, KEY_TC_SCALE, defaults.thermocouple_cal.scale),
                 offset: read_f32(nvs, KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
+            },
+            feedback_source: FeedbackSourceConfig {
+                thermocouple: read_bool(nvs, KEY_FB_TC, defaults.feedback_source.thermocouple),
+                probe: {
+                    let mut probe = defaults.feedback_source.probe;
+                    for (selected, key) in probe.iter_mut().zip(FB_PROBE_KEYS.iter()) {
+                        *selected = read_bool(nvs, key, *selected);
+                    }
+                    probe
+                },
+                combine: match read_u8(
+                    nvs,
+                    KEY_FB_COMBINE,
+                    match defaults.feedback_source.combine {
+                        FeedbackCombine::Average => 0,
+                        FeedbackCombine::Median => 1,
+                        FeedbackCombine::Midrange => 2,
+                    },
+                ) {
+                    1 => FeedbackCombine::Median,
+                    2 => FeedbackCombine::Midrange,
+                    _ => FeedbackCombine::Average,
+                },
             },
             lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
             temp_unit: if read_bool(
@@ -392,6 +456,9 @@ const KEY_GAIN_D: &str = "gain_d";
 const KEY_INT_LIM: &str = "int_lim";
 const KEY_TC_SCALE: &str = "tc_scale";
 const KEY_TC_OFFSET: &str = "tc_offset";
+const KEY_FB_TC: &str = "fb_tc";
+const KEY_FB_COMBINE: &str = "fb_comb";
+const FB_PROBE_KEYS: [&str; 4] = ["fb_p0", "fb_p1", "fb_p2", "fb_p3"];
 const KEY_LID_SW: &str = "lid_sw";
 const KEY_TEMP_UNIT: &str = "temp_unit";
 const KEY_WIFI_SSID: &str = "wifi_ssid";
@@ -454,6 +521,17 @@ fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<bool> {
 
 fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
     try_read_bool(nvs, key).unwrap_or(default)
+}
+
+fn read_u8(nvs: &mut shared_flash::FlashNvs, key: &str, default: u8) -> u8 {
+    nvs.get::<u8>(&Key::from_str(NAMESPACE), &Key::from_str(key))
+        .unwrap_or(default)
+}
+
+fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &str, value: u8) {
+    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
+        error!("Failed to write {key} to NVS: {e:?}");
+    }
 }
 
 fn read_str(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<String> {

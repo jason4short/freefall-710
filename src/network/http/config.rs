@@ -45,6 +45,9 @@ pub struct ApiDeviceConfig {
     pub board_ntc_cal: ApiThermistorCalibration,
     pub probe_cal: [ApiThermistorCalibration; 4],
     pub thermocouple_cal: ApiThermocoupleCalibration,
+    pub feedback_thermocouple: bool,
+    pub feedback_probe: [bool; 4],
+    pub feedback_combine: String,
     pub lid_switch_enable: bool,
     pub temp_unit_f: bool,
     pub wifi_config: ApiWifiConfig,
@@ -111,6 +114,14 @@ impl From<DeviceConfig> for ApiDeviceConfig {
             board_ntc_cal: config.board_ntc_cal.into(),
             probe_cal: config.probe_cal.map(Into::into),
             thermocouple_cal: config.thermocouple_cal.into(),
+            feedback_thermocouple: config.feedback_source.thermocouple,
+            feedback_probe: config.feedback_source.probe,
+            feedback_combine: match config.feedback_source.combine {
+                device_config::FeedbackCombine::Average => "average",
+                device_config::FeedbackCombine::Median => "median",
+                device_config::FeedbackCombine::Midrange => "midrange",
+            }
+            .into(),
             lid_switch_enable: config.lid_switch_enable,
             temp_unit_f: matches!(config.temp_unit, device_config::TemperatureUnit::Fahrenheit),
             wifi_config: ApiWifiConfig {
@@ -177,6 +188,27 @@ pub(crate) async fn handle_config_post(
             .with_headers(CORS_ORIGIN);
     }
 
+    if !config.feedback_thermocouple && config.feedback_probe.iter().all(|selected| !selected) {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "At least one temperature feedback source must be selected",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
+    let feedback_combine = match config.feedback_combine.as_str() {
+        "average" => device_config::FeedbackCombine::Average,
+        "median" => device_config::FeedbackCombine::Median,
+        "midrange" => device_config::FeedbackCombine::Midrange,
+        _ => {
+            return picoserve::response::Response::new(
+                StatusCode::BAD_REQUEST,
+                "feedback_combine must be one of: average, median, midrange",
+            )
+            .with_headers(CORS_ORIGIN);
+        }
+    };
+
     if config.mdns_hostname.is_empty() {
         return picoserve::response::Response::new(
             StatusCode::BAD_REQUEST,
@@ -213,6 +245,11 @@ pub(crate) async fn handle_config_post(
             board_ntc_cal: config.board_ntc_cal.into(),
             probe_cal: config.probe_cal.map(Into::into),
             thermocouple_cal: config.thermocouple_cal.into(),
+            feedback_source: device_config::FeedbackSourceConfig {
+                thermocouple: config.feedback_thermocouple,
+                probe: config.feedback_probe,
+                combine: feedback_combine,
+            },
             lid_switch_enable: config.lid_switch_enable,
             temp_unit: if config.temp_unit_f {
                 device_config::TemperatureUnit::Fahrenheit
