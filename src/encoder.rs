@@ -3,7 +3,7 @@ use core::cell::RefCell;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, Sender};
-use embassy_time::Instant;
+use embassy_time::{Duration, Instant};
 use esp_hal::gpio::AnyPin;
 use esp_hal::pcnt::{Pcnt, channel as pcnt_channel};
 use esp_hal::ram;
@@ -18,24 +18,25 @@ pub enum EncoderEventType {
     Down,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum EncoderSpeed {
-    Slow,
-    Medium,
-    Fast,
-}
+// Ratio of encoder IIR filter
+// With a value of 3, newest sample is given 1/3 weight
+const ENCODER_IIR_RATIO: u32 = 3;
+
+// Encoder rate filter resets if there is no increment for longer than this duration
+const ENCODER_FILTER_TIMEOUT: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug)]
 pub struct EncoderEvent {
     pub event_type: EncoderEventType,
-    pub speed: EncoderSpeed,
+    pub interval: Duration,
 }
 
 pub static ENCODER_CHANNEL: Channel<CriticalSectionRawMutex, EncoderEvent, 2> = Channel::new();
 
 pub struct Encoder<'a> {
     pcnt: Pcnt<'a>,
-    last_count: Instant,
+    last_increment_time: Instant,
+    increment_interval: Duration,
     sender: Sender<'a, CriticalSectionRawMutex, EncoderEvent, 2>,
 }
 
@@ -72,7 +73,8 @@ impl<'a> Encoder<'a> {
 
         Encoder {
             pcnt,
-            last_count: Instant::now(),
+            last_increment_time: Instant::now(),
+            increment_interval: ENCODER_FILTER_TIMEOUT,
             sender: ENCODER_CHANNEL.sender(),
         }
     }
@@ -106,25 +108,27 @@ fn interrupt_handler() {
         {
             let events = periph.pcnt.unit0.events();
             if events.threshold0 | events.threshold1 {
-                let speed = match (Instant::now() - periph.last_count).as_millis() {
-                    0..50 => EncoderSpeed::Fast,
-                    50..200 => EncoderSpeed::Medium,
-                    200.. => EncoderSpeed::Slow,
-                };
+                let cnt_value = periph.pcnt.unit0.value();
+                if (cnt_value == 2) || (cnt_value == -2) {
+                    let now = Instant::now();
+                    let new_interval = now - periph.last_increment_time;
+                    if new_interval > ENCODER_FILTER_TIMEOUT {
+                        periph.increment_interval = new_interval;
+                    } else {
+                        periph.increment_interval = (new_interval
+                            + (periph.increment_interval * (ENCODER_IIR_RATIO - 1)))
+                            / ENCODER_IIR_RATIO;
+                    };
+                    periph.last_increment_time = now;
 
-                if periph.pcnt.unit0.value() == 2 {
                     _ = periph.sender.try_send(EncoderEvent {
-                        event_type: EncoderEventType::Up,
-                        speed,
+                        event_type: if cnt_value == 2 {
+                            EncoderEventType::Up
+                        } else {
+                            EncoderEventType::Down
+                        },
+                        interval: periph.increment_interval,
                     });
-                    periph.last_count = Instant::now();
-                    periph.pcnt.unit0.clear();
-                } else if periph.pcnt.unit0.value() == -2 {
-                    _ = periph.sender.try_send(EncoderEvent {
-                        event_type: EncoderEventType::Down,
-                        speed,
-                    });
-                    periph.last_count = Instant::now();
                     periph.pcnt.unit0.clear();
                 }
             }

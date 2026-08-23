@@ -110,7 +110,7 @@ impl Chunks for HistoryResponse {
         self,
         mut writer: ChunkWriter<W>,
     ) -> Result<ChunksWritten, W::Error> {
-        const BATCH: usize = 16;
+        const BATCH: usize = 4;
         let mut buf = [HistorySample::default(); BATCH];
         let snapshot_time = self.snapshot.snapshot_time;
         let len = self.snapshot.len;

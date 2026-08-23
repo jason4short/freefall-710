@@ -60,6 +60,16 @@
             derivative: document.getElementById("configDerivativeGainInput"),
             integralLimit: document.getElementById("configIntegralLimitInput")
           },
+          feedbackSource: {
+            thermocouple: document.getElementById("configFeedbackThermocoupleToggle"),
+            probe: [
+              document.getElementById("configFeedbackProbe0Toggle"),
+              document.getElementById("configFeedbackProbe1Toggle"),
+              document.getElementById("configFeedbackProbe2Toggle"),
+              document.getElementById("configFeedbackProbe3Toggle")
+            ],
+            combine: document.getElementById("configFeedbackCombineSelect")
+          },
           tcCal: {
             scale: document.getElementById("configTcScaleInput"),
             offset: document.getElementById("configTcOffsetInput")
@@ -219,6 +229,7 @@
         </div>
         <span class="card-unit temp-unit">&deg;F</span>
       </div>
+      <input id="probe0NameInput" type="text" placeholder="Probe name" class="card-name-input" maxlength="128">
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
         <button type="button" class="apply-btn">Apply</button>
@@ -238,6 +249,7 @@
         </div>
         <span class="card-unit temp-unit">&deg;F</span>
       </div>
+      <input id="probe1NameInput" type="text" placeholder="Probe name" class="card-name-input" maxlength="128">
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
         <button type="button" class="apply-btn">Apply</button>
@@ -257,6 +269,7 @@
         </div>
         <span class="card-unit temp-unit">&deg;F</span>
       </div>
+      <input id="probe2NameInput" type="text" placeholder="Probe name" class="card-name-input" maxlength="128">
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
         <button type="button" class="apply-btn">Apply</button>
@@ -276,6 +289,7 @@
         </div>
         <span class="card-unit">&deg;F</span>
       </div>
+      <input id="probe3NameInput" type="text" placeholder="Probe name" class="card-name-input" maxlength="128">
       <div class="control-row">
         <button type="button" class="disable-btn">Disable</button>
         <button type="button" class="apply-btn">Apply</button>
@@ -416,7 +430,59 @@
             <button type="button" data-target="configIntegralLimitInput">−</button>
           </div>
         </div>
-      </div> 
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Temperature Feedback Source</div>
+      <div class="card-sub">Thermocouple</div>
+      <div class="card-value-row">
+        <div id="configFeedbackThermocoupleToggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configFeedbackThermocoupleInput"><label class="toggle-slider" for="configFeedbackThermocoupleInput"></label></div>
+          <span class="toggle-label">Off</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Probe 1</div>
+      <div class="card-value-row">
+        <div id="configFeedbackProbe0Toggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configFeedbackProbe0Input"><label class="toggle-slider" for="configFeedbackProbe0Input"></label></div>
+          <span class="toggle-label">Off</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Probe 2</div>
+      <div class="card-value-row">
+        <div id="configFeedbackProbe1Toggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configFeedbackProbe1Input"><label class="toggle-slider" for="configFeedbackProbe1Input"></label></div>
+          <span class="toggle-label">Off</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Probe 3</div>
+      <div class="card-value-row">
+        <div id="configFeedbackProbe2Toggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configFeedbackProbe2Input"><label class="toggle-slider" for="configFeedbackProbe2Input"></label></div>
+          <span class="toggle-label">Off</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Probe 4</div>
+      <div class="card-value-row">
+        <div id="configFeedbackProbe3Toggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configFeedbackProbe3Input"><label class="toggle-slider" for="configFeedbackProbe3Input"></label></div>
+          <span class="toggle-label">Off</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Combine Mode</div>
+      <div class="card-value-row">
+        <select id="configFeedbackCombineSelect" class="config-input">
+          <option value="average">Average</option>
+          <option value="median">Median</option>
+          <option value="midrange">Midrange</option>
+        </select>
+      </div>
     </div>
 
     <div class="card">

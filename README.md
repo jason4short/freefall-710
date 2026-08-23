@@ -25,8 +25,7 @@ This has been built and tested against a Gravity 800 controller board with hardw
 If you have a different board revision or firmware version it is possible there will be compatability issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
 >>>
 
-## Feature Status
-### Implemented
+## Features
 - [x] Measures smoke/grill chamber thermocouple and temperature probes
 - [x] PID control of blower fan
 - [x] Front panel UI supports:
@@ -49,12 +48,11 @@ If you have a different board revision or firmware version it is possible there 
 - [x] [Home Assistant](https://www.home-assistant.io/) integration
   - Install the [prbs23/freefall_800_ha_integration](https://gitlab.com/prbs23/freefall_800_ha_integration) integration into your Home Assistant instance.
   - Provides basic control and monitoring of FreeFall 800 firmware.
+- [x] Configurable temperature feedback, from thermocouple and/or any of the temperature probes.
+- [x] Nameable temperature probes
 
-### To Do
-- [ ] Interface refinements
-- [ ] Calibration interface
-   - Partially implemented, can manually enter calibration values, no helper UI.
-- [ ] Improve Wifi configuration UI. Provide list of available networks to select from.
+### Future Improvements
+Future features that are either being considered or are in development can be found under the [Feature Requests](https://gitlab.com/prbs23/freefall_800/-/work_items/views/1026528) work items.
 
 ## Requirements
 To build, flash, and run FreeFall 800 you'll need:
@@ -176,7 +174,7 @@ OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 
 ```
 
 ### Updating from the Command Line
-Once the OTA image is built, you can also use the `ota.sh` script to directly update firmware from the command line. Run `ota.sh` with the device's IP address or hostname, like: 
+Once the OTA image is built, you can also use the `ota.sh` script to directly update firmware from the command line. Run `ota.sh` with the device's IP address or hostname, like:
 ```bash
 $ ./ota.sh freefall800.local
 Building release firmware...

@@ -80,8 +80,8 @@ impl Default for HistorySample {
     }
 }
 
-impl From<DeviceState> for HistorySample {
-    fn from(state: DeviceState) -> Self {
+impl From<&DeviceState> for HistorySample {
+    fn from(state: &DeviceState) -> Self {
         HistorySample {
             time: Instant::now(),
             grill_set_temp: state.set_temp.unwrap_or(f32::NAN),
@@ -127,7 +127,7 @@ static ROTATION_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// (averaging pairs) and advances the sampling interval before pushing.
 /// Internally handles the lock dance so callers can't violate it.
 pub async fn record(state: &DeviceState) {
-    let sample: HistorySample = (*state).into();
+    let sample: HistorySample = state.into();
 
     // Combined fast / steady-state path: one HISTORY lock handles both
     // "buffer has room → push" and "buffer full but already at MAX → rotate".

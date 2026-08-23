@@ -1,20 +1,27 @@
+use alloc::string::String;
+use core::cell::{Ref, RefCell};
+
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
+use picoserve::extract::State;
+use picoserve::response::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::info;
 
+use crate::device_config::FixedStr;
 use crate::device_state::{self, DeviceState};
 
-use super::CORS_ORIGIN;
+use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
     SetTemp(Option<f32>),
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
+    SetProbeName(u8, Option<FixedStr<128>>),
 }
 pub static SERVER_DEVICE_STATE_UPDATE: Channel<
     CriticalSectionRawMutex,
@@ -27,6 +34,7 @@ pub struct ApiControlResponse {
     pub set_temp_c: Option<f32>,
     pub timer_duration_s: Option<u64>,
     pub probe_set_temp_c: [Option<f32>; 4],
+    pub probe_name: [Option<String>; 4],
 }
 
 impl From<DeviceState> for ApiControlResponse {
@@ -35,6 +43,7 @@ impl From<DeviceState> for ApiControlResponse {
             set_temp_c: state.set_temp,
             timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             probe_set_temp_c: state.probe_set_temp,
+            probe_name: state.probe_names.map(|n| n.map(String::from)),
         }
     }
 }
@@ -49,6 +58,8 @@ pub(crate) struct ApiControlRequest {
     timer_duration_s: OptionalField<u64>,
     #[serde(default)]
     probe_set_temp_c: Option<ApiControlProbeRequest>,
+    #[serde(default)]
+    probe_name: Option<ApiControlProbeNameRequest>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -61,6 +72,18 @@ struct ApiControlProbeRequest {
     probe_2: OptionalField<f32>,
     #[serde(rename = "3", default)]
     probe_3: OptionalField<f32>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ApiControlProbeNameRequest {
+    #[serde(rename = "0", default)]
+    probe_0: OptionalField<String>,
+    #[serde(rename = "1", default)]
+    probe_1: OptionalField<String>,
+    #[serde(rename = "2", default)]
+    probe_2: OptionalField<String>,
+    #[serde(rename = "3", default)]
+    probe_3: OptionalField<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -92,13 +115,21 @@ where
     }
 }
 
-pub(crate) async fn handle_control_get() -> impl picoserve::response::IntoResponse {
+pub(crate) async fn handle_control_get(
+    State(scratch): State<&RefCell<ConnectionState>>,
+) -> impl picoserve::response::IntoResponse {
     let state = device_state::DEVICE_STATE_CHANGE
         .anon_receiver()
         .try_get()
         .unwrap_or_else(DeviceState::idle);
 
-    picoserve::response::Json(ApiControlResponse::from(state))
+    scratch.replace(ConnectionState::Control(ApiControlResponse::from(state)));
+    let control_ref = Ref::map(scratch.borrow(), |s| match s {
+        ConnectionState::Control(v) => v,
+        _ => unreachable!(),
+    });
+
+    picoserve::response::Json(SerializeRef(control_ref))
         .into_response()
         .with_headers(CORS_ORIGIN)
 }
@@ -106,6 +137,23 @@ pub(crate) async fn handle_control_get() -> impl picoserve::response::IntoRespon
 pub(crate) async fn handle_control_post(
     picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,
 ) -> impl picoserve::response::IntoResponse {
+    // Check that probe names are legal before accepting update
+    if let Some(probe_names) = &control.probe_name {
+        let too_long = [
+            &probe_names.probe_0,
+            &probe_names.probe_1,
+            &probe_names.probe_2,
+            &probe_names.probe_3,
+        ]
+        .into_iter()
+        .any(|name| matches!(name, OptionalField::Value(name) if name.len() > 128));
+
+        if too_long {
+            return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Name too long")
+                .with_headers(CORS_ORIGIN);
+        }
+    }
+
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
 
     match control.power_on {
@@ -198,6 +246,73 @@ pub(crate) async fn handle_control_post(
             OptionalField::Null => {
                 sender
                     .send(ServerDeviceStateUpdate::SetProbeTemp(3, None))
+                    .await
+            }
+            OptionalField::Missing => {}
+        }
+    }
+
+    if let Some(probe_names) = control.probe_name {
+        match probe_names.probe_0 {
+            OptionalField::Value(name) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(
+                        0,
+                        Some(FixedStr::try_from(name.as_str()).unwrap()),
+                    ))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(0, None))
+                    .await
+            }
+            OptionalField::Missing => {}
+        }
+        match probe_names.probe_1 {
+            OptionalField::Value(name) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(
+                        1,
+                        Some(FixedStr::try_from(name.as_str()).unwrap()),
+                    ))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(1, None))
+                    .await
+            }
+            OptionalField::Missing => {}
+        }
+        match probe_names.probe_2 {
+            OptionalField::Value(name) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(
+                        2,
+                        Some(FixedStr::try_from(name.as_str()).unwrap()),
+                    ))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(2, None))
+                    .await
+            }
+            OptionalField::Missing => {}
+        }
+        match probe_names.probe_3 {
+            OptionalField::Value(name) => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(
+                        3,
+                        Some(FixedStr::try_from(name.as_str()).unwrap()),
+                    ))
+                    .await
+            }
+            OptionalField::Null => {
+                sender
+                    .send(ServerDeviceStateUpdate::SetProbeName(3, None))
                     .await
             }
             OptionalField::Missing => {}

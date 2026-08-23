@@ -44,6 +44,11 @@
     if (control.controlInputMinute) control.controlInputMinute.classList.toggle("modified", true);
   }
 
+  function nameInputModifiedListener(control) {
+    control.nameModifiedTime = Date.now();
+    control.nameInput.classList.toggle("modified", true);
+  }
+
   class FreeFallApp {
     constructor(api_uri, update_period, elements) {
       this.apiUri = api_uri;
@@ -99,15 +104,19 @@
             controlDisable: first(timerControl, "disable-btn"),
             controlModifiedTime: null,
           },
-          probes: pe.map((p) => ({
+          probes: pe.map((p, index) => ({
             alarmTemp: null,
             statusValue: first(p.status, "card-value"),
             statusUnit: first(p.status, "card-unit"),
+            statusSub: first(p.status.parentElement, "card-sub"),
             controlInput: first(p.control, "card-value"),
             controlUnit: first(p.control, "card-unit"),
+            nameInput: first(p.control, "card-name-input"),
             controlApply: first(p.control, "apply-btn"),
             controlDisable: first(p.control, "disable-btn"),
+            defaultName: `Probe ${index + 1}`,
             controlModifiedTime: null,
+            nameModifiedTime: null,
           })),
           fan: {
             statusValue: first(fanStatus, "card-value"),
@@ -130,6 +139,18 @@
         this.configControls.wifi.mode = {
           input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(wifiModeToggle, "toggle-label"),
+        };
+        let feedbackSourceToggles = try_get(this.configControls, "feedbackSource");
+        this.configControls.feedbackSource = {
+          thermocouple: {
+            input: first(feedbackSourceToggles.thermocouple, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(feedbackSourceToggles.thermocouple, "toggle-label"),
+          },
+          probe: feedbackSourceToggles.probe.map(toggle => ({
+            input: first(toggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(toggle, "toggle-label"),
+          })),
+          combine: feedbackSourceToggles.combine,
         };
 
         this.spinnerButtons = try_get(elements, "spinnerButtons");
@@ -220,6 +241,7 @@
         this.controlStatusControls.timer.controlInputHour.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
         this.controlStatusControls.timer.controlInputMinute.addEventListener(e, () => inputModifiedListener(this.controlStatusControls.timer));
         this.controlStatusControls.probes.forEach((probe) => probe.controlInput.addEventListener(e, () => inputModifiedListener(probe)));
+        this.controlStatusControls.probes.forEach((probe) => probe.nameInput.addEventListener(e, () => nameInputModifiedListener(probe)));
       }
 
       // Register control button handlers
@@ -235,12 +257,15 @@
         probe.controlDisable.addEventListener('click', () => this.applyProbeTempControl(probe, index, true));
         probe.controlApply.addEventListener('click', () => this.applyProbeTempControl(probe, index, false));
         addOnEnterListener(probe.controlInput, () => this.applyProbeTempControl(probe, index, false));
+        addOnEnterListener(probe.nameInput, () => this.applyProbeTempControl(probe, index, false));
       })
 
       // Register config button handlers
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
+      this.configControls.feedbackSource.probe.forEach(p => p.input.addEventListener('change', () => this.updateConfigToggleLabel(p, "Off", "On")));
       this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
       this.configControls.reboot.addEventListener('click', () => {
         this.api.reboot().then(() => {
@@ -294,17 +319,17 @@
       });
     }
 
-    buildSample(time, status, control) {
+    buildSample(time, status) {
       const t = (v) => this.tempCtoConfigUnit(v);
       const sample = {
         "time": time,
         "Grill Temperature": t(status.current_temp_c),
-        "Grill Set Temperature": t(control.set_temp_c),
+        "Grill Set Temperature": t(status.set_temp_c),
         "Fan Speed": status.fan_speed_pct,
       };
-      for (let i = 0; i < control.probe_set_temp_c.length; i++) {
+      for (let i = 0; i < status.probe_set_temp_c.length; i++) {
         sample[`Probe ${i + 1} Temperature`] = t(status.probe_temp_c[i]);
-        sample[`Probe ${i + 1} Target Temperature`] = t(control.probe_set_temp_c[i]);
+        sample[`Probe ${i + 1} Target Temperature`] = t(status.probe_set_temp_c[i]);
       }
       return sample;
     }
@@ -313,21 +338,6 @@
     async updateControlStatus() {
       const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
       let updateSucceeded = true;
-      const controlData = await this.api.getControl().then(controlData => {
-        try {
-          this.updateTempUnitLabels();
-          this.updateTempControl(this.controlStatusControls.grillTemp, controlData.set_temp_c);
-          this.updateTimerControl(this.controlStatusControls.timer, controlData.timer_duration_s);
-          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, controlData.probe_set_temp_c[index]));
-        } catch (error) {
-          this.showStatus(`Error updating controls: ${error.message}`, "error");
-        }
-        return controlData;
-      }).catch(error => {
-        this.showStatus(`Error fetching controls: ${error.message}`, "error");
-        updateSucceeded = false;
-      });
-
       const statusData = await this.api.getStatus().then(statusData => {
         try {
           this.updateTempUnitLabels();
@@ -335,8 +345,12 @@
           this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateProbeName(probe, statusData.probe_name[index]));
           this.controlStatusControls.fan.statusValue.textContent = statusData.fan_speed_pct.toFixed(0);
           this.updateLidStatus(this.controlStatusControls.lid, statusData.lid_open);
+          this.updateTempControl(this.controlStatusControls.grillTemp, statusData.set_temp_c);
+          this.updateTimerControl(this.controlStatusControls.timer, statusData.timer_duration_s);
+          this.controlStatusControls.probes.forEach((probe, index) => this.updateTempControl(probe, statusData.probe_set_temp_c[index]));
         } catch (error) {
           this.showStatus(`Error updating status: ${error.message}`, "error");
         }
@@ -346,7 +360,7 @@
         updateSucceeded = false;
       });
 
-      this.plot.addSample(this.buildSample(Date.now(), statusData, controlData));
+      this.plot.addSample(this.buildSample(Date.now(), statusData));
       if (updateSucceeded) {
         this.lastUpdateTime = Date.now();
       }
@@ -452,6 +466,18 @@
       });
     }
 
+    updateProbeName(control, name) {
+      control.statusSub.textContent = `${name || control.defaultName} temperature`;
+
+      // Only update the input if it's not in a modified state
+      if ((control.nameModifiedTime === null) ||
+          ((Date.now() - control.nameModifiedTime) > this.inputTimeout)) {
+        control.nameInput.value = name || '';
+        control.nameInput.classList.toggle("modified", false);
+        control.nameModifiedTime = null;
+      }
+    }
+
     applyProbeTempControl(control, probe_idx, disable) {
       let value = null
       if (!disable && (control.controlInput.value !== null) && (control.controlInput.value.toString().trim() !== '')) {
@@ -463,10 +489,24 @@
         }
       }
 
-      this.api.setControl({'probe_set_temp_c': { [probe_idx]: value} }).then(() => {
+      const payload = { 'probe_set_temp_c': { [probe_idx]: value } };
+      let name = null;
+      if (!disable) {
+        // Apply sets the name alongside the temperature; an empty box clears it.
+        const trimmed = control.nameInput.value.toString().trim();
+        name = trimmed === '' ? null : trimmed;
+        payload.probe_name = { [probe_idx]: name };
+      }
+
+      this.api.setControl(payload).then(() => {
         control.controlInput.classList.toggle("modified", false);
         control.controlModifiedTime = null;
         this.updateTempControl(control, value);
+        if (!disable) {
+          this.updateProbeName(control, name);
+          control.nameInput.classList.toggle("modified", false);
+          control.nameModifiedTime = null;
+        }
         this.showStatus(`Probe temperature set`);
       }).catch(error => {
         this.showStatus(`Error setting probe temperature: ${error.message}`, "error");
@@ -556,6 +596,13 @@
           this.updateTempUnitLabels();
           this.configControls.wifi.mode.input.checked = configData.wifi_config.station_mode;
           this.updateWifiModeToggleLabel();
+          this.configControls.feedbackSource.thermocouple.input.checked = configData.feedback_thermocouple;
+          this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On");
+          this.configControls.feedbackSource.probe.forEach((p, idx) => {
+            p.input.checked = configData.feedback_probe[idx];
+            this.updateConfigToggleLabel(p, "Off", "On");
+          });
+          this.configControls.feedbackSource.combine.value = configData.feedback_combine;
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
           this.configControls.wifi.password.value = configData.wifi_config.password;
           this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
@@ -588,9 +635,19 @@
     }
 
     async saveConfig() {
+      const feedbackThermocouple = this.configControls.feedbackSource.thermocouple.input.checked;
+      const feedbackProbe = this.configControls.feedbackSource.probe.map(p => p.input.checked);
+      if (!feedbackThermocouple && !feedbackProbe.some(selected => selected)) {
+        this.showStatus("Select at least one temperature feedback source", "error");
+        return;
+      }
+
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
+        feedback_thermocouple: feedbackThermocouple,
+        feedback_probe: feedbackProbe,
+        feedback_combine: this.configControls.feedbackSource.combine.value,
         wifi_config: {
           station_mode: this.configControls.wifi.mode.input.checked,
           ssid: this.configControls.wifi.ssid.value,
