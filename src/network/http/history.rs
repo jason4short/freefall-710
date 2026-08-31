@@ -16,6 +16,7 @@ use super::CORS_ORIGIN;
 pub struct HistoryResponseSample {
     pub age: u32,
     pub current_temp_c: Option<f32>,
+    pub thermocouple_temp_c: Option<f32>,
     pub probe_temp_c: [Option<f32>; 4],
     pub set_temp_c: Option<f32>,
     pub probe_set_temp_c: [Option<f32>; 4],
@@ -34,6 +35,7 @@ impl HistoryResponseSample {
         HistoryResponseSample {
             age,
             current_temp_c: opt(s.grill_temp),
+            thermocouple_temp_c: opt(s.thermocouple_temp),
             probe_temp_c: s.probe_temp.map(opt),
             set_temp_c: opt(s.grill_set_temp),
             probe_set_temp_c: s.probe_set_temp.map(opt),
@@ -64,6 +66,8 @@ impl fmt::Display for HistoryResponseSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{{\"age\":{},\"current_temp_c\":", self.age)?;
         write_temp(f, self.current_temp_c)?;
+        write!(f, ",\"thermocouple_temp_c\":")?;
+        write_temp(f, self.thermocouple_temp_c)?;
         write!(f, ",\"probe_temp_c\":[")?;
         for (i, p) in self.probe_temp_c.iter().enumerate() {
             if i > 0 {
