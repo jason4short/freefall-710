@@ -2,7 +2,7 @@
 edition      = "2024"
 name         = "freefall_800_fw"
 rust-version = "1.88"
-version      = "0.1.4"
+version      = "0.1.5"
 
 [[bin]]
 name = "freefall_800_fw"
