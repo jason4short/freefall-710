@@ -287,7 +287,7 @@
     async start() {
       // Start UI updates
       await this.updateConfig();
-      this.lastUpdateTime = new Date(0);
+      this.lastUpdateTime = null;
       await this.updateControlStatus();
       setInterval(() => this.updateControlStatus(), this.update_period * 1000);
     }
@@ -343,7 +343,15 @@
 
     // Periodic update task
     async updateControlStatus() {
-      const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+      let refresh_history = false;
+      let refresh_duration = null;
+      if (this.lastUpdateTime === null)  {
+        refresh_history = true;
+      } else {
+        refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+        refresh_duration = ((Date.now() - this.update_period) - this.lastUpdateTime);
+      }
+
       let updateSucceeded = true;
       const statusData = await this.api.getStatus().then(statusData => {
         try {
@@ -375,18 +383,15 @@
 
       if (refresh_history) {
         const snapshotTime = Date.now();
-        await this.api.getHistory().then(historyData => {
+        await this.api.getHistory(refresh_duration).then(historyData => {
           try {
-            if (historyData.length > 0) {
-              this.plot.clear();
-            }
-
             // /api/history is returned newest-first; reverse so addSample receives
             // them in chronological order.
             for (const sample of historyData.reverse()) {
               const sampleTime = snapshotTime - sample.age * 1000;
-              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
+              this.plot.addSample(this.buildSample(sampleTime, sample, sample), false);
             }
+            this.plot.sortSamples();
           } catch (error) {
             this.showStatus(`Error updating history: ${error.message}`, "error");
           }

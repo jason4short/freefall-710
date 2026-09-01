@@ -12,6 +12,11 @@ use crate::history_store::{self, HistorySample};
 
 use super::CORS_ORIGIN;
 
+#[derive(serde::Deserialize)]
+pub(crate) struct HistoryQuery {
+    seconds: Option<u64>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct HistoryResponseSample {
     pub age: u32,
@@ -95,12 +100,14 @@ impl fmt::Display for HistoryResponseSample {
 // The Snapshot holds DECIMATION_LOCK for its lifetime, blocking decimation.
 struct HistoryResponse {
     snapshot: history_store::Snapshot,
+    max_age_secs: Option<u64>,
 }
 
 impl HistoryResponse {
-    async fn new() -> Self {
+    async fn new(max_age_secs: Option<u64>) -> Self {
         Self {
             snapshot: history_store::snapshot().await,
+            max_age_secs,
         }
     }
 }
@@ -124,13 +131,18 @@ impl Chunks for HistoryResponse {
 
         writer.write_chunk(b"[").await?;
 
-        while start < len {
+        'outer: while start < len {
             let n = self.snapshot.read_batch(start, &mut buf);
             if n == 0 {
                 break;
             }
             for sample in &buf[..n] {
                 let s = HistoryResponseSample::from_sample(*sample, snapshot_time);
+                if let Some(max_age) = self.max_age_secs
+                    && (s.age as u64) > max_age
+                {
+                    break 'outer;
+                }
                 if first {
                     writer.write_fmt(format_args!("{s}")).await?;
                     first = false;
@@ -146,8 +158,10 @@ impl Chunks for HistoryResponse {
     }
 }
 
-pub(crate) async fn handle_history() -> impl picoserve::response::IntoResponse {
-    ChunkedResponse::new(HistoryResponse::new().await)
+pub(crate) async fn handle_history(
+    picoserve::extract::Query(HistoryQuery { seconds }): picoserve::extract::Query<HistoryQuery>,
+) -> impl picoserve::response::IntoResponse {
+    ChunkedResponse::new(HistoryResponse::new(seconds).await)
         .into_response()
         .with_headers(CORS_ORIGIN)
 }
