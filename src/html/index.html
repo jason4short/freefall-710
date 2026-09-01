@@ -12,7 +12,7 @@
   <script>
     app = null;
     window.addEventListener('load', () => {
-      app = new FreeFallApp("/api", 5, {
+      app = new FreeFallApp("http://grill.local/api", 5, {
         statusBar: document.getElementById("statusBar"),
         tabBar: document.getElementById("tabBar"),
         tabButtons: Array.from(document.getElementsByClassName("tab")),
@@ -32,6 +32,7 @@
             { status: document.getElementById("probe2Status"), control: document.getElementById("probe2Control") },
             { status: document.getElementById("probe3Status"), control: document.getElementById("probe3Control") }
           ],
+          thermocoupleStatus: document.getElementById("thermocoupleStatus"),
           fanStatus: document.getElementById("fanStatus"),
         },
         configElements: {
@@ -160,6 +161,12 @@
       <div class="card-label">&#x1F321;&#xFE0F; Probe 4</div>
       <div id="probe3Status" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
       <div class="card-sub">Probe 4 temperature</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">&#x1F321;&#xFE0F; Thermocouple</div>
+      <div id="thermocoupleStatus" class="card-value-row"><span class="card-value">N/A</span><span class="card-unit temp-unit">&deg;F</span></div>
+      <div class="card-sub">Thermocouple temperature</div>
     </div>
 
     <div class="card">

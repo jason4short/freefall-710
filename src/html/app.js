@@ -74,6 +74,7 @@
         const grillTempControl = try_get(se, "grillTempControl");
         const timerStatus = try_get(se, "timerStatus");
         const timerControl = try_get(se, "timerControl");
+        const thermocoupleStatus = try_get(se, "thermocoupleStatus");
         const fanStatus = try_get(se, "fanStatus");
 
         this.controlStatusControls = {
@@ -118,6 +119,10 @@
             controlModifiedTime: null,
             nameModifiedTime: null,
           })),
+          thermocouple: {
+            statusValue: first(thermocoupleStatus, "card-value"),
+            statusUnit: first(thermocoupleStatus, "card-unit"),
+          },
           fan: {
             statusValue: first(fanStatus, "card-value"),
             statusUnit: first(fanStatus, "card-unit"),
@@ -177,6 +182,7 @@
         series: {
            "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
            "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Thermocouple Temperature":    { color: '#95a5a6', dash: [],     yAxis: 'left'  },
            "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right' },
            "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left'  },
            "Probe 1 Target Temperature":  { color: '#3498db', dash: [6, 3], yAxis: 'left',  smooth: false },
@@ -281,7 +287,7 @@
     async start() {
       // Start UI updates
       await this.updateConfig();
-      this.lastUpdateTime = new Date(0);
+      this.lastUpdateTime = null;
       await this.updateControlStatus();
       setInterval(() => this.updateControlStatus(), this.update_period * 1000);
     }
@@ -326,6 +332,7 @@
         "Grill Temperature": t(status.current_temp_c),
         "Grill Set Temperature": t(status.set_temp_c),
         "Fan Speed": status.fan_speed_pct,
+        "Thermocouple Temperature": t(status.thermocouple_temp_c),
       };
       for (let i = 0; i < status.probe_set_temp_c.length; i++) {
         sample[`Probe ${i + 1} Temperature`] = t(status.probe_temp_c[i]);
@@ -336,7 +343,15 @@
 
     // Periodic update task
     async updateControlStatus() {
-      const refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+      let refresh_history = false;
+      let refresh_duration = null;
+      if (this.lastUpdateTime === null)  {
+        refresh_history = true;
+      } else {
+        refresh_history = ((Date.now() - this.lastUpdateTime) > this.historyThreshold);
+        refresh_duration = ((Date.now() - this.update_period) - this.lastUpdateTime);
+      }
+
       let updateSucceeded = true;
       const statusData = await this.api.getStatus().then(statusData => {
         try {
@@ -346,6 +361,7 @@
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
           this.controlStatusControls.probes.forEach((probe, index) => this.updateProbeName(probe, statusData.probe_name[index]));
+          this.updateTempStatus(this.controlStatusControls.thermocouple, statusData.thermocouple_temp_c);
           this.controlStatusControls.fan.statusValue.textContent = statusData.fan_speed_pct.toFixed(0);
           this.updateLidStatus(this.controlStatusControls.lid, statusData.lid_open);
           this.updateTempControl(this.controlStatusControls.grillTemp, statusData.set_temp_c);
@@ -367,18 +383,15 @@
 
       if (refresh_history) {
         const snapshotTime = Date.now();
-        await this.api.getHistory().then(historyData => {
+        await this.api.getHistory(refresh_duration).then(historyData => {
           try {
-            if (historyData.length > 0) {
-              this.plot.clear();
-            }
-
             // /api/history is returned newest-first; reverse so addSample receives
             // them in chronological order.
             for (const sample of historyData.reverse()) {
               const sampleTime = snapshotTime - sample.age * 1000;
-              this.plot.addSample(this.buildSample(sampleTime, sample, sample));
+              this.plot.addSample(this.buildSample(sampleTime, sample, sample), false);
             }
+            this.plot.sortSamples();
           } catch (error) {
             this.showStatus(`Error updating history: ${error.message}`, "error");
           }

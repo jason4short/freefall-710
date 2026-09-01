@@ -17,6 +17,8 @@ So far this project has mainly just been hacked together as a proof of concept. 
 
 The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary MCU. The control board exposes an easily accessible UART programming header, and neither the MCU nor the factory firmware enable any flash-read or secure-boot protection — so we are free to load our own firmware. You just need the right firmware, and that is **FreeFall 800**.
 
+Building **FreeFall 800** required reverse engineering the control board hardware. The fully control board design details are not included in this repository, but there is a full design walk through of the controller on the [prbs23 blog](https://www.prbs23.com/blog/) here: [Reverse Engineering the Gravity 800 Smoker Controller](https://www.prbs23.com/blog/posts/reverse-engineering-gravity-800/). You can also find a full reverse engineered KiCad schematic of the controller board in this repository: [prbs23/gravity-800-reverse-engineering](https://gitlab.com/prbs23/gravity-800-reverse-engineering)
+
 >>> [!note] Compatibility
 This has been built and tested against a Gravity 800 controller board with hardware version `ZH-PCB-331802-C-V09` running factory firmware version `3.0.01`.
 
@@ -48,6 +50,7 @@ If you have a different board revision or firmware version it is possible there 
   - Provides basic control and monitoring of FreeFall 800 firmware.
 - [x] Configurable temperature feedback, from thermocouple and/or any of the temperature probes.
 - [x] Nameable temperature probes
+- [x] [Android App](https://gitlab.com/prbs23/freefall_800_android) available for mobile notifications
 
 ### Future Improvements
 Future features that are either being considered or are in development can be found under the [Feature Requests](https://gitlab.com/prbs23/freefall_800/-/work_items/views/1026528) work items.
