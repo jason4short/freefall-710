@@ -187,6 +187,14 @@ error message on validation failure.
 
 Streams historical samples of status and control values. FreeFall 800 stores up to 760 samples and 12 hours of samples. When the history buffer is filled it is decimated by a factor of 2 and sampling continues. Samples are returned as a list of objects in reverse chronological order (newest first), using HTTP chunked transfer encoding.
 
+### Query parameters
+
+| Parameter | Type  | Description                                                                 |
+|-----------|-------|-------------------------------------------------------------------------------|
+| `seconds` | `u32` | Optional. Limit the response to samples with `age <= seconds`. If omitted, the full history buffer is returned. |
+
+Example: `GET /api/history?seconds=3600` returns only samples from the last hour.
+
 ### Response `200 OK`
 
 ```jsonc
@@ -202,6 +210,8 @@ Streams historical samples of status and control values. FreeFall 800 stores up 
   // ...
 ]
 ```
+
+`400 Bad Request` if `seconds` is present but not a valid non-negative integer.
 
 ---
 

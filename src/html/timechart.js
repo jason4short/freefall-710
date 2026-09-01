@@ -7,6 +7,7 @@
  *   chart.update(samples);    // replace all data and redraw
  *   chart.addSample(sample);  // append one sample and redraw
  *   chart.clear();            // clear all data
+ *   chart.sortSamples();      // re-sort plotted samples chronologically and redraw
  *   chart.resize();           // force redraw (if you resize the canvas manually)
  *   chart.getSamples();       // snapshot of plotted samples (for export)
  *   chart.getSeriesNames();   // configured series names
@@ -173,14 +174,22 @@
       this._draw();
     }
 
-    addSample(sample) {
+    addSample(sample, redraw = true) {
       this._samples.push(this._normalizeSample(sample));
       this._trimSamples();
-      this._draw();
+      if (redraw) this._draw();
     }
 
     clear()   { this._samples = []; this._draw(); }
     resize()  { this._draw(); }
+
+    // Re-sort the plotted samples into chronological order and redraw. Useful
+    // after appending samples that arrived out of order (e.g. a late packet or a
+    // backfill), which would otherwise draw as a line that jumps backwards.
+    sortSamples() {
+      this._samples.sort((a, b) => a.time - b.time);
+      this._draw();
+    }
 
     // Snapshot of the plotted data (shallow copies, chronological order) and the
     // configured series names — used for exporting the current chart to CSV.

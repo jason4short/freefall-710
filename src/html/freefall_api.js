@@ -43,7 +43,7 @@
         }
 
         getStatus()  { return this._get('/status'); }
-        getHistory() { return this._get('/history'); }
+        getHistory(seconds) { return this._get(seconds != null ? `/history?seconds=${seconds}` : '/history'); }
         getControl() { return this._get('/control'); }
         getConfig()  { return this._get('/config'); }
 

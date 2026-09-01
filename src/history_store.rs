@@ -63,6 +63,7 @@ pub struct HistorySample {
     pub grill_set_temp: f32,
     pub probe_set_temp: [f32; 4],
     pub grill_temp: f32,
+    pub thermocouple_temp: f32,
     pub probe_temp: [f32; 4],
     pub fan_speed: u8,
 }
@@ -74,6 +75,7 @@ impl Default for HistorySample {
             grill_set_temp: f32::NAN,
             probe_set_temp: [f32::NAN; 4],
             grill_temp: f32::NAN,
+            thermocouple_temp: f32::NAN,
             probe_temp: [f32::NAN; 4],
             fan_speed: 0,
         }
@@ -92,6 +94,7 @@ impl From<&DeviceState> for HistorySample {
                 state.probe_set_temp[3].unwrap_or(f32::NAN),
             ],
             grill_temp: state.current_temp.unwrap_or(f32::NAN),
+            thermocouple_temp: state.thermocouple_temp.unwrap_or(f32::NAN),
             probe_temp: [
                 state.probe_temp[0].unwrap_or(f32::NAN),
                 state.probe_temp[1].unwrap_or(f32::NAN),
@@ -316,6 +319,7 @@ fn average(a: &HistorySample, b: &HistorySample) -> HistorySample {
             avg_f32(a.probe_set_temp[3], b.probe_set_temp[3]),
         ],
         grill_temp: avg_f32(a.grill_temp, b.grill_temp),
+        thermocouple_temp: avg_f32(a.thermocouple_temp, b.thermocouple_temp),
         probe_temp: [
             avg_f32(a.probe_temp[0], b.probe_temp[0]),
             avg_f32(a.probe_temp[1], b.probe_temp[1]),

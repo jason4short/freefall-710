@@ -12,10 +12,16 @@ use crate::history_store::{self, HistorySample};
 
 use super::CORS_ORIGIN;
 
+#[derive(serde::Deserialize)]
+pub(crate) struct HistoryQuery {
+    seconds: Option<u64>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct HistoryResponseSample {
     pub age: u32,
     pub current_temp_c: Option<f32>,
+    pub thermocouple_temp_c: Option<f32>,
     pub probe_temp_c: [Option<f32>; 4],
     pub set_temp_c: Option<f32>,
     pub probe_set_temp_c: [Option<f32>; 4],
@@ -34,6 +40,7 @@ impl HistoryResponseSample {
         HistoryResponseSample {
             age,
             current_temp_c: opt(s.grill_temp),
+            thermocouple_temp_c: opt(s.thermocouple_temp),
             probe_temp_c: s.probe_temp.map(opt),
             set_temp_c: opt(s.grill_set_temp),
             probe_set_temp_c: s.probe_set_temp.map(opt),
@@ -64,6 +71,8 @@ impl fmt::Display for HistoryResponseSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{{\"age\":{},\"current_temp_c\":", self.age)?;
         write_temp(f, self.current_temp_c)?;
+        write!(f, ",\"thermocouple_temp_c\":")?;
+        write_temp(f, self.thermocouple_temp_c)?;
         write!(f, ",\"probe_temp_c\":[")?;
         for (i, p) in self.probe_temp_c.iter().enumerate() {
             if i > 0 {
@@ -91,12 +100,14 @@ impl fmt::Display for HistoryResponseSample {
 // The Snapshot holds DECIMATION_LOCK for its lifetime, blocking decimation.
 struct HistoryResponse {
     snapshot: history_store::Snapshot,
+    max_age_secs: Option<u64>,
 }
 
 impl HistoryResponse {
-    async fn new() -> Self {
+    async fn new(max_age_secs: Option<u64>) -> Self {
         Self {
             snapshot: history_store::snapshot().await,
+            max_age_secs,
         }
     }
 }
@@ -120,13 +131,18 @@ impl Chunks for HistoryResponse {
 
         writer.write_chunk(b"[").await?;
 
-        while start < len {
+        'outer: while start < len {
             let n = self.snapshot.read_batch(start, &mut buf);
             if n == 0 {
                 break;
             }
             for sample in &buf[..n] {
                 let s = HistoryResponseSample::from_sample(*sample, snapshot_time);
+                if let Some(max_age) = self.max_age_secs
+                    && (s.age as u64) > max_age
+                {
+                    break 'outer;
+                }
                 if first {
                     writer.write_fmt(format_args!("{s}")).await?;
                     first = false;
@@ -142,8 +158,10 @@ impl Chunks for HistoryResponse {
     }
 }
 
-pub(crate) async fn handle_history() -> impl picoserve::response::IntoResponse {
-    ChunkedResponse::new(HistoryResponse::new().await)
+pub(crate) async fn handle_history(
+    picoserve::extract::Query(HistoryQuery { seconds }): picoserve::extract::Query<HistoryQuery>,
+) -> impl picoserve::response::IntoResponse {
+    ChunkedResponse::new(HistoryResponse::new(seconds).await)
         .into_response()
         .with_headers(CORS_ORIGIN)
 }
