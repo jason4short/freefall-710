@@ -1,0 +1,275 @@
+use alloc::string::String as AllocString;
+use alloc::vec::Vec as AllocVec;
+
+use heapless::Vec as HeaplessVec;
+
+use core::net::Ipv4Addr;
+
+use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_net::{Config as NetConfig, Ipv4Cidr, StaticConfigV4};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex as AsyncMutex;
+use embassy_sync::signal::Signal;
+use embassy_sync::watch::Receiver;
+use embassy_time::{Duration, Timer};
+use esp_radio::wifi::{
+    AuthenticationMethod, Config as WifiConfig, Interface, Interfaces, WifiController, WifiError,
+    ap::{AccessPointConfig, AccessPointInfo},
+    scan::ScanConfig,
+    scan::ScanTypeConfig,
+    sta::StationConfig,
+};
+
+use esp_hal::time::Duration as HalDuration;
+
+// Allow unused log::info import we don't need to add every time for debugging
+#[allow(unused_imports)]
+use log::info;
+
+use crate::device_config;
+
+/// Static IP the device takes on when running as an access point.
+pub const AP_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
+
+/// Station connection timeouts
+pub const STATION_CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
+pub const STATION_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// Maximum number of access points to return from WiFi scan.
+pub const WIFI_SCAN_MAX_RESULTS: usize = 10;
+
+/// One access point result found by a WiFi scan.
+#[derive(Clone)]
+pub struct WifiScanResult {
+    pub ssid: device_config::FixedStr<32>,
+    pub password_protected: bool,
+    pub signal_strength: i8,
+}
+
+/// Mutex and bidirectional signals to implement "RPC" call API between HTTP
+/// wifi scan endpoint and wifi/l1 management thread.
+/// Endpoint needs to:
+/// 1. Grab the WIFI_SCAN_LOCK mutex
+/// 2. Signal WIFI_SCAN_REQUEST
+/// 3. Wait for WIFI_SCAN_RESULT
+/// 4. Release the WIFI_SCAN_LOCK mutex
+pub static WIFI_SCAN_LOCK: AsyncMutex<CriticalSectionRawMutex, ()> = AsyncMutex::new(());
+pub static WIFI_SCAN_REQUEST: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+pub static WIFI_SCAN_RESULT: Signal<
+    CriticalSectionRawMutex,
+    Result<HeaplessVec<WifiScanResult, WIFI_SCAN_MAX_RESULTS>, ()>,
+> = Signal::new();
+
+/// Filter access can results from esp-radio to the top WIFI_SCAN_MAX_RESULTS strongest results.
+fn filter_scan_results(
+    ap_result: Result<AllocVec<AccessPointInfo>, WifiError>,
+) -> Result<HeaplessVec<WifiScanResult, WIFI_SCAN_MAX_RESULTS>, ()> {
+    match ap_result {
+        Ok(aps) => {
+            let mut scan_results: HeaplessVec<WifiScanResult, WIFI_SCAN_MAX_RESULTS> =
+                HeaplessVec::new();
+            for ap in &aps {
+                let result = WifiScanResult {
+                    // `Ssid` is internally limited to 32 bytes, so try_from will never fail
+                    ssid: device_config::FixedStr::try_from(ap.ssid.as_str()).unwrap(),
+                    password_protected: !matches!(
+                        ap.auth_method,
+                        None | Some(AuthenticationMethod::None)
+                    ),
+                    signal_strength: ap.signal_strength,
+                };
+
+                // Try to push the result into the scan_results vec, if it fails, replace the
+                // weakest existing entry with the new result.
+                // Because the scan_results list will always be small, it's fine to fully iterate the
+                // whole list each time.
+                if let Err(r) = scan_results.push(result) {
+                    let mut weakest = 0;
+                    for i in 1..scan_results.len() {
+                        if scan_results[i].signal_strength < scan_results[weakest].signal_strength {
+                            weakest = i;
+                        }
+                    }
+
+                    if scan_results[weakest].signal_strength < r.signal_strength {
+                        scan_results[weakest] = r;
+                    }
+                }
+            }
+
+            Ok(scan_results)
+        }
+        Err(e) => {
+            info!("[wifi] scan error: {}", e);
+            Err(())
+        }
+    }
+}
+
+/// Reconnect to the configured WiFi station network. Not used in AP mode
+async fn station_connect(controller: &mut WifiController<'static>) -> bool {
+    let attempt = async {
+        loop {
+            match controller.connect_async().await {
+                Ok(_) => return,
+                Err(e) => {
+                    info!("[wifi] connect error: {:?} - retrying", e);
+                    Timer::after(STATION_RETRY_DELAY).await;
+                }
+            }
+        }
+    };
+
+    match select(attempt, Timer::after(STATION_CONNECT_TIMEOUT)).await {
+        Either::First(()) => true,
+        Either::Second(_) => false,
+    }
+}
+
+/// Sub-thread to wait the connected station to disconnect.
+/// This task is a no-op in AP mode, and will never return.
+async fn wait_for_station_disconnect(
+    controller: &WifiController<'static>,
+    wifi_mode: device_config::WifiMode,
+) {
+    if wifi_mode == device_config::WifiMode::AccessPoint {
+        // In AP mode we never need to reconnect, put thread to sleep forever.
+        core::future::pending::<()>().await;
+    } else {
+        let _ = controller.wait_for_disconnect_async().await;
+    }
+}
+
+/// Sub-thread to wait for a WiFi configuration change. Returns new configuraiton.
+async fn wait_for_config_change(
+    config_rx: &mut Receiver<'_, CriticalSectionRawMutex, device_config::DeviceConfig, 1>,
+    wifi_config: device_config::WifiConfig,
+) -> device_config::WifiConfig {
+    loop {
+        let new_config = config_rx.changed().await;
+        if (new_config.wifi_config.mode != wifi_config.mode)
+            || new_config.wifi_config.ssid != wifi_config.ssid
+            || new_config.wifi_config.password != wifi_config.password
+        {
+            return new_config.wifi_config;
+        }
+    }
+}
+
+/// Initialize or reinitialize L1 WiFi network stack
+/// Returns network interface structures used to start upper layer threads
+pub async fn init(
+    controller: &mut WifiController<'static>,
+    interfaces: &Interfaces<'static>,
+    wifi_config: &mut device_config::WifiConfig,
+) -> Result<(Interface<'static>, NetConfig), ()> {
+    match wifi_config.mode {
+        device_config::WifiMode::Station => {
+            let client_cfg = WifiConfig::Station(
+                StationConfig::default()
+                    .with_ssid(wifi_config.ssid)
+                    .with_password(wifi_config.password.into()),
+            );
+            controller.set_config(&client_cfg).unwrap();
+            info!("[wifi] connecting to '{}'", wifi_config.ssid.as_str());
+
+            if !station_connect(controller).await {
+                info!(
+                    "[wifi] couldn't connect within {}s, falling back to AP mode",
+                    STATION_CONNECT_TIMEOUT.as_secs()
+                );
+                *wifi_config = device_config::WifiConfig::default();
+                return Err(());
+            }
+            Ok((
+                interfaces.station,
+                embassy_net::Config::dhcpv4(Default::default()),
+            ))
+        }
+        device_config::WifiMode::AccessPoint => {
+            let ap_cfg = WifiConfig::AccessPointStation(
+                StationConfig::default(),
+                AccessPointConfig::default()
+                    .with_ssid(wifi_config.ssid)
+                    .with_auth_method(AuthenticationMethod::Wpa2Personal)
+                    .with_password(AllocString::from(wifi_config.password)),
+            );
+            controller.set_config(&ap_cfg).unwrap();
+            info!(
+                "[wifi] access point '{}' started on {}",
+                wifi_config.ssid.as_str(),
+                AP_IP
+            );
+            Ok((
+                interfaces.access_point,
+                embassy_net::Config::ipv4_static(StaticConfigV4 {
+                    address: Ipv4Cidr::new(AP_IP, 24),
+                    gateway: None,
+                    dns_servers: HeaplessVec::new(),
+                }),
+            ))
+        }
+    }
+}
+
+/// L1 maintance task
+/// Returns when the whole network stack needs to be restarted due to a configuration change
+/// The new network configuration is returned to the parent thread.
+pub async fn run(
+    controller: &mut WifiController<'static>,
+    config_rx: &mut Receiver<'_, CriticalSectionRawMutex, device_config::DeviceConfig, 1>,
+    wifi_config: device_config::WifiConfig,
+) -> device_config::WifiConfig {
+    loop {
+        // Wait for a wifi event
+        let event = select3(
+            wait_for_station_disconnect(controller, wifi_config.mode),
+            wait_for_config_change(config_rx, wifi_config),
+            WIFI_SCAN_REQUEST.wait(),
+        )
+        .await;
+
+        match event {
+            // Disconnect Event:
+            // When we disconnected from the configured station, initially try to reconnect.
+            // If we cannot reconnect withtin the STATION_CONNECT_TIMEOUT, return a default WiFi configuration
+            // to trigger a full reinitialization of the network stack in fallback AP mode.
+            Either3::First(()) => {
+                info!("[wifi] disconnected, reconnecting");
+                if station_connect(controller).await {
+                    info!("[wifi] reconnected");
+                } else {
+                    info!(
+                        "[wifi] couldn't reconnect within {}s, falling back to AP mode",
+                        STATION_CONNECT_TIMEOUT.as_secs()
+                    );
+                    return device_config::WifiConfig::default();
+                }
+            }
+
+            // WiFi Config Change Event:
+            // When the WiFi configuration changes, return from the l1 maintenance task with
+            // the new configuration to trigger a fully reinit of the network stack.
+            Either3::Second(new_wifi_config) => {
+                return new_wifi_config;
+            }
+
+            // WiFi Scan Request Event:
+            // The wifi_scan endpoint has requested a network scan. Trigger the scan and return the top
+            // WIFI_SCAN_MAX_RESULTS results through the WIFI_SCAN_RESULT signal.
+            Either3::Third(()) => {
+                info!("[wifi] Starting WiFi netowrk scan");
+                WIFI_SCAN_RESULT.signal(filter_scan_results(
+                    controller
+                        .scan_async(
+                            &ScanConfig::default().with_scan_type(ScanTypeConfig::Active {
+                                min: HalDuration::from_millis(50),
+                                max: HalDuration::from_millis(100),
+                            }),
+                        )
+                        .await,
+                ));
+            }
+        }
+    }
+}

@@ -37,6 +37,12 @@ impl<const N: usize> From<FixedStr<N>> for String {
     }
 }
 
+impl<const N: usize> serde::Serialize for FixedStr<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Debug)]
 pub struct StrTooLongError;
 

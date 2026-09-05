@@ -2,6 +2,8 @@ use alloc::vec;
 use core::cell::RefCell;
 use core::pin::pin;
 
+use heapless::Vec as HeaplessVec;
+
 use embassy_net::{Stack, tcp::Error as TcpError, tcp::TcpSocket};
 use embassy_time::Duration;
 use picoserve::{
@@ -9,6 +11,8 @@ use picoserve::{
     response::StatusCode,
     routing::{get, get_service, post},
 };
+
+use crate::network::l1;
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
@@ -19,6 +23,7 @@ pub mod control;
 pub mod firmware;
 pub mod history;
 pub mod status;
+pub mod wifi_scan;
 
 // Wrapper type around a reference to allow `picoserve::response::Json` to
 // serialize it. Functionally this just dereferences the value before
@@ -64,6 +69,7 @@ pub(crate) enum ConnectionState {
     Status(status::ApiStatusResponse),
     Control(control::ApiControlResponse),
     Config(config::ApiDeviceConfig),
+    WifiScan(HeaplessVec<l1::WifiScanResult, { l1::WIFI_SCAN_MAX_RESULTS }>),
 }
 
 pub async fn run(net_stack: Stack<'_>) {
@@ -128,6 +134,10 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/reboot",
             post::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_reboot_post)
                 .options(handle_options),
+        )
+        .route(
+            "/api/wifi_scan",
+            get::<&RefCell<ConnectionState>, (), _, _>(wifi_scan::handle_wifi_scan_get),
         )
         .with_state(&conn_state);
 

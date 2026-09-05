@@ -65,7 +65,7 @@ libm = "0.2.16"
 picoserve = { git = "https://github.com/sammhicks/picoserve", branch = "development", features = ["json", "embassy"] }
 ryu = { version = "1.0.23", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
-heapless = "0.9.3"
+heapless = { version = "0.9.3", features = ["serde"] }
 nb = "1.1"
 edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
