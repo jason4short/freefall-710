@@ -74,7 +74,9 @@ espflash save-image --chip "$CHIP" "$ELF" "$IMAGE"
 # reads the last 32 bytes and compares them against its own hash of everything
 # before them, so this must be the final step before upload.
 openssl dgst -sha256 -binary "$IMAGE" >> "$IMAGE"
-echo "OTA image: $IMAGE ($(stat -c%s "$IMAGE") bytes, SHA-256 appended)"
+# `wc -c` rather than `stat`, whose size flag is spelled `-c%s` on GNU and
+# `-f%z` on BSD/macOS.
+echo "OTA image: $IMAGE ($(wc -c < "$IMAGE" | tr -d ' ') bytes, SHA-256 appended)"
 
 # No device host given: stop after creating the image.
 if [ -z "$HOST" ]; then
