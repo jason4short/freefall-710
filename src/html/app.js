@@ -201,9 +201,15 @@
         gridColor:      "#30363d",
         axisColor:      "#8b949e",
         emptyMessage:   "Loading…",  // shown until the history endpoint responds
+        // `top: true` paints a series last. "Grill Temperature" and
+        // "Thermocouple Temperature" carry the *same number* whenever the thermocouple
+        // is the only feedback source - the normal case - so without this the grill
+        // line was completely hidden beneath the grey thermocouple line. Declaration
+        // order is left alone because it drives the legend and the CSV columns, where
+        // the grill temperature belongs first.
         series: {
-           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
-           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left', top: true },
+           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false, top: true },
            "Thermocouple Temperature":    { color: '#95a5a6', dash: [],     yAxis: 'left'  },
            "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right' },
            "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left'  },

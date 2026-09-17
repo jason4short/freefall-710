@@ -288,6 +288,14 @@
       // Compute how many rows the legend needs, then fold that height into pad.bottom
       // so the plot area automatically shrinks to make room.
       const seriesNames = Object.keys(cfg.series);
+      // Paint order is deliberately *not* declaration order: a series marked `top` is
+      // drawn last so it cannot be hidden by another carrying identical values. Kept
+      // separate from `seriesNames`, which drives the legend and the axis ranges and
+      // should stay in declaration order. `sort` is stable, so everything else keeps
+      // its relative position.
+      const paintOrder = [...seriesNames].sort(
+        (a, b) => (cfg.series[a].top ? 1 : 0) - (cfg.series[b].top ? 1 : 0)
+      );
       const legendRows  = cfg.showLegend
         ? this._buildLegendRows(ctx, seriesNames, W, cfg.padding)
         : [];
@@ -375,7 +383,7 @@
         ctx.rect(px0, py0, px1 - px0, py1 - py0);
         ctx.clip();
 
-        for (const name of seriesNames) {
+        for (const name of paintOrder) {
           const serCfg = cfg.series[name];
           const yRange = serCfg.yAxis === "right" ? rightRange : leftRange;
 
