@@ -1,5 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
+use heapless::Vec as HVec;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, watch::Watch};
 use esp_nvs::Key;
 use esp_radio::wifi::Ssid;
@@ -117,9 +118,16 @@ pub struct ThermistorCalibration {
 }
 
 #[derive(Clone, Copy)]
+pub struct ThermistorCalCurvePoint {
+    pub temp_c: f32,
+    pub offset_c: f32,
+}
+
+#[derive(Clone)]
 pub struct ThermocoupleCalibration {
     pub scale: f32,
     pub offset: f32,
+    pub cal_curve: HVec<ThermistorCalCurvePoint, 16>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,7 +160,7 @@ impl Default for FeedbackSourceConfig {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct DeviceConfig {
     pub pid_config: PIDConfig,
     pub board_ntc_cal: ThermistorCalibration,
@@ -196,6 +204,12 @@ impl Default for DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration {
                 scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
+                cal_curve: HVec::from([
+                    ThermistorCalCurvePoint {temp_c: 10.0, offset_c: 0.0 },
+                    ThermistorCalCurvePoint {temp_c: 107.0, offset_c: 16.667 },
+                    ThermistorCalCurvePoint {temp_c: 204.0, offset_c: 16.667 },
+                    ThermistorCalCurvePoint {temp_c: 316.0, offset_c: 22.778 },
+                ])
             },
 
             feedback_source: FeedbackSourceConfig::default(),
@@ -272,11 +286,8 @@ impl DeviceConfig {
             ],
         );
 
-        write_f32_packed(
-            nvs,
-            R1_KEY_TC_CAL,
-            [self.thermocouple_cal.scale, self.thermocouple_cal.offset],
-        );
+        self.thermocouple_cal.r1_write(nvs);
+
         flags = flags.set(NvsFlagBit::FeedbackTcEn, self.feedback_source.thermocouple);
         flags = flags.set(NvsFlagBit::FeedbackP0En, self.feedback_source.probe[0]);
         flags = flags.set(NvsFlagBit::FeedbackP1En, self.feedback_source.probe[1]);
@@ -389,6 +400,12 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration {
                 scale: read_f32(nvs, R0_KEY_TC_SCALE, defaults.thermocouple_cal.scale),
                 offset: read_f32(nvs, R0_KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
+                cal_curve: HVec::from([
+                    ThermistorCalCurvePoint {temp_c: 10.0, offset_c: 0.0 },
+                    ThermistorCalCurvePoint {temp_c: 107.0, offset_c: 16.667 },
+                    ThermistorCalCurvePoint {temp_c: 204.0, offset_c: 16.667 },
+                    ThermistorCalCurvePoint {temp_c: 316.0, offset_c: 22.778 },
+                ])
             },
             feedback_source: FeedbackSourceConfig {
                 thermocouple: read_bool(nvs, R0_KEY_FB_TC, defaults.feedback_source.thermocouple),
@@ -511,21 +528,11 @@ impl DeviceConfig {
             ],
         );
 
-        let mut thermocouple_cal = defaults.thermocouple_cal;
-        [thermocouple_cal.scale, thermocouple_cal.offset] = read_f32_packed(
-            nvs,
-            R1_KEY_TC_CAL,
-            [
-                defaults.thermocouple_cal.scale,
-                defaults.thermocouple_cal.offset,
-            ],
-        );
-
         DeviceConfig {
             pid_config,
             board_ntc_cal: thermistor_cal[0],
             probe_cal: thermistor_cal[1..5].try_into().unwrap(),
-            thermocouple_cal,
+            thermocouple_cal: ThermocoupleCalibration::r1_read(nvs, defaults.thermocouple_cal),
             feedback_source: FeedbackSourceConfig {
                 thermocouple: flags.get(NvsFlagBit::FeedbackTcEn),
                 probe: [
@@ -597,6 +604,49 @@ impl DeviceConfig {
         }
 
         config
+    }
+}
+
+impl ThermocoupleCalibration {
+    fn r1_write(&self, nvs: &mut shared_flash::FlashNvs) {
+        write_f32_packed(nvs, R1_KEY_TC_CAL, [self.scale, self.offset]);
+
+        let mut curve_bytes: Vec<u8> = Vec::with_capacity(self.cal_curve.len() * 2 * size_of::<f32>());
+        for cal in self.cal_curve.iter() {
+            curve_bytes.extend_from_slice(&cal.temp_c.to_bits().to_le_bytes());
+            curve_bytes.extend_from_slice(&cal.offset_c.to_bits().to_le_bytes());
+        }
+        if let Err(e) = nvs.set::<&[u8]>(NAMESPACE, R1_KEY_TC_CAL_CURVE, &curve_bytes) {
+            error!("Failed to write thermocouple calibration curve to NVS: {e:?}");
+        }
+    }
+
+    fn r1_read(
+        nvs: &mut shared_flash::FlashNvs,
+        default: ThermocoupleCalibration,
+    ) -> Self {
+        let mut cal = default.clone();
+        [cal.scale, cal.offset] = read_f32_packed(nvs, R1_KEY_TC_CAL, [default.scale, default.offset]);
+
+        if let Ok(curve_bytes) = nvs.get::<Vec<u8>>(NAMESPACE, R1_KEY_TC_CAL_CURVE) {
+            if curve_bytes.len() <= (16 * 2 * size_of::<f32>())
+                && curve_bytes.len() % (2 * size_of::<f32>()) == 0 { // Check length is a multiple of the entry size
+                cal.cal_curve.clear();
+                for i in 0..(curve_bytes.len()  / (2 * size_of::<f32>())) {
+                    let offset = i * 2 * size_of::<f32>();
+                    _ = cal.cal_curve.push(ThermistorCalCurvePoint {
+                        temp_c: f32::from_bits(u32::from_le_bytes(
+                            curve_bytes[offset..offset + 4].try_into().unwrap(),
+                        )),
+                        offset_c: f32::from_bits(u32::from_le_bytes(
+                            curve_bytes[offset + 4..offset + 8].try_into().unwrap(),
+                        )),
+                    });
+                }
+            }
+        }
+
+        cal
     }
 }
 
@@ -757,6 +807,7 @@ const R1_KEY_GAIN_P_I: &Key = &Key::from_str("gain_p_i");
 const R1_KEY_GAIN_D_INT_LIM: &Key = &Key::from_str("gain_d_int_lim");
 const R1_KEY_THERMISTOR_CAL: &Key = &Key::from_str("thermistor_cal");
 const R1_KEY_TC_CAL: &Key = &Key::from_str("tc_cal");
+const R1_KEY_TC_CAL_CURVE: &Key = &Key::from_str("tc_cal_curve");
 const R1_KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
 const R1_KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
 const R1_KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");

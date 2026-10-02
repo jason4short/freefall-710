@@ -673,7 +673,13 @@
         integral_limit: Number(this.configControls.pid.integralLimit.value),
         thermocouple_cal: {
           scale: Number(this.configControls.tcCal.scale.value),
-          offset: Number(this.configControls.tcCal.offset.value)
+          offset: Number(this.configControls.tcCal.offset.value),
+          cal_curve: [
+            { temp_c: 10.0, offset_c: 0.0 },
+            { temp_c: 107.0, offset_c: 16.667 },
+            { temp_c: 204.0, offset_c: 16.667 },
+            { temp_c: 316.0, offset_c: 22.778 }
+          ]
         },
         board_ntc_cal: {
           t0_c: Number(this.configControls.ntcCal.board.t0.value),

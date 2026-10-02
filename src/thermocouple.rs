@@ -225,14 +225,18 @@ impl<'d> Thermocouple<'d> {
     fn value_to_degrees_c(value: i32, cold_temp: f32, cal: &ThermocoupleCalibration) -> f32 {
         let uncorrected_temp_c = (value as f32 * cal.scale) + cal.offset + cold_temp;
 
-        // The reverse engineered firmware applies a piecewise linear correction function
-        match uncorrected_temp_c {
-            u if u < 10.0 => u,
-            u if u < 107.0 => u + (16.667 * (u - 10.0)) / (107.0 - 10.0),
-            u if u < 204.0 => u + 16.667,
-            u if u < 316.0 => u + 16.667 + ((22.778 - 16.667) * (u - 204.0)) / (316.0 - 204.0),
-            u if u >= 316.0 => u + 22.778,
-            _ => uncorrected_temp_c,
+        uncorrected_temp_c + match cal.cal_curve.iter().position(|p| uncorrected_temp_c < p.temp_c) {
+            None => { // Above last point (or empty curve), fixed at last offset (of zero if empty)
+                cal.cal_curve.last().map_or(0.0, |p| p.offset_c)
+            },
+            Some(0) => { // Below first point, fixed at first offset
+                cal.cal_curve[0].offset_c
+            },
+            Some(i) => { // In between two points, interpolate
+                let slope = (cal.cal_curve[i].offset_c - cal.cal_curve[i - 1].offset_c) /
+                                 (cal.cal_curve[i].temp_c - cal.cal_curve[i - 1].temp_c);
+                cal.cal_curve[i - 1].offset_c + slope * (uncorrected_temp_c - cal.cal_curve[i - 1].temp_c)
+            }
         }
     }
 }

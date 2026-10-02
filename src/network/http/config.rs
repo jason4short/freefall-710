@@ -1,4 +1,6 @@
 use alloc::string::String;
+use alloc::vec::Vec;
+use heapless::Vec as HVec;
 use core::cell::{Ref, RefCell};
 use core::fmt::Write as _;
 
@@ -31,9 +33,16 @@ pub struct ApiThermistorCalibration {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct ApiThermistorCalCurvePoint {
+    pub temp_c: f32,
+    pub offset_c: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ApiThermocoupleCalibration {
     pub scale: f32,
     pub offset: f32,
+    pub cal_curve: Vec<ApiThermistorCalCurvePoint>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -91,16 +100,33 @@ impl From<device_config::ThermocoupleCalibration> for ApiThermocoupleCalibration
         ApiThermocoupleCalibration {
             scale: c.scale,
             offset: c.offset,
+            cal_curve: c.cal_curve.iter()
+                .map(|point| ApiThermistorCalCurvePoint {
+                    temp_c: point.temp_c,
+                    offset_c: point.offset_c,
+                })
+                .collect(),
         }
     }
 }
 
 impl From<ApiThermocoupleCalibration> for device_config::ThermocoupleCalibration {
     fn from(c: ApiThermocoupleCalibration) -> Self {
-        device_config::ThermocoupleCalibration {
+        let mut dc = device_config::ThermocoupleCalibration {
             scale: c.scale,
             offset: c.offset,
+            cal_curve: HVec::new(),
+        };
+        for point in c.cal_curve {
+            if let Err(_) = dc.cal_curve.push(device_config::ThermistorCalCurvePoint {
+                temp_c: point.temp_c,
+                offset_c: point.offset_c,
+            }) {
+                break;
+            }
         }
+
+        return dc;
     }
 }
 
@@ -232,6 +258,27 @@ pub(crate) async fn handle_config_post(
         ssid: config.wifi_config.ssid.into(),
         password: config.wifi_config.password.as_str().try_into().unwrap(),
     };
+
+    if config.thermocouple_cal.cal_curve.len() > 16 {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Thermocouple calibration curve cannot have more than 16 points",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+    let mut prev_cal_point: Option<&ApiThermistorCalCurvePoint> = None;
+    for point in config.thermocouple_cal.cal_curve.iter() {
+        if let Some(prev) = prev_cal_point {
+            if point.temp_c <= prev.temp_c {
+                return picoserve::response::Response::new(
+                    StatusCode::BAD_REQUEST,
+                    "Thermocouple calibration curve points must be in strictly increasing order of temperature",
+                )
+                .with_headers(CORS_ORIGIN);
+            }
+        }
+        prev_cal_point = Some(point);
+    }
 
     DEVICE_CONFIG_UPDATE
         .dyn_sender()
