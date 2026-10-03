@@ -365,19 +365,19 @@ impl DeviceConfig {
     /// Build a config by importing values from factory firmware
     pub fn migrate_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
         let mut config = DeviceConfig::default();
-        let old_ns = Key::from_str(MIGRATION_NAMESPACE);
 
         // Seset: thermocouple offset stored as a whole-degree-F offset.
-        if let Ok(seset) = nvs.get::<i16>(&old_ns, &Key::from_str("Seset")) {
+        if let Ok(seset) = nvs.get::<i16>(MIGRATION_NAMESPACE, &Key::from_str("Seset")) {
             config.thermocouple_cal.offset = thermistor::f_offset_to_c(seset as f32);
         }
 
         // ofet1..ofet4: per-probe offset in degrees F. The old firmware applied
         // it as a flat temperature offset.
         for (i, cal) in config.probe_cal.iter_mut().enumerate() {
-            if let Ok(ofet) =
-                nvs.get::<i16>(&old_ns, &Key::from_str(&alloc::format!("ofet{}", i + 1)))
-            {
+            if let Ok(ofet) = nvs.get::<i16>(
+                MIGRATION_NAMESPACE,
+                &Key::from_str(&alloc::format!("ofet{}", i + 1)),
+            ) {
                 let offset_c = thermistor::f_offset_to_c(ofet as f32);
                 *cal = apply_temp_offset_to_thermistor_cal(*cal, offset_c);
             }
@@ -386,8 +386,8 @@ impl DeviceConfig {
         // xssid/xpwd: wifi credentials stored as blobs. Only adopt them if both
         // are present and non-empty (and the password fits).
         if let (Some(ssid), Some(pwd)) = (
-            read_old_blob_string(nvs, &old_ns, "xssid"),
-            read_old_blob_string(nvs, &old_ns, "xpwd"),
+            read_old_blob_string(nvs, MIGRATION_NAMESPACE, "xssid"),
+            read_old_blob_string(nvs, MIGRATION_NAMESPACE, "xpwd"),
         ) && !ssid.is_empty()
             && !pwd.is_empty()
             && let Ok(password) = FixedStr::try_from(pwd.as_str())
@@ -445,120 +445,118 @@ pub async fn device_config_task(
 // --------------------------------
 
 // Namespace we will use to hold our configuration parameters
-const NAMESPACE: &str = "freefall";
+const NAMESPACE: &Key = &Key::from_str("freefall");
 
 // Namespace used when migrating from factory firmware
-const MIGRATION_NAMESPACE: &str = "storage";
+const MIGRATION_NAMESPACE: &Key = &Key::from_str("storage");
 
 // NVS keys are limited to 15 bytes.
-const KEY_GAIN_P: &str = "gain_p";
-const KEY_GAIN_I: &str = "gain_i";
-const KEY_GAIN_D: &str = "gain_d";
-const KEY_INT_LIM: &str = "int_lim";
-const KEY_TC_SCALE: &str = "tc_scale";
-const KEY_TC_OFFSET: &str = "tc_offset";
-const KEY_FB_TC: &str = "fb_tc";
-const KEY_FB_COMBINE: &str = "fb_comb";
-const FB_PROBE_KEYS: [&str; 4] = ["fb_p0", "fb_p1", "fb_p2", "fb_p3"];
-const KEY_LID_SW: &str = "lid_sw";
-const KEY_TEMP_UNIT: &str = "temp_unit";
-const KEY_WIFI_SSID: &str = "wifi_ssid";
-const KEY_WIFI_PWD: &str = "wifi_pwd";
-const KEY_WIFI_MODE: &str = "wifi_mode";
-const KEY_MDNS_HOSTNAME: &str = "mdns_host";
+const KEY_GAIN_P: &Key = &Key::from_str("gain_p");
+const KEY_GAIN_I: &Key = &Key::from_str("gain_i");
+const KEY_GAIN_D: &Key = &Key::from_str("gain_d");
+const KEY_INT_LIM: &Key = &Key::from_str("int_lim");
+const KEY_TC_SCALE: &Key = &Key::from_str("tc_scale");
+const KEY_TC_OFFSET: &Key = &Key::from_str("tc_offset");
+const KEY_FB_TC: &Key = &Key::from_str("fb_tc");
+const KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
+const FB_PROBE_KEYS: [&Key; 4] = [
+    &Key::from_str("fb_p0"),
+    &Key::from_str("fb_p1"),
+    &Key::from_str("fb_p2"),
+    &Key::from_str("fb_p3"),
+];
+const KEY_LID_SW: &Key = &Key::from_str("lid_sw");
+const KEY_TEMP_UNIT: &Key = &Key::from_str("temp_unit");
+const KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
+const KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");
+const KEY_WIFI_MODE: &Key = &Key::from_str("wifi_mode");
+const KEY_MDNS_HOSTNAME: &Key = &Key::from_str("mdns_host");
 
 // Key triplet for one ThermistorCalibration; the board NTC and each probe get
 // their own set so all five calibrations live under distinct keys.
 struct ThermistorKeys {
-    t0: &'static str,
-    r0: &'static str,
-    beta: &'static str,
+    t0: &'static Key,
+    r0: &'static Key,
+    beta: &'static Key,
 }
 
 const NTC_KEYS: ThermistorKeys = ThermistorKeys {
-    t0: "ntc_t0",
-    r0: "ntc_r0",
-    beta: "ntc_beta",
+    t0: &Key::from_str("ntc_t0"),
+    r0: &Key::from_str("ntc_r0"),
+    beta: &Key::from_str("ntc_beta"),
 };
 const PROBE_KEYS: [ThermistorKeys; 4] = [
     ThermistorKeys {
-        t0: "p0_t0",
-        r0: "p0_r0",
-        beta: "p0_beta",
+        t0: &Key::from_str("p0_t0"),
+        r0: &Key::from_str("p0_r0"),
+        beta: &Key::from_str("p0_beta"),
     },
     ThermistorKeys {
-        t0: "p1_t0",
-        r0: "p1_r0",
-        beta: "p1_beta",
+        t0: &Key::from_str("p1_t0"),
+        r0: &Key::from_str("p1_r0"),
+        beta: &Key::from_str("p1_beta"),
     },
     ThermistorKeys {
-        t0: "p2_t0",
-        r0: "p2_r0",
-        beta: "p2_beta",
+        t0: &Key::from_str("p2_t0"),
+        r0: &Key::from_str("p2_r0"),
+        beta: &Key::from_str("p2_beta"),
     },
     ThermistorKeys {
-        t0: "p3_t0",
-        r0: "p3_r0",
-        beta: "p3_beta",
+        t0: &Key::from_str("p3_t0"),
+        r0: &Key::from_str("p3_r0"),
+        beta: &Key::from_str("p3_beta"),
     },
 ];
 
-fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &str) -> bool {
-    nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
+fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &Key) -> bool {
+    nvs.namespaces().any(|ns| *ns == *namespace)
 }
 
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
-fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &str, default: f32) -> f32 {
-    match nvs.get::<u32>(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
+fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, default: f32) -> f32 {
+    match nvs.get::<u32>(NAMESPACE, key) {
         Ok(bits) => f32::from_bits(bits),
         Err(_) => default,
     }
 }
 
-fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<bool> {
-    nvs.get::<bool>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .ok()
+fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<bool> {
+    nvs.get::<bool>(NAMESPACE, key).ok()
 }
 
-fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
+fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &Key, default: bool) -> bool {
     try_read_bool(nvs, key).unwrap_or(default)
 }
 
-fn read_u8(nvs: &mut shared_flash::FlashNvs, key: &str, default: u8) -> u8 {
-    nvs.get::<u8>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .unwrap_or(default)
+fn read_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, default: u8) -> u8 {
+    nvs.get::<u8>(NAMESPACE, key).unwrap_or(default)
 }
 
-fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &str, value: u8) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
+fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, value: u8) {
+    if let Err(e) = nvs.set(NAMESPACE, key, value) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
 
-fn read_str(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<String> {
-    nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .ok()
+fn read_str(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<String> {
+    nvs.get::<String>(NAMESPACE, key).ok()
 }
 
-fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &str, value: f32) {
-    if let Err(e) = nvs.set(
-        &Key::from_str(NAMESPACE),
-        &Key::from_str(key),
-        value.to_bits(),
-    ) {
-        error!("Failed to write {key} to NVS: {e:?}");
+fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, value: f32) {
+    if let Err(e) = nvs.set(NAMESPACE, key, value.to_bits()) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
 
-fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &str, value: bool) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
+fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &Key, value: bool) {
+    if let Err(e) = nvs.set(NAMESPACE, key, value) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
 
-fn write_str(nvs: &mut shared_flash::FlashNvs, key: &str, value: &str) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
+fn write_str(nvs: &mut shared_flash::FlashNvs, key: &Key, value: &str) {
+    if let Err(e) = nvs.set(NAMESPACE, key, value) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
 
