@@ -227,6 +227,7 @@ impl DeviceConfig {
             } else {
                 Self::default()
             };
+            cleanup_factory_fw_namespaces(nvs);
             config.save_config(nvs);
             config
         };
@@ -612,5 +613,36 @@ fn apply_temp_offset_to_thermistor_cal(
         t0_c: t0_new_k - KELVIN,
         r0_ohm: cal.r0_ohm,
         beta: 1.0 / b,
+    }
+}
+
+/// Iterate over the existing NVS namespaces and delete any values from the old factory firmware namespaces that
+/// will be automatically recreated if the device is reset back to factory firmware. We do this before writing any
+/// of our NVS keys to make sure space is freed up.
+/// These namespaces store "temporary" values and have no need to be persisted:
+/// - "phy"          - RF PHY calibration values, recreated by ESP-IDF calibration on boot if missing
+/// - "nvs.net80211" - WiFi connection parameters, reinitialized by factory firmware on boot if missing
+/// - "misc"         - Appears to store some kind of firmware log information. Only key is a "log" blob.
+///
+/// The remaining namespaces are kept in case someone wants to roll back to factory firmware and didn't back up their
+/// NVS partition.
+fn cleanup_factory_fw_namespaces(nvs: &mut shared_flash::FlashNvs) {
+    const CLEANUP_NAMESPACES: [Key; 3] = [
+        Key::from_str("phy"),
+        Key::from_str("nvs.net80211"),
+        Key::from_str("misc"),
+    ];
+
+    let del_keys: Vec<(Key, Key)> = nvs
+        .keys()
+        .filter_map(|ns_key| {
+            ns_key
+                .ok()
+                .filter(|(ns, _)| CLEANUP_NAMESPACES.contains(ns))
+        })
+        .collect();
+
+    for (ns, key) in del_keys {
+        _ = nvs.delete(&ns, &key);
     }
 }
