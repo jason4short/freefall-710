@@ -444,6 +444,18 @@ pub async fn device_config_task(
 // Private code for managing storage keys
 // --------------------------------
 
+type NvsFlags = u64;
+enum NvsFlagBit {
+    LID_SWITCH = 0,
+    TEMP_UNIT = 1,
+    WIFI_MODE = 2,
+    FEEDBACK_TC_EN = 3,
+    FEEDBACK_P0_EN = 4,
+    FEEDBACK_P1_EN = 5,
+    FEEDBACK_P2_EN = 6,
+    FEEDBACK_P3_EN = 7,
+}
+
 // Namespace we will use to hold our configuration parameters
 const NAMESPACE: &Key = &Key::from_str("freefall");
 
@@ -512,10 +524,39 @@ fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &Key) -> bool {
     nvs.namespaces().any(|ns| *ns == *namespace)
 }
 
+fn nvs_flag_get(flags: NvsFlags, bit: NvsFlagBit) -> bool {
+    let mask = 1 << (bit as u64);
+    (flags & mask) != 0
+}
+
+fn nvs_flag_set(flags: NvsFlags, bit: NvsFlagBit, value: bool) -> NvsFlags {
+    let mask = 1 << (bit as u64);
+    if value { flags | mask } else { flags & !mask }
+}
+
+fn try_read_nvs_flags(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<NvsFlags> {
+    nvs.get::<NvsFlags>(NAMESPACE, key).ok()
+}
+
+fn read_nvs_flags(nvs: &mut shared_flash::FlashNvs, key: &Key, default: NvsFlags) -> NvsFlags {
+    try_read_nvs_flags(nvs, key).unwrap_or(default)
+}
+
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
 fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, default: f32) -> f32 {
     match nvs.get::<u32>(NAMESPACE, key) {
         Ok(bits) => f32::from_bits(bits),
+        Err(_) => default,
+    }
+}
+
+fn read_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, default: [f32; 2]) -> [f32; 2] {
+    match nvs.get::<u64>(NAMESPACE, key) {
+        Ok(bits) => {
+            let low = (bits & 0xFFFF_FFFF) as u32;
+            let high = (bits >> 32) as u32;
+            [f32::from_bits(low), f32::from_bits(high)]
+        }
         Err(_) => default,
     }
 }
@@ -532,14 +573,30 @@ fn read_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, default: u8) -> u8 {
     nvs.get::<u8>(NAMESPACE, key).unwrap_or(default)
 }
 
-fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, value: u8) {
-    if let Err(e) = nvs.set(NAMESPACE, key, value) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
+fn read_u8_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, default: [u8; 8]) -> [u8; 8] {
+    match nvs.get::<u64>(NAMESPACE, key) {
+        Ok(bits) => [
+            (bits & 0xFF) as u8,
+            ((bits >> 8) & 0xFF) as u8,
+            ((bits >> 16) & 0xFF) as u8,
+            ((bits >> 24) & 0xFF) as u8,
+            ((bits >> 32) & 0xFF) as u8,
+            ((bits >> 40) & 0xFF) as u8,
+            ((bits >> 48) & 0xFF) as u8,
+            ((bits >> 56) & 0xFF) as u8,
+        ],
+        Err(_) => default,
     }
 }
 
 fn read_str(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<String> {
     nvs.get::<String>(NAMESPACE, key).ok()
+}
+
+fn nvs_flags_write(nvs: &mut shared_flash::FlashNvs, key: &Key, flags: NvsFlags) {
+    if let Err(e) = nvs.set(NAMESPACE, key, flags) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
+    }
 }
 
 fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, value: f32) {
@@ -548,8 +605,35 @@ fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, value: f32) {
     }
 }
 
+fn write_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [f32; 2]) {
+    let bits = (value[1].to_bits() as u64) << 32 | (value[0].to_bits() as u64);
+    if let Err(e) = nvs.set(NAMESPACE, key, bits) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
+    }
+}
+
 fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &Key, value: bool) {
     if let Err(e) = nvs.set(NAMESPACE, key, value) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
+    }
+}
+
+fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, value: u8) {
+    if let Err(e) = nvs.set(NAMESPACE, key, value) {
+        error!("Failed to write {key:?} to NVS: {e:?}");
+    }
+}
+
+fn write_u8_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [u8; 8]) {
+    let bits = (value[7] as u64) << 56
+        | (value[6] as u64) << 48
+        | (value[5] as u64) << 40
+        | (value[4] as u64) << 32
+        | (value[3] as u64) << 24
+        | (value[2] as u64) << 16
+        | (value[1] as u64) << 8
+        | (value[0] as u64);
+    if let Err(e) = nvs.set(NAMESPACE, key, bits) {
         error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
