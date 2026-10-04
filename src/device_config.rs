@@ -108,6 +108,8 @@ pub struct PIDConfig {
     pub gain_i: f32,
     pub gain_d: f32,
     pub integral_limit: f32,
+    pub ff_gain: f32,
+    pub ff_offset: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +183,8 @@ impl Default for DeviceConfig {
                 gain_i: 0.5,
                 gain_d: 1.0,
                 integral_limit: 100.0,
+                ff_gain: 0.01685,
+                ff_offset: 2.4908,
             },
 
             // Default board NTC calibration values come from calculating thermistor parameters based on the content of
@@ -285,6 +289,11 @@ impl DeviceConfig {
             nvs,
             R1_KEY_GAIN_D_INT_LIM,
             [self.pid_config.gain_d, self.pid_config.integral_limit],
+        );
+        write_f32_packed(
+            nvs,
+            R1_KEY_FF_GAIN_OFFSET,
+            [self.pid_config.ff_gain, self.pid_config.ff_offset],
         );
 
         r1_write_thermistor_cals(
@@ -402,6 +411,8 @@ impl DeviceConfig {
                 gain_i: read_f32(nvs, R0_KEY_GAIN_I, defaults.pid_config.gain_i),
                 gain_d: read_f32(nvs, R0_KEY_GAIN_D, defaults.pid_config.gain_d),
                 integral_limit: read_f32(nvs, R0_KEY_INT_LIM, defaults.pid_config.integral_limit),
+                ff_gain: defaults.pid_config.ff_gain,
+                ff_offset: defaults.pid_config.ff_offset,
             },
             board_ntc_cal: ThermistorCalibration::r0_load(
                 nvs,
@@ -520,6 +531,8 @@ impl DeviceConfig {
             gain_i: 0.0,
             gain_d: 0.0,
             integral_limit: 0.0,
+            ff_gain: 0.0,
+            ff_offset: 0.0,
         };
         [pid_config.gain_p, pid_config.gain_i] = read_f32_packed(
             nvs,
@@ -533,6 +546,11 @@ impl DeviceConfig {
                 defaults.pid_config.gain_d,
                 defaults.pid_config.integral_limit,
             ],
+        );
+        [pid_config.ff_gain, pid_config.ff_offset] = read_f32_packed(
+            nvs,
+            R1_KEY_FF_GAIN_OFFSET,
+            [defaults.pid_config.ff_gain, defaults.pid_config.ff_offset],
         );
 
         DeviceConfig {
@@ -812,6 +830,7 @@ fn delete_entries_r0(nvs: &mut shared_flash::FlashNvs) {
 const R1_KEY_FLAGS: &Key = &Key::from_str("flags");
 const R1_KEY_GAIN_P_I: &Key = &Key::from_str("gain_p_i");
 const R1_KEY_GAIN_D_INT_LIM: &Key = &Key::from_str("gain_d_int_lim");
+const R1_KEY_FF_GAIN_OFFSET: &Key = &Key::from_str("ff_gain_offset");
 const R1_KEY_THERMISTOR_CAL: &Key = &Key::from_str("thermistor_cal");
 const R1_KEY_TC_CAL: &Key = &Key::from_str("tc_cal");
 const R1_KEY_TC_CAL_CURVE: &Key = &Key::from_str("tc_cal_curve");

@@ -657,10 +657,12 @@
           this.configControls.build.branch.textContent = configData.build_branch;
           this.configControls.build.time.textContent = configData.build_time;
           this.configControls.build.mac.textContent = configData.mac_address;
-          this.configControls.pid.proportional.value = configData.gain_p.toFixed(1);
-          this.configControls.pid.integral.value = configData.gain_i.toFixed(1);
-          this.configControls.pid.derivative.value = configData.gain_d.toFixed(1);
-          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(1);
+          this.configControls.pid.proportional.value = configData.gain_p.toFixed(4);
+          this.configControls.pid.integral.value = configData.gain_i.toFixed(4);
+          this.configControls.pid.derivative.value = configData.gain_d.toFixed(4);
+          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(4);
+          this.configControls.pid.ffGain.value = configData.ff_gain.toFixed(4);
+          this.configControls.pid.ffOffset.value = configData.ff_offset.toFixed(4);
           this.configControls.tcCal.scale.value = configData.thermocouple_cal.scale;
           this.configControls.tcCal.offset.value = configData.thermocouple_cal.offset;
           this.setCalCurve(configData.thermocouple_cal.cal_curve);
@@ -715,6 +717,8 @@
         gain_i: Number(this.configControls.pid.integral.value),
         gain_d: Number(this.configControls.pid.derivative.value),
         integral_limit: Number(this.configControls.pid.integralLimit.value),
+        ff_gain: Number(this.configControls.pid.ffGain.value),
+        ff_offset: Number(this.configControls.pid.ffOffset.value),
         thermocouple_cal: {
           scale: Number(this.configControls.tcCal.scale.value),
           offset: Number(this.configControls.tcCal.offset.value),

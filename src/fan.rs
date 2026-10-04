@@ -92,11 +92,12 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
             let dt_s = (iter_start - prev_iter_start).as_millis() as f32 / 1000.0;
             let p_term = pid_config.gain_p * error;
             let d_term = pid_config.gain_d * (error - prev_error) / dt_s;
+            let ff_term = pid_config.ff_gain * set_temp + pid_config.ff_offset;
 
             // Tentatively integrate
             let tentative_accum = (error_accum + error * dt_s)
                 .clamp(-pid_config.integral_limit, pid_config.integral_limit);
-            let tentative_output = p_term + pid_config.gain_i * tentative_accum + d_term;
+            let tentative_output = p_term + pid_config.gain_i * tentative_accum + d_term + ff_term;
 
             // Only commit the integration if it's not pushing further into saturation
             let saturated_high = tentative_output > 100.0 && error > 0.0;
@@ -105,7 +106,7 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
                 error_accum = tentative_accum;
             }
 
-            let pid_result = p_term + pid_config.gain_i * error_accum + d_term;
+            let pid_result = p_term + pid_config.gain_i * error_accum + d_term + ff_term;
             let fan_speed = pid_result.clamp(0.0, 100.0) as u8;
 
             fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
