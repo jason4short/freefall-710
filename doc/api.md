@@ -117,6 +117,8 @@ clearing a probe's setpoint does not clear its name.
 
 Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi configuration, mDNS hostname. In addition to configurable values, the `/api/config` endpoint also returns read-only device identity/build metadata.
 
+`ff_gain` and `ff_offset` add a feedforward term to the PID output, computed from the setpoint in °C.
+
 `feedback_thermocouple` and `feedback_probe` select which sensor(s) feed the PID control loop. When more than one source is selected, `feedback_combine` chooses how they're combined: `"average"`, `"median"`, or `"midrange"`).
 
 `thermocouple_cal` two part thermocouple calibration values: `thermocouple_cal.scale` (in ADC codes/°C) converts ADC reading to relative degrees celcius. `thermocouple_cal.offset` apples static offset in °C. `thermocouple_cal.cal_curve` controls an (up to) 16 point piecewise linear correction curve applied to thermocouple. All correction curve points must be in strictly increasing temperature order, unordered updateds will be rejected. An empty `thermocouple_cal.cal_curve` list will apply no correction.
@@ -129,6 +131,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "gain_i": 0.5,
   "gain_d": 1.0,
   "integral_limit": 100.0,
+  "ff_gain": 0.0169,
+  "ff_offset": 2.4808,
   "board_ntc_cal": { "t0_c": 25.0, "r0_ohm": 10000.0, "beta": 4104.0 },
   "probe_cal": [
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
