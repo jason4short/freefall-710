@@ -1,9 +1,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use heapless::Vec as HVec;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, watch::Watch};
 use esp_nvs::Key;
 use esp_radio::wifi::Ssid;
+use heapless::Vec as HVec;
 use libm::{expf, logf};
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -205,11 +205,23 @@ impl Default for DeviceConfig {
                 scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
                 cal_curve: HVec::from([
-                    ThermistorCalCurvePoint {temp_c: 10.0, offset_c: 0.0 },
-                    ThermistorCalCurvePoint {temp_c: 107.0, offset_c: 16.667 },
-                    ThermistorCalCurvePoint {temp_c: 204.0, offset_c: 16.667 },
-                    ThermistorCalCurvePoint {temp_c: 316.0, offset_c: 22.778 },
-                ])
+                    ThermistorCalCurvePoint {
+                        temp_c: 10.0,
+                        offset_c: 0.0,
+                    },
+                    ThermistorCalCurvePoint {
+                        temp_c: 107.0,
+                        offset_c: 16.667,
+                    },
+                    ThermistorCalCurvePoint {
+                        temp_c: 204.0,
+                        offset_c: 16.667,
+                    },
+                    ThermistorCalCurvePoint {
+                        temp_c: 316.0,
+                        offset_c: 22.778,
+                    },
+                ]),
             },
 
             feedback_source: FeedbackSourceConfig::default(),
@@ -400,12 +412,7 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration {
                 scale: read_f32(nvs, R0_KEY_TC_SCALE, defaults.thermocouple_cal.scale),
                 offset: read_f32(nvs, R0_KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
-                cal_curve: HVec::from([
-                    ThermistorCalCurvePoint {temp_c: 10.0, offset_c: 0.0 },
-                    ThermistorCalCurvePoint {temp_c: 107.0, offset_c: 16.667 },
-                    ThermistorCalCurvePoint {temp_c: 204.0, offset_c: 16.667 },
-                    ThermistorCalCurvePoint {temp_c: 316.0, offset_c: 22.778 },
-                ])
+                cal_curve: defaults.thermocouple_cal.cal_curve,
             },
             feedback_source: FeedbackSourceConfig {
                 thermocouple: read_bool(nvs, R0_KEY_FB_TC, defaults.feedback_source.thermocouple),
@@ -611,7 +618,8 @@ impl ThermocoupleCalibration {
     fn r1_write(&self, nvs: &mut shared_flash::FlashNvs) {
         write_f32_packed(nvs, R1_KEY_TC_CAL, [self.scale, self.offset]);
 
-        let mut curve_bytes: Vec<u8> = Vec::with_capacity(self.cal_curve.len() * 2 * size_of::<f32>());
+        let mut curve_bytes: Vec<u8> =
+            Vec::with_capacity(self.cal_curve.len() * 2 * size_of::<f32>());
         for cal in self.cal_curve.iter() {
             curve_bytes.extend_from_slice(&cal.temp_c.to_bits().to_le_bytes());
             curve_bytes.extend_from_slice(&cal.offset_c.to_bits().to_le_bytes());
@@ -621,28 +629,27 @@ impl ThermocoupleCalibration {
         }
     }
 
-    fn r1_read(
-        nvs: &mut shared_flash::FlashNvs,
-        default: ThermocoupleCalibration,
-    ) -> Self {
+    fn r1_read(nvs: &mut shared_flash::FlashNvs, default: ThermocoupleCalibration) -> Self {
         let mut cal = default.clone();
-        [cal.scale, cal.offset] = read_f32_packed(nvs, R1_KEY_TC_CAL, [default.scale, default.offset]);
+        [cal.scale, cal.offset] =
+            read_f32_packed(nvs, R1_KEY_TC_CAL, [default.scale, default.offset]);
 
-        if let Ok(curve_bytes) = nvs.get::<Vec<u8>>(NAMESPACE, R1_KEY_TC_CAL_CURVE) {
-            if curve_bytes.len() <= (16 * 2 * size_of::<f32>())
-                && curve_bytes.len() % (2 * size_of::<f32>()) == 0 { // Check length is a multiple of the entry size
-                cal.cal_curve.clear();
-                for i in 0..(curve_bytes.len()  / (2 * size_of::<f32>())) {
-                    let offset = i * 2 * size_of::<f32>();
-                    _ = cal.cal_curve.push(ThermistorCalCurvePoint {
-                        temp_c: f32::from_bits(u32::from_le_bytes(
-                            curve_bytes[offset..offset + 4].try_into().unwrap(),
-                        )),
-                        offset_c: f32::from_bits(u32::from_le_bytes(
-                            curve_bytes[offset + 4..offset + 8].try_into().unwrap(),
-                        )),
-                    });
-                }
+        if let Ok(curve_bytes) = nvs.get::<Vec<u8>>(NAMESPACE, R1_KEY_TC_CAL_CURVE)
+            && curve_bytes.len() <= (16 * 2 * size_of::<f32>())
+            && curve_bytes.len() % (2 * size_of::<f32>()) == 0
+        {
+            // Check length is a multiple of the entry size
+            cal.cal_curve.clear();
+            for i in 0..(curve_bytes.len() / (2 * size_of::<f32>())) {
+                let offset = i * 2 * size_of::<f32>();
+                _ = cal.cal_curve.push(ThermistorCalCurvePoint {
+                    temp_c: f32::from_bits(u32::from_le_bytes(
+                        curve_bytes[offset..offset + 4].try_into().unwrap(),
+                    )),
+                    offset_c: f32::from_bits(u32::from_le_bytes(
+                        curve_bytes[offset + 4..offset + 8].try_into().unwrap(),
+                    )),
+                });
             }
         }
 

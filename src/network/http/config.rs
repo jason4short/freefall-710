@@ -1,8 +1,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use heapless::Vec as HVec;
 use core::cell::{Ref, RefCell};
 use core::fmt::Write as _;
+use heapless::Vec as HVec;
 
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use picoserve::{extract::State, response::StatusCode};
@@ -100,7 +100,9 @@ impl From<device_config::ThermocoupleCalibration> for ApiThermocoupleCalibration
         ApiThermocoupleCalibration {
             scale: c.scale,
             offset: c.offset,
-            cal_curve: c.cal_curve.iter()
+            cal_curve: c
+                .cal_curve
+                .iter()
                 .map(|point| ApiThermistorCalCurvePoint {
                     temp_c: point.temp_c,
                     offset_c: point.offset_c,
@@ -118,15 +120,19 @@ impl From<ApiThermocoupleCalibration> for device_config::ThermocoupleCalibration
             cal_curve: HVec::new(),
         };
         for point in c.cal_curve {
-            if let Err(_) = dc.cal_curve.push(device_config::ThermistorCalCurvePoint {
-                temp_c: point.temp_c,
-                offset_c: point.offset_c,
-            }) {
+            if dc
+                .cal_curve
+                .push(device_config::ThermistorCalCurvePoint {
+                    temp_c: point.temp_c,
+                    offset_c: point.offset_c,
+                })
+                .is_err()
+            {
                 break;
             }
         }
 
-        return dc;
+        dc
     }
 }
 
@@ -268,14 +274,14 @@ pub(crate) async fn handle_config_post(
     }
     let mut prev_cal_point: Option<&ApiThermistorCalCurvePoint> = None;
     for point in config.thermocouple_cal.cal_curve.iter() {
-        if let Some(prev) = prev_cal_point {
-            if point.temp_c <= prev.temp_c {
-                return picoserve::response::Response::new(
+        if let Some(prev) = prev_cal_point
+            && point.temp_c <= prev.temp_c
+        {
+            return picoserve::response::Response::new(
                     StatusCode::BAD_REQUEST,
                     "Thermocouple calibration curve points must be in strictly increasing order of temperature",
                 )
                 .with_headers(CORS_ORIGIN);
-            }
         }
         prev_cal_point = Some(point);
     }
