@@ -73,7 +73,13 @@
           },
           tcCal: {
             scale: document.getElementById("configTcScaleInput"),
-            offset: document.getElementById("configTcOffsetInput")
+            offset: document.getElementById("configTcOffsetInput"),
+            curve: {
+              rows: document.getElementById("configTcCurveRows"),
+              rowTemplate: document.getElementById("configTcCurveRowTemplate"),
+              addFirst: document.getElementById("configTcCurveAddFirstButton"),
+              presets: document.getElementById("configTcCurvePresetSelect")
+            }
           },
           ntcCal: Array("Board", "Probe0", "Probe1", "Probe2", "Probe3").reduce((obj, prefix) => {
             obj[prefix.toLowerCase()] = {
@@ -426,7 +432,7 @@
             <button type="button" data-target="configDerivativeGainInput">−</button>
           </div>
         </div>
-      </div> 
+      </div>
 
       <div class="card-sub">Integral Limit</div>
       <div class="card-value-row">
@@ -505,6 +511,29 @@
         <input id="configTcOffsetInput" type="number" placeholder="--" step="any" class="config-input ">
         <span class="card-unit">&deg;C</span>
       </div>
+
+      <div class="card-sub">Correction Curve</div>
+      <div class="card-value-row">
+        <select id="configTcCurvePresetSelect" class="config-input" aria-label="Select default correction curve">
+          <option value="" selected disabled hidden>Select default curve&hellip;</option>
+        </select>
+      </div>
+      <div class="cal-curve">
+        <span class="cal-curve-head">Temperature (&deg;C)</span>
+        <span class="cal-curve-head">Correction (&deg;C)</span>
+        <span></span>
+        <button type="button" id="configTcCurveAddFirstButton" class="cal-curve-add" aria-label="Add point at start">+</button>
+        <div id="configTcCurveRows" class="cal-curve-rows"></div>
+        <div class="cal-curve-empty">No calibration curve points defined</div>
+      </div>
+      <template id="configTcCurveRowTemplate">
+        <div class="cal-curve-row">
+          <input type="number" placeholder="--" step="any" aria-label="Temperature (&deg;C)">
+          <input type="number" placeholder="--" step="any" aria-label="Correction (&deg;C)">
+          <button type="button" class="cal-curve-remove" aria-label="Remove point">&times;</button>
+          <button type="button" class="cal-curve-add" aria-label="Add point after">+</button>
+        </div>
+      </template>
     </div>
 
     <div class="card">

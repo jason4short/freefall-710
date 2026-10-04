@@ -13,6 +13,28 @@
     return obj[key];
   }
 
+  const CAL_CURVE_MAX_POINTS = 16;
+
+  const CAL_CURVE_PRESETS = {
+    "Gravity 800": [
+      { temp_c: 10.0, offset_c: 0.0 },
+      { temp_c: 107.0, offset_c: 16.667 },
+      { temp_c: 204.0, offset_c: 16.667 },
+      { temp_c: 316.0, offset_c: 22.778 }
+    ],
+    "Gravity 1150": [
+      { temp_c: 37.7778, offset_c: -3.8889 },
+      { temp_c: 54.4444, offset_c: -5.5556 },
+      { temp_c: 107.2222, offset_c: -13.8889 },
+      { temp_c: 135.0, offset_c: -19.4444 },
+      { temp_c: 162.7778, offset_c: -27.7778 },
+      { temp_c: 190.5556, offset_c: -33.3333 },
+      { temp_c: 329.4444, offset_c: -33.3333 },
+      { temp_c: 357.2222, offset_c: -41.6667 },
+      { temp_c: 371.1111, offset_c: -33.3333 }
+    ]
+  };
+
   // First descendant with the given class (the ubiquitous element lookup here).
   const first = (el, cls) => el.getElementsByClassName(cls)[0];
 
@@ -279,6 +301,17 @@
         }).catch(error => {
           this.showStatus(`Error sending reboot command: ${error.message}`, "error");
         });
+      });
+      const calCurve = this.configControls.tcCal.curve;
+      calCurve.addFirst.addEventListener('click', () => {
+        this.addCalCurveRow(null, calCurve.rows.firstElementChild).getElementsByTagName("input")[0].focus();
+      });
+      for (const name of Object.keys(CAL_CURVE_PRESETS)) {
+        calCurve.presets.add(new Option(name, name));
+      }
+      calCurve.presets.addEventListener('change', () => {
+        this.setCalCurve(CAL_CURVE_PRESETS[calCurve.presets.value]);
+        calCurve.presets.selectedIndex = 0;
       });
       this.configControls.firmwareUpload.addEventListener('click', () => this.uploadFirmware());
       this.configControls.save.addEventListener('click', () => this.saveConfig());
@@ -630,6 +663,7 @@
           this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(1);
           this.configControls.tcCal.scale.value = configData.thermocouple_cal.scale;
           this.configControls.tcCal.offset.value = configData.thermocouple_cal.offset;
+          this.setCalCurve(configData.thermocouple_cal.cal_curve);
           this.configControls.ntcCal.board.t0.value = configData.board_ntc_cal.t0_c;
           this.configControls.ntcCal.board.r0.value = configData.board_ntc_cal.r0_ohm;
           this.configControls.ntcCal.board.beta.value = configData.board_ntc_cal.beta;
@@ -655,6 +689,16 @@
         return;
       }
 
+      let calCurve;
+      try {
+        calCurve = this.readCalCurve();
+      } catch (error) {
+        this.showStatus(error.message, "error");
+        return;
+      }
+      // Show the points as they are sent, with empty rows dropped
+      this.setCalCurve(calCurve);
+
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
@@ -674,12 +718,7 @@
         thermocouple_cal: {
           scale: Number(this.configControls.tcCal.scale.value),
           offset: Number(this.configControls.tcCal.offset.value),
-          cal_curve: [
-            { temp_c: 10.0, offset_c: 0.0 },
-            { temp_c: 107.0, offset_c: 16.667 },
-            { temp_c: 204.0, offset_c: 16.667 },
-            { temp_c: 316.0, offset_c: 22.778 }
-          ]
+          cal_curve: calCurve
         },
         board_ntc_cal: {
           t0_c: Number(this.configControls.ntcCal.board.t0.value),
@@ -702,6 +741,74 @@
       });
     }
 
+
+    // Add a thermocouple calibration curve row, optionally filled from a {temp_c, offset_c} point.
+    addCalCurveRow(point = null, before = null) {
+      const curve = this.configControls.tcCal.curve;
+      const row = curve.rowTemplate.content.firstElementChild.cloneNode(true);
+      const [temp, offset] = row.getElementsByTagName("input");
+      if (point) {
+        temp.value = Number(point.temp_c);
+        offset.value = Number(point.offset_c);
+      }
+      const [remove, add] = row.getElementsByTagName("button");
+      add.addEventListener('click', () => {
+        this.addCalCurveRow(null, row.nextElementSibling).getElementsByTagName("input")[0].focus();
+      });
+      remove.addEventListener('click', () => {
+        row.remove();
+        this.updateCalCurveState();
+      });
+      temp.addEventListener('input', () => this.updateCalCurveState());
+      curve.rows.insertBefore(row, before);
+      this.updateCalCurveState();
+      return row;
+    }
+
+    setCalCurve(points) {
+      this.configControls.tcCal.curve.rows.replaceChildren();
+      points.forEach(point => this.addCalCurveRow(point));
+      this.updateCalCurveState();
+    }
+
+    // Disable the add buttons when the curve is full and flag rows whose temperature
+    // is not above the previous filled row's
+    updateCalCurveState() {
+      const curve = this.configControls.tcCal.curve;
+      const full = curve.rows.children.length >= CAL_CURVE_MAX_POINTS;
+      curve.addFirst.disabled = full;
+      let prevTemp = null;
+      for (const row of curve.rows.children) {
+        row.querySelector(".cal-curve-add").disabled = full;
+        const tempValue = row.getElementsByTagName("input")[0].value;
+        const temp = tempValue === "" ? null : Number(tempValue);
+        row.classList.toggle("out-of-order", temp !== null && prevTemp !== null && temp <= prevTemp);
+        if (temp !== null) prevTemp = temp;
+      }
+    }
+
+    // Read the curve rows as points, skipping empty rows. Throws on half-filled rows or
+    // temperatures that are not strictly increasing, rather than silently reordering them.
+    readCalCurve() {
+      const points = [];
+      for (const row of this.configControls.tcCal.curve.rows.children) {
+        const [temp, offset] = row.getElementsByTagName("input");
+        if (temp.value === "" && offset.value === "") continue;
+        if (temp.value === "" || offset.value === "") {
+          throw new Error("Each correction curve point needs both a temperature and a correction");
+        }
+        points.push({ temp_c: Number(temp.value), offset_c: Number(offset.value) });
+      }
+      for (let i = 1; i < points.length; i++) {
+        if (points[i].temp_c === points[i - 1].temp_c) {
+          throw new Error(`Correction curve has more than one point at ${points[i].temp_c} °C`);
+        }
+        if (points[i].temp_c < points[i - 1].temp_c) {
+          throw new Error("Correction curve points must be in order of increasing temperature");
+        }
+      }
+      return points;
+    }
 
     async uploadFirmware() {
       const file = this.configControls.firmwareFile.files && this.configControls.firmwareFile.files[0];
