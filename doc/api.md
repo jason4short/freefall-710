@@ -119,6 +119,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
 
 `feedback_thermocouple` and `feedback_probe` select which sensor(s) feed the PID control loop. When more than one source is selected, `feedback_combine` chooses how they're combined: `"average"`, `"median"`, or `"midrange"`).
 
+`thermocouple_cal` two part thermocouple calibration values: `thermocouple_cal.scale` (in ADC codes/°C) converts ADC reading to relative degrees celcius. `thermocouple_cal.offset` apples static offset in °C. `thermocouple_cal.cal_curve` controls an (up to) 16 point piecewise linear correction curve applied to thermocouple. All correction curve points must be in strictly increasing temperature order, unordered updateds will be rejected. An empty `thermocouple_cal.cal_curve` list will apply no correction.
+
 ### Response `200 OK`
 
 ```jsonc
@@ -134,7 +136,16 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 }
   ],
-  "thermocouple_cal": { "scale": 0.002169683, "offset": 0.0 },
+  "thermocouple_cal": {
+    "scale": 0.002169683,
+    "offset": 0.0,
+    "cal_curve": [
+      { "temp_c": 10.0, "offset_c": 0.0 },
+      { "temp_c": 107.0, "offset_c": 16.667 },
+      { "temp_c": 204.0, "offset_c": 16.667 },
+      { "temp_c": 316.0, "offset_c": 22.778 }
+    ]
+  },
   "feedback_thermocouple": true,
   "feedback_probe": [false, false, false, false],
   "feedback_combine": "average",
@@ -171,6 +182,8 @@ FreeFall 800 firmware validates the provided configuration. It will return `400 
 | `mdns_hostname`                          | non-empty, ≤ 63 bytes                            |
 | `feedback_thermocouple`/`feedback_probe` | at least one source must be selected             |
 | `feedback_combine`                       | must be `"average"`, `"median"`, or `"midrange"` |
+| `thermocouple_cal.cal_curve`             | ≤ 16 points                                      |
+| `thermocouple_cal.cal_curve[].temp_c`    | strictly increasing from one point to the next   |
 
 Applying WiFi/mDNS changes typically causes the device to re-associate and
 its IP/hostname to change; the client that issued the request may lose its

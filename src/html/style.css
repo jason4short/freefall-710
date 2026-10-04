@@ -139,6 +139,46 @@ section#sectionConfig {
   min-width: 0;
   height: 0;
 }
+.cal-curve {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+.cal-curve-rows, .cal-curve-row {
+  display: contents;
+}
+.cal-curve-head {
+  color: var(--muted);
+  font-size: .8rem;
+  text-align: right;
+}
+.cal-curve-empty {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.cal-curve:has(.cal-curve-row) .cal-curve-empty {
+  display: none;
+}
+.cal-curve-row.out-of-order input {
+  color: var(--red);
+  border-color: var(--red);
+}
+#sectionConfig .cal-curve input {
+  min-width: 0;
+  border-radius: 6px;
+}
+.cal-curve button {
+  align-self: stretch;
+  padding: 0 0.6rem;
+  background: var(--border);
+  color: var(--text);
+}
+.cal-curve button:disabled { opacity: 0.4; }
+.cal-curve .cal-curve-add:hover:enabled { background: var(--accent); color: var(--bg); }
+.cal-curve .cal-curve-remove { background: var(--red); }
+.cal-curve .cal-curve-remove:hover { filter: brightness(1.25); }
 #configFirmwareFileInput {
   width: 100% !important;
 }
