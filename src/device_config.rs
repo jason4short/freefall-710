@@ -218,7 +218,20 @@ impl Default for DeviceConfig {
 impl DeviceConfig {
     pub fn initialize(nvs: &mut shared_flash::FlashNvs) {
         let config = if namespace_exists(nvs, NAMESPACE) {
-            Self::load_config(nvs)
+            let (config, rev) = Self::load_config(nvs);
+
+            // Upgrade NVS revision if needed. After writing the new NVS format, clean up any removed entries
+            if rev < NVS_CURRENT_REVISION {
+                config.save_config(nvs);
+
+                for r in rev..NVS_CURRENT_REVISION {
+                    if r == 0 {
+                        delete_entries_r0(nvs)
+                    }
+                }
+            }
+
+            config
         } else {
             // Our DeviceConfig namespace doesn't exist, try to load from factory firmware,
             // if that's not available, then initialize from defaults.
@@ -235,26 +248,43 @@ impl DeviceConfig {
     }
 
     pub fn save_config(&self, nvs: &mut shared_flash::FlashNvs) {
-        write_f32(nvs, KEY_GAIN_P, self.pid_config.gain_p);
-        write_f32(nvs, KEY_GAIN_I, self.pid_config.gain_i);
-        write_f32(nvs, KEY_GAIN_D, self.pid_config.gain_d);
-        write_f32(nvs, KEY_INT_LIM, self.pid_config.integral_limit);
+        let mut flags = NvsFlags::new();
 
-        self.board_ntc_cal.save(nvs, &NTC_KEYS);
-        for (cal, keys) in self.probe_cal.iter().zip(PROBE_KEYS.iter()) {
-            cal.save(nvs, keys);
-        }
+        write_f32_packed(
+            nvs,
+            R1_KEY_GAIN_P_I,
+            [self.pid_config.gain_p, self.pid_config.gain_i],
+        );
+        write_f32_packed(
+            nvs,
+            R1_KEY_GAIN_D_INT_LIM,
+            [self.pid_config.gain_d, self.pid_config.integral_limit],
+        );
 
-        write_f32(nvs, KEY_TC_SCALE, self.thermocouple_cal.scale);
-        write_f32(nvs, KEY_TC_OFFSET, self.thermocouple_cal.offset);
+        r1_write_thermistor_cals(
+            nvs,
+            &[
+                self.board_ntc_cal,
+                self.probe_cal[0],
+                self.probe_cal[1],
+                self.probe_cal[2],
+                self.probe_cal[3],
+            ],
+        );
 
-        write_bool(nvs, KEY_FB_TC, self.feedback_source.thermocouple);
-        for (selected, key) in self.feedback_source.probe.iter().zip(FB_PROBE_KEYS.iter()) {
-            write_bool(nvs, key, *selected);
-        }
+        write_f32_packed(
+            nvs,
+            R1_KEY_TC_CAL,
+            [self.thermocouple_cal.scale, self.thermocouple_cal.offset],
+        );
+        flags = flags.set(NvsFlagBit::FeedbackTcEn, self.feedback_source.thermocouple);
+        flags = flags.set(NvsFlagBit::FeedbackP0En, self.feedback_source.probe[0]);
+        flags = flags.set(NvsFlagBit::FeedbackP1En, self.feedback_source.probe[1]);
+        flags = flags.set(NvsFlagBit::FeedbackP2En, self.feedback_source.probe[2]);
+        flags = flags.set(NvsFlagBit::FeedbackP3En, self.feedback_source.probe[3]);
         write_u8(
             nvs,
-            KEY_FB_COMBINE,
+            R1_KEY_FB_COMBINE,
             match self.feedback_source.combine {
                 FeedbackCombine::Average => 0,
                 FeedbackCombine::Median => 1,
@@ -262,31 +292,63 @@ impl DeviceConfig {
             },
         );
 
-        write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
-        write_bool(
-            nvs,
-            KEY_TEMP_UNIT,
+        flags = flags.set(NvsFlagBit::LidSwitch, self.lid_switch_enable);
+        flags = flags.set(
+            NvsFlagBit::TempUnit,
             matches!(self.temp_unit, TemperatureUnit::Fahrenheit),
         );
 
-        write_str(nvs, KEY_WIFI_SSID, self.wifi_config.ssid.as_str());
-        write_str(nvs, KEY_WIFI_PWD, self.wifi_config.password.as_str());
-        write_bool(
-            nvs,
-            KEY_WIFI_MODE,
+        write_str(nvs, R1_KEY_WIFI_SSID, self.wifi_config.ssid.as_str());
+        write_str(nvs, R1_KEY_WIFI_PWD, self.wifi_config.password.as_str());
+        flags = flags.set(
+            NvsFlagBit::WifiMode,
             matches!(self.wifi_config.mode, WifiMode::AccessPoint),
         );
 
-        write_str(nvs, KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
+        write_str(nvs, R1_KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
+
+        // Write accumulated flag bits
+        flags.write(nvs, R1_KEY_FLAGS);
+
+        // Update the NVS identifiers
+        write_u8_packed(
+            nvs,
+            KEY_IDENTITY,
+            [
+                NVS_CURRENT_REVISION,
+                FW_CURRENT_VERSION_MAJOR,
+                FW_CURRENT_VERSION_MINOR,
+                FW_CURRENT_VERSION_PATCH,
+                0,
+                0,
+                0,
+                0,
+            ],
+        );
     }
 
-    fn load_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
+    fn load_config(nvs: &mut shared_flash::FlashNvs) -> (DeviceConfig, u8) {
+        let [nvs_rev, _ver_major, _ver_minor, _ver_patch, ..] =
+            read_u8_packed(nvs, KEY_IDENTITY, [0; 8]);
+
+        match nvs_rev {
+            0 => {
+                cleanup_factory_fw_namespaces(nvs); // Since firmware using NVS revision 0 did not clean up any factory firmware namespaces
+                (Self::load_config_r0(nvs), 0)
+            }
+            1 => (Self::load_config_r1(nvs), 1),
+            _ => (DeviceConfig::default(), NVS_CURRENT_REVISION),
+        }
+    }
+
+    fn load_config_r0(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
         let defaults = DeviceConfig::default();
 
-        let wifi_mode = try_read_bool(nvs, KEY_WIFI_MODE);
-        let wifi_ssid: Option<Ssid> = read_str(nvs, KEY_WIFI_SSID).map(|ssid| ssid.as_str().into());
+        let wifi_mode = try_read_bool(nvs, R0_KEY_WIFI_MODE);
+        let wifi_ssid: Option<Ssid> =
+            read_str(nvs, R0_KEY_WIFI_SSID).map(|ssid| ssid.as_str().into());
         let wifi_pwd: Option<FixedStr<64>> =
-            read_str(nvs, KEY_WIFI_PWD).and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok());
+            read_str(nvs, R0_KEY_WIFI_PWD).and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok());
 
         let wifi_config =
             if let (Some(mode), Some(ssid), Some(password)) = (wifi_mode, wifi_ssid, wifi_pwd) {
@@ -302,40 +364,44 @@ impl DeviceConfig {
                 WifiConfig::default()
             };
 
-        let mdns_hostname = read_str(nvs, KEY_MDNS_HOSTNAME)
+        let mdns_hostname = read_str(nvs, R0_KEY_MDNS_HOSTNAME)
             .and_then(|s| FixedStr::try_from(s.as_str()).ok())
             .unwrap_or(defaults.mdns_hostname);
 
         let mut probe_cal = defaults.probe_cal;
-        for (cal, keys) in probe_cal.iter_mut().zip(PROBE_KEYS.iter()) {
-            *cal = ThermistorCalibration::load(nvs, keys, *cal);
+        for (cal, keys) in probe_cal.iter_mut().zip(R0_KEYS_PROBE.iter()) {
+            *cal = ThermistorCalibration::r0_load(nvs, keys, *cal);
         }
 
         DeviceConfig {
             pid_config: PIDConfig {
-                gain_p: read_f32(nvs, KEY_GAIN_P, defaults.pid_config.gain_p),
-                gain_i: read_f32(nvs, KEY_GAIN_I, defaults.pid_config.gain_i),
-                gain_d: read_f32(nvs, KEY_GAIN_D, defaults.pid_config.gain_d),
-                integral_limit: read_f32(nvs, KEY_INT_LIM, defaults.pid_config.integral_limit),
+                gain_p: read_f32(nvs, R0_KEY_GAIN_P, defaults.pid_config.gain_p),
+                gain_i: read_f32(nvs, R0_KEY_GAIN_I, defaults.pid_config.gain_i),
+                gain_d: read_f32(nvs, R0_KEY_GAIN_D, defaults.pid_config.gain_d),
+                integral_limit: read_f32(nvs, R0_KEY_INT_LIM, defaults.pid_config.integral_limit),
             },
-            board_ntc_cal: ThermistorCalibration::load(nvs, &NTC_KEYS, defaults.board_ntc_cal),
+            board_ntc_cal: ThermistorCalibration::r0_load(
+                nvs,
+                &R0_KEYS_NTC,
+                defaults.board_ntc_cal,
+            ),
             probe_cal,
             thermocouple_cal: ThermocoupleCalibration {
-                scale: read_f32(nvs, KEY_TC_SCALE, defaults.thermocouple_cal.scale),
-                offset: read_f32(nvs, KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
+                scale: read_f32(nvs, R0_KEY_TC_SCALE, defaults.thermocouple_cal.scale),
+                offset: read_f32(nvs, R0_KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
             },
             feedback_source: FeedbackSourceConfig {
-                thermocouple: read_bool(nvs, KEY_FB_TC, defaults.feedback_source.thermocouple),
+                thermocouple: read_bool(nvs, R0_KEY_FB_TC, defaults.feedback_source.thermocouple),
                 probe: {
                     let mut probe = defaults.feedback_source.probe;
-                    for (selected, key) in probe.iter_mut().zip(FB_PROBE_KEYS.iter()) {
+                    for (selected, key) in probe.iter_mut().zip(R0_KEYS_FB_PROBE.iter()) {
                         *selected = read_bool(nvs, key, *selected);
                     }
                     probe
                 },
                 combine: match read_u8(
                     nvs,
-                    KEY_FB_COMBINE,
+                    R0_KEY_FB_COMBINE,
                     match defaults.feedback_source.combine {
                         FeedbackCombine::Average => 0,
                         FeedbackCombine::Median => 1,
@@ -347,12 +413,143 @@ impl DeviceConfig {
                     _ => FeedbackCombine::Average,
                 },
             },
-            lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
+            lid_switch_enable: read_bool(nvs, R0_KEY_LID_SW, defaults.lid_switch_enable),
             temp_unit: if read_bool(
                 nvs,
-                KEY_TEMP_UNIT,
+                R0_KEY_TEMP_UNIT,
                 matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit),
             ) {
+                TemperatureUnit::Fahrenheit
+            } else {
+                TemperatureUnit::Celsius
+            },
+            wifi_config,
+            mdns_hostname,
+        }
+    }
+
+    fn load_config_r1(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
+        let defaults = DeviceConfig::default();
+
+        let mut default_flags = NvsFlags::new();
+        default_flags = default_flags.set(
+            NvsFlagBit::FeedbackTcEn,
+            defaults.feedback_source.thermocouple,
+        );
+        default_flags =
+            default_flags.set(NvsFlagBit::FeedbackP0En, defaults.feedback_source.probe[0]);
+        default_flags =
+            default_flags.set(NvsFlagBit::FeedbackP1En, defaults.feedback_source.probe[1]);
+        default_flags =
+            default_flags.set(NvsFlagBit::FeedbackP2En, defaults.feedback_source.probe[2]);
+        default_flags =
+            default_flags.set(NvsFlagBit::FeedbackP3En, defaults.feedback_source.probe[3]);
+        default_flags = default_flags.set(NvsFlagBit::LidSwitch, defaults.lid_switch_enable);
+        default_flags = default_flags.set(
+            NvsFlagBit::TempUnit,
+            matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit),
+        );
+        default_flags = default_flags.set(
+            NvsFlagBit::WifiMode,
+            matches!(defaults.wifi_config.mode, WifiMode::AccessPoint),
+        );
+
+        let flags = NvsFlags::read(nvs, R1_KEY_FLAGS, default_flags);
+
+        let wifi_mode = flags.get(NvsFlagBit::WifiMode);
+        let wifi_ssid: Option<Ssid> =
+            read_str(nvs, R1_KEY_WIFI_SSID).map(|ssid| ssid.as_str().into());
+        let wifi_pwd: Option<FixedStr<64>> =
+            read_str(nvs, R1_KEY_WIFI_PWD).and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok());
+
+        let wifi_config =
+            if let (mode, Some(ssid), Some(password)) = (wifi_mode, wifi_ssid, wifi_pwd) {
+                WifiConfig {
+                    mode: match mode {
+                        true => WifiMode::AccessPoint,
+                        false => WifiMode::Station,
+                    },
+                    ssid,
+                    password,
+                }
+            } else {
+                WifiConfig::default()
+            };
+
+        let mdns_hostname = read_str(nvs, R1_KEY_MDNS_HOSTNAME)
+            .and_then(|s| FixedStr::try_from(s.as_str()).ok())
+            .unwrap_or(defaults.mdns_hostname);
+
+        let thermistor_cal = r1_read_thermistor_cals(
+            nvs,
+            [
+                defaults.board_ntc_cal,
+                defaults.probe_cal[0],
+                defaults.probe_cal[1],
+                defaults.probe_cal[2],
+                defaults.probe_cal[3],
+            ],
+        );
+
+        let mut pid_config = PIDConfig {
+            gain_p: 0.0,
+            gain_i: 0.0,
+            gain_d: 0.0,
+            integral_limit: 0.0,
+        };
+        [pid_config.gain_p, pid_config.gain_i] = read_f32_packed(
+            nvs,
+            R1_KEY_GAIN_P_I,
+            [defaults.pid_config.gain_p, defaults.pid_config.gain_i],
+        );
+        [pid_config.gain_d, pid_config.integral_limit] = read_f32_packed(
+            nvs,
+            R1_KEY_GAIN_D_INT_LIM,
+            [
+                defaults.pid_config.gain_d,
+                defaults.pid_config.integral_limit,
+            ],
+        );
+
+        let mut thermocouple_cal = defaults.thermocouple_cal;
+        [thermocouple_cal.scale, thermocouple_cal.offset] = read_f32_packed(
+            nvs,
+            R1_KEY_TC_CAL,
+            [
+                defaults.thermocouple_cal.scale,
+                defaults.thermocouple_cal.offset,
+            ],
+        );
+
+        DeviceConfig {
+            pid_config,
+            board_ntc_cal: thermistor_cal[0],
+            probe_cal: thermistor_cal[1..5].try_into().unwrap(),
+            thermocouple_cal,
+            feedback_source: FeedbackSourceConfig {
+                thermocouple: flags.get(NvsFlagBit::FeedbackTcEn),
+                probe: [
+                    flags.get(NvsFlagBit::FeedbackP0En),
+                    flags.get(NvsFlagBit::FeedbackP1En),
+                    flags.get(NvsFlagBit::FeedbackP2En),
+                    flags.get(NvsFlagBit::FeedbackP3En),
+                ],
+                combine: match read_u8(
+                    nvs,
+                    R1_KEY_FB_COMBINE,
+                    match defaults.feedback_source.combine {
+                        FeedbackCombine::Average => 0,
+                        FeedbackCombine::Median => 1,
+                        FeedbackCombine::Midrange => 2,
+                    },
+                ) {
+                    1 => FeedbackCombine::Median,
+                    2 => FeedbackCombine::Midrange,
+                    _ => FeedbackCombine::Average,
+                },
+            },
+            lid_switch_enable: flags.get(NvsFlagBit::LidSwitch),
+            temp_unit: if flags.get(NvsFlagBit::TempUnit) {
                 TemperatureUnit::Fahrenheit
             } else {
                 TemperatureUnit::Celsius
@@ -403,26 +600,6 @@ impl DeviceConfig {
     }
 }
 
-impl ThermistorCalibration {
-    fn save(&self, nvs: &mut shared_flash::FlashNvs, keys: &ThermistorKeys) {
-        write_f32(nvs, keys.t0, self.t0_c);
-        write_f32(nvs, keys.r0, self.r0_ohm);
-        write_f32(nvs, keys.beta, self.beta);
-    }
-
-    fn load(
-        nvs: &mut shared_flash::FlashNvs,
-        keys: &ThermistorKeys,
-        default: ThermistorCalibration,
-    ) -> Self {
-        ThermistorCalibration {
-            t0_c: read_f32(nvs, keys.t0, default.t0_c),
-            r0_ohm: read_f32(nvs, keys.r0, default.r0_ohm),
-            beta: read_f32(nvs, keys.beta, default.beta),
-        }
-    }
-}
-
 #[embassy_executor::task]
 pub async fn device_config_task(
     flash: &'static Mutex<CriticalSectionRawMutex, SharedFlash<'static>>,
@@ -444,16 +621,30 @@ pub async fn device_config_task(
 // Private code for managing storage keys
 // --------------------------------
 
-type NvsFlags = u64;
+const fn parse_u8(s: &str) -> u8 {
+    match u8::from_str_radix(s, 10) {
+        Ok(v) => v,
+        Err(_) => panic!("version component is not a valid u8"),
+    }
+}
+
+const NVS_CURRENT_REVISION: u8 = 1;
+const FW_CURRENT_VERSION_MAJOR: u8 = parse_u8(env!("CARGO_PKG_VERSION_MAJOR"));
+const FW_CURRENT_VERSION_MINOR: u8 = parse_u8(env!("CARGO_PKG_VERSION_MINOR"));
+const FW_CURRENT_VERSION_PATCH: u8 = parse_u8(env!("CARGO_PKG_VERSION_PATCH"));
+
+#[derive(Clone, Copy)]
+struct NvsFlags(u64);
+
 enum NvsFlagBit {
-    LID_SWITCH = 0,
-    TEMP_UNIT = 1,
-    WIFI_MODE = 2,
-    FEEDBACK_TC_EN = 3,
-    FEEDBACK_P0_EN = 4,
-    FEEDBACK_P1_EN = 5,
-    FEEDBACK_P2_EN = 6,
-    FEEDBACK_P3_EN = 7,
+    LidSwitch = 0,
+    TempUnit = 1,
+    WifiMode = 2,
+    FeedbackTcEn = 3,
+    FeedbackP0En = 4,
+    FeedbackP1En = 5,
+    FeedbackP2En = 6,
+    FeedbackP3En = 7,
 }
 
 // Namespace we will use to hold our configuration parameters
@@ -462,27 +653,29 @@ const NAMESPACE: &Key = &Key::from_str("freefall");
 // Namespace used when migrating from factory firmware
 const MIGRATION_NAMESPACE: &Key = &Key::from_str("storage");
 
-// NVS keys are limited to 15 bytes.
-const KEY_GAIN_P: &Key = &Key::from_str("gain_p");
-const KEY_GAIN_I: &Key = &Key::from_str("gain_i");
-const KEY_GAIN_D: &Key = &Key::from_str("gain_d");
-const KEY_INT_LIM: &Key = &Key::from_str("int_lim");
-const KEY_TC_SCALE: &Key = &Key::from_str("tc_scale");
-const KEY_TC_OFFSET: &Key = &Key::from_str("tc_offset");
-const KEY_FB_TC: &Key = &Key::from_str("fb_tc");
-const KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
-const FB_PROBE_KEYS: [&Key; 4] = [
+const KEY_IDENTITY: &Key = &Key::from_str("identity");
+
+// Rev0 NVS keys (limited to 15 bytes)
+const R0_KEY_GAIN_P: &Key = &Key::from_str("gain_p");
+const R0_KEY_GAIN_I: &Key = &Key::from_str("gain_i");
+const R0_KEY_GAIN_D: &Key = &Key::from_str("gain_d");
+const R0_KEY_INT_LIM: &Key = &Key::from_str("int_lim");
+const R0_KEY_TC_SCALE: &Key = &Key::from_str("tc_scale");
+const R0_KEY_TC_OFFSET: &Key = &Key::from_str("tc_offset");
+const R0_KEY_FB_TC: &Key = &Key::from_str("fb_tc");
+const R0_KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
+const R0_KEYS_FB_PROBE: [&Key; 4] = [
     &Key::from_str("fb_p0"),
     &Key::from_str("fb_p1"),
     &Key::from_str("fb_p2"),
     &Key::from_str("fb_p3"),
 ];
-const KEY_LID_SW: &Key = &Key::from_str("lid_sw");
-const KEY_TEMP_UNIT: &Key = &Key::from_str("temp_unit");
-const KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
-const KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");
-const KEY_WIFI_MODE: &Key = &Key::from_str("wifi_mode");
-const KEY_MDNS_HOSTNAME: &Key = &Key::from_str("mdns_host");
+const R0_KEY_LID_SW: &Key = &Key::from_str("lid_sw");
+const R0_KEY_TEMP_UNIT: &Key = &Key::from_str("temp_unit");
+const R0_KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
+const R0_KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");
+const R0_KEY_WIFI_MODE: &Key = &Key::from_str("wifi_mode");
+const R0_KEY_MDNS_HOSTNAME: &Key = &Key::from_str("mdns_host");
 
 // Key triplet for one ThermistorCalibration; the board NTC and each probe get
 // their own set so all five calibrations live under distinct keys.
@@ -492,12 +685,12 @@ struct ThermistorKeys {
     beta: &'static Key,
 }
 
-const NTC_KEYS: ThermistorKeys = ThermistorKeys {
+const R0_KEYS_NTC: ThermistorKeys = ThermistorKeys {
     t0: &Key::from_str("ntc_t0"),
     r0: &Key::from_str("ntc_r0"),
     beta: &Key::from_str("ntc_beta"),
 };
-const PROBE_KEYS: [ThermistorKeys; 4] = [
+const R0_KEYS_PROBE: [ThermistorKeys; 4] = [
     ThermistorKeys {
         t0: &Key::from_str("p0_t0"),
         r0: &Key::from_str("p0_r0"),
@@ -520,26 +713,132 @@ const PROBE_KEYS: [ThermistorKeys; 4] = [
     },
 ];
 
+impl ThermistorCalibration {
+    fn r0_load(
+        nvs: &mut shared_flash::FlashNvs,
+        keys: &ThermistorKeys,
+        default: ThermistorCalibration,
+    ) -> Self {
+        ThermistorCalibration {
+            t0_c: read_f32(nvs, keys.t0, default.t0_c),
+            r0_ohm: read_f32(nvs, keys.r0, default.r0_ohm),
+            beta: read_f32(nvs, keys.beta, default.beta),
+        }
+    }
+}
+
+fn delete_entries_r0(nvs: &mut shared_flash::FlashNvs) {
+    _ = nvs.delete(NAMESPACE, R0_KEY_GAIN_P);
+    _ = nvs.delete(NAMESPACE, R0_KEY_GAIN_I);
+    _ = nvs.delete(NAMESPACE, R0_KEY_GAIN_D);
+    _ = nvs.delete(NAMESPACE, R0_KEY_INT_LIM);
+    _ = nvs.delete(NAMESPACE, R0_KEY_TC_SCALE);
+    _ = nvs.delete(NAMESPACE, R0_KEY_TC_OFFSET);
+    _ = nvs.delete(NAMESPACE, R0_KEY_FB_TC);
+    for k in R0_KEYS_FB_PROBE {
+        _ = nvs.delete(NAMESPACE, k);
+    }
+    _ = nvs.delete(NAMESPACE, R0_KEY_LID_SW);
+    _ = nvs.delete(NAMESPACE, R0_KEY_TEMP_UNIT);
+    _ = nvs.delete(NAMESPACE, R0_KEY_WIFI_MODE);
+    _ = nvs.delete(NAMESPACE, R0_KEYS_NTC.t0);
+    _ = nvs.delete(NAMESPACE, R0_KEYS_NTC.r0);
+    _ = nvs.delete(NAMESPACE, R0_KEYS_NTC.beta);
+    for tk in R0_KEYS_PROBE {
+        _ = nvs.delete(NAMESPACE, tk.t0);
+        _ = nvs.delete(NAMESPACE, tk.r0);
+        _ = nvs.delete(NAMESPACE, tk.beta);
+    }
+}
+
+// Rev1 NVS keys
+const R1_KEY_FLAGS: &Key = &Key::from_str("flags");
+const R1_KEY_GAIN_P_I: &Key = &Key::from_str("gain_p_i");
+const R1_KEY_GAIN_D_INT_LIM: &Key = &Key::from_str("gain_d_int_lim");
+const R1_KEY_THERMISTOR_CAL: &Key = &Key::from_str("thermistor_cal");
+const R1_KEY_TC_CAL: &Key = &Key::from_str("tc_cal");
+const R1_KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
+const R1_KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
+const R1_KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");
+const R1_KEY_MDNS_HOSTNAME: &Key = &Key::from_str("mdns_host");
+
+fn r1_read_thermistor_cals(
+    nvs: &mut shared_flash::FlashNvs,
+    default: [ThermistorCalibration; 5],
+) -> [ThermistorCalibration; 5] {
+    if let Ok(bytes) = nvs.get::<Vec<u8>>(NAMESPACE, R1_KEY_THERMISTOR_CAL) {
+        if bytes.len() < (5 * 3 * size_of::<f32>()) {
+            default
+        } else {
+            let mut cals = [ThermistorCalibration {
+                t0_c: 0.0,
+                r0_ohm: 0.0,
+                beta: 0.0,
+            }; 5];
+            for (i, cal) in cals.iter_mut().enumerate() {
+                let offset = i * 3 * size_of::<f32>();
+                cal.t0_c = f32::from_bits(u32::from_le_bytes(
+                    bytes[offset..offset + 4].try_into().unwrap(),
+                ));
+                cal.r0_ohm = f32::from_bits(u32::from_le_bytes(
+                    bytes[offset + 4..offset + 8].try_into().unwrap(),
+                ));
+                cal.beta = f32::from_bits(u32::from_le_bytes(
+                    bytes[offset + 8..offset + 12].try_into().unwrap(),
+                ));
+            }
+
+            cals
+        }
+    } else {
+        default
+    }
+}
+
+fn r1_write_thermistor_cals(nvs: &mut shared_flash::FlashNvs, cals: &[ThermistorCalibration; 5]) {
+    let mut bytes: Vec<u8> = Vec::with_capacity(5 * 3 * size_of::<f32>());
+    for cal in cals.iter() {
+        bytes.extend_from_slice(&cal.t0_c.to_bits().to_le_bytes());
+        bytes.extend_from_slice(&cal.r0_ohm.to_bits().to_le_bytes());
+        bytes.extend_from_slice(&cal.beta.to_bits().to_le_bytes());
+    }
+    if let Err(e) = nvs.set::<&[u8]>(NAMESPACE, R1_KEY_THERMISTOR_CAL, &bytes) {
+        error!("Failed to write thermistor calibration to NVS: {e:?}");
+    }
+}
+
 fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &Key) -> bool {
     nvs.namespaces().any(|ns| *ns == *namespace)
 }
 
-fn nvs_flag_get(flags: NvsFlags, bit: NvsFlagBit) -> bool {
-    let mask = 1 << (bit as u64);
-    (flags & mask) != 0
-}
+impl NvsFlags {
+    fn new() -> Self {
+        Self(0)
+    }
 
-fn nvs_flag_set(flags: NvsFlags, bit: NvsFlagBit, value: bool) -> NvsFlags {
-    let mask = 1 << (bit as u64);
-    if value { flags | mask } else { flags & !mask }
-}
+    fn try_read(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<Self> {
+        nvs.get::<u64>(NAMESPACE, key).map(Self).ok()
+    }
 
-fn try_read_nvs_flags(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<NvsFlags> {
-    nvs.get::<NvsFlags>(NAMESPACE, key).ok()
-}
+    fn read(nvs: &mut shared_flash::FlashNvs, key: &Key, default: Self) -> Self {
+        Self::try_read(nvs, key).unwrap_or(default)
+    }
 
-fn read_nvs_flags(nvs: &mut shared_flash::FlashNvs, key: &Key, default: NvsFlags) -> NvsFlags {
-    try_read_nvs_flags(nvs, key).unwrap_or(default)
+    fn write(self, nvs: &mut shared_flash::FlashNvs, key: &Key) {
+        if let Err(e) = nvs.set::<u64>(NAMESPACE, key, self.0) {
+            error!("Failed to write {key:?} to NVS: {e:?}");
+        }
+    }
+
+    fn get(self, bit: NvsFlagBit) -> bool {
+        let mask = 1u64 << (bit as u64);
+        (self.0 & mask) != 0
+    }
+
+    fn set(self, bit: NvsFlagBit, value: bool) -> Self {
+        let mask = 1u64 << (bit as u64);
+        Self(if value { self.0 | mask } else { self.0 & !mask })
+    }
 }
 
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
@@ -593,27 +892,9 @@ fn read_str(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<String> {
     nvs.get::<String>(NAMESPACE, key).ok()
 }
 
-fn nvs_flags_write(nvs: &mut shared_flash::FlashNvs, key: &Key, flags: NvsFlags) {
-    if let Err(e) = nvs.set(NAMESPACE, key, flags) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
-    }
-}
-
-fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, value: f32) {
-    if let Err(e) = nvs.set(NAMESPACE, key, value.to_bits()) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
-    }
-}
-
 fn write_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [f32; 2]) {
     let bits = (value[1].to_bits() as u64) << 32 | (value[0].to_bits() as u64);
     if let Err(e) = nvs.set(NAMESPACE, key, bits) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
-    }
-}
-
-fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &Key, value: bool) {
-    if let Err(e) = nvs.set(NAMESPACE, key, value) {
         error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
