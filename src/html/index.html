@@ -60,7 +60,9 @@
             proportional: document.getElementById("configProportionalGainInput"),
             integral: document.getElementById("configIntegralGainInput"),
             derivative: document.getElementById("configDerivativeGainInput"),
-            integralLimit: document.getElementById("configIntegralLimitInput")
+            integralLimit: document.getElementById("configIntegralLimitInput"),
+            ffGain: document.getElementById("configFeedforwardGainInput"),
+            ffOffset: document.getElementById("configFeedforwardOffsetInput")
           },
           feedbackSource: {
             thermocouple: document.getElementById("configFeedbackThermocoupleToggle"),
@@ -447,6 +449,28 @@
           <div class="input-spinner">
             <button type="button" data-target="configIntegralLimitInput">+</button>
             <button type="button" data-target="configIntegralLimitInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Feedforward Gain (%/&deg;C)</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configFeedforwardGainInput" type="number" placeholder="--" class="card-value" step="0.01">
+          <div class="input-spinner">
+            <button type="button" data-target="configFeedforwardGainInput">+</button>
+            <button type="button" data-target="configFeedforwardGainInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Feedforward Offset (%)</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configFeedforwardOffsetInput" type="number" placeholder="--" class="card-value" step="0.1">
+          <div class="input-spinner">
+            <button type="button" data-target="configFeedforwardOffsetInput">+</button>
+            <button type="button" data-target="configFeedforwardOffsetInput">−</button>
           </div>
         </div>
       </div>
