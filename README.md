@@ -132,7 +132,7 @@ This is alpha firmware. There are likely bugs, it very well may corrupt NVS stor
      ```
    - If you downloaded a pre-built `Firmware Image` from the [release page](https://gitlab.com/prbs23/freefall_800/-/releases):
      ```bash
-     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_fw_<MODEL>.bin
+     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_fw_<MODEL>
      ```
 5. Release the `boot` pin, and power controller off and back on. You should see the firmware booting in the console. You can now unplug programming header and device should run on its own.
 
