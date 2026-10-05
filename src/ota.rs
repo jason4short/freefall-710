@@ -71,10 +71,7 @@ impl OtaContext {
         flash: &'static Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash<'static>>,
         sha: SHA<'static>,
     ) -> Self {
-        Self {
-            flash,
-            sha: Sha::new(sha),
-        }
+        Self { flash, sha: Sha::new(sha) }
     }
 
     /// Stream a firmware image into the inactive slot, verify it, and switch the

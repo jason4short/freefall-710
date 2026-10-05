@@ -126,7 +126,8 @@ async fn main(spawner: Spawner) -> ! {
     // After an OTA, confirm the new firmware once healthy or roll back on timeout.
     spawner.spawn(ota::boot_check_task().unwrap());
 
-    info!("FreFall 800 firmware initialized!");
+    info!("{} firmware initialized!", env!("HW_MODEL_NAME"));
+    info!("HW Model: {}", env!("MODEL"));
     info!("Version: {}", env!("CARGO_PKG_VERSION"));
     info!("Build SHA: {}", env!("GIT_SHA"));
     info!("Build Branch: {}", env!("GIT_BRANCH"));

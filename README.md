@@ -83,6 +83,13 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    ```bash
    cargo build --release
    ```
+   This builds an image for the Gravity 800 by defailt. To build for another model, set the `FREEFALL_MODEL` environment variable to one of the following supported hardware models:
+   - `gravity_800` - Masterbuilt Gravity 800 (default)
+   - `gravity_1150` - Masterbuilt Gravity 1150
+   
+   ```bash
+   FREEFALL_MODEL=gravity_1150 cargo build --release
+   ```
 
 ## Flashing Firmware
 
@@ -125,7 +132,7 @@ This is alpha firmware. There are likely bugs, it very well may corrupt NVS stor
      ```
    - If you downloaded a pre-built `Firmware Image` from the [release page](https://gitlab.com/prbs23/freefall_800/-/releases):
      ```bash
-     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_800_fw
+     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_fw_<MODEL>
      ```
 5. Release the `boot` pin, and power controller off and back on. You should see the firmware booting in the console. You can now unplug programming header and device should run on its own.
 
@@ -137,12 +144,12 @@ In Access Point mode the firmware creates its own WiFi network that you can conn
 
 If no network has been configured — including nothing migrated from the factory firmware (see [NVS Migration](#non-volatile-storage-nvs-migration)) — the controller starts in Access Point mode with these defaults:
 
-|              |                                                                 |
-|--------------|-----------------------------------------------------------------|
-|**SSID**      |`freefall_800_XXXXXX` (where Xs are lower 3 bytes of MAC address)|
-|**Password**  |`Gravity800`                                                     |
-|**IP Address**|[`192.168.4.1`](http://192.168.4.1)                              |
-|**Hostname**  |[`freefall800.local`](http://freefall800.local)                  |
+|              | Gravity 800 defaults                                            | Gravity 1150                                      |
+|--------------|-----------------------------------------------------------------|---------------------------------------------------|
+|**SSID**      |`freefall_800_XXXXXX` (where Xs are lower 3 bytes of MAC address)| `freefall_1150_XXXXXX`                            |
+|**Password**  |`Gravity800`                                                     | `Gravity1150`                                     |
+|**IP Address**|[`192.168.4.1`](http://192.168.4.1)                              | [`192.168.4.1`](http://192.168.4.1)               |
+|**Hostname**  |[`freefall800.local`](http://freefall800.local)                  | [`freefall1150.local`](http://freefall1150.local) |
 
 ### Station Mode
 When configured in Station mode, the device connects to a configured existing network. The IP address is assigned by the router over DHCP, but the controller still advertises an mDNS hostname: [`freefall800.local`](http://freefall800.local) by default, but this can be changed from the web app.
@@ -162,7 +169,7 @@ Once FreeFall 800 is flashed and on your network, you can update it again withou
 The firmware image used for OTA firmware updates is formatted slightly differently than the full ELF binary used with directly flahsing the controller. Use the `ota.sh` script to build the firmware and package the image using the `espflash save-image` utility:
 ```bash
 $ ./ota.sh
-Building release firmware...
+Building release firmware for gravity_800...
     Finished `release` profile [optimized + debuginfo] target(s) in 0.32s
 Creating OTA image...
 [2026-07-25T17:20:39Z INFO ] 🚀 A new version of espflash is available: v4.5.0
@@ -171,14 +178,16 @@ Merge:             false
 Skip padding:      false
 App/part. size:    970,720/2,097,152 bytes, 46.29%
 [2026-07-25T17:20:39Z INFO ] Image successfully saved!
-OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)./ota.sh
+OTA image: target/xtensa-esp32-none-elf/release/freefall_fw_gravity_800.ota.bin (970752 bytes, SHA-256 appended)./ota.sh
 ```
+
+To build for a different model, pass `--model=<model>` (or `-m <model>`), for example `./ota.sh --model=gravity_1150`, or set `FREEFALL_MODEL`.
 
 ### Updating from the Command Line
 Once the OTA image is built, you can also use the `ota.sh` script to directly update firmware from the command line. Run `ota.sh` with the device's IP address or hostname, like:
 ```bash
 $ ./ota.sh freefall800.local
-Building release firmware...
+Building release firmware for gravity_800...
    Compiling freefall_800_fw v0.1.0 (~/freefall_800)
     Finished `release` profile [optimized + debuginfo] target(s) in 23.26s
 Creating OTA image...
@@ -187,7 +196,7 @@ Merge:             false
 Skip padding:      false
 App/part. size:    970,720/2,097,152 bytes, 46.29%
 [2026-07-25T17:05:16Z INFO ] Image successfully saved!
-OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)
+OTA image: target/xtensa-esp32-none-elf/release/freefall_fw_gravity_800.ota.bin (970752 bytes, SHA-256 appended)
 Uploading to http://freefall800.local/api/ota ...
 Firmware updated, rebooting
 Update accepted; the device is verifying and rebooting

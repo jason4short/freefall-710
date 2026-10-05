@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Freefall 800</title>
+  <title>{{HW_MODEL_NAME}}</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" type="text/css" href="style.css"/>
   <script src="timechart.js"></script>
@@ -46,6 +46,7 @@
             mdnsHostname: document.getElementById("configMdnsHostnameInput")
           },
           build: {
+            hw_model: document.getElementById("configBuildHWModelValue"),
             version: document.getElementById("configBuildVersionValue"),
             branch: document.getElementById("configBuildBranchValue"),
             commit: document.getElementById("configBuildCommitValue"),
@@ -102,7 +103,7 @@
  </head>
 <body>
   <header>
-    <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
+    <h1>&#x1FAD5; {{HW_MODEL_NAME}} &#x1FAD5;</h1>
   </header>
 
   <section id="stickyTop" class="sticky-top">
@@ -364,6 +365,11 @@
 
     <div class="card">
       <div class="card-label">&#x1F4BE; Firmware</div>
+      <div class="card-sub">HW Model</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildHWModelValue">--</code></span>
+      </div>
+
       <div class="card-sub">Version</div>
       <div class="card-value-row">
         <span class="card-unit"><code id="configBuildVersionValue">--</code></span>
