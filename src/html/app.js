@@ -652,6 +652,7 @@
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
           this.configControls.wifi.password.value = configData.wifi_config.password;
           this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
+          this.configControls.build.hw_model.textContent = configData.hw_model;
           this.configControls.build.version.textContent = configData.version;
           this.configControls.build.commit.textContent = configData.build_sha;
           this.configControls.build.branch.textContent = configData.build_branch;
@@ -884,7 +885,7 @@
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `freefall800-${stamp}.csv`;
+      a.download = `freefall-${stamp}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

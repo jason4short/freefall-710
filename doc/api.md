@@ -159,6 +159,7 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "mdns_hostname": "freefall800",
 
   // Output-only: ignored if present in a POST body.
+  "hw_model": "gravity_800",
   "version": "x.x.x",
   "build_sha": "xxxxxxx",
   "build_branch": "main",

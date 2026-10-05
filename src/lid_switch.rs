@@ -18,9 +18,7 @@ pub struct LidSwitch<'a> {
 
 impl<'a> LidSwitch<'a> {
     pub fn new(pin: AnyPin<'a>) -> Self {
-        LidSwitch {
-            pin: Input::new(pin, InputConfig::default().with_pull(Pull::None)),
-        }
+        LidSwitch { pin: Input::new(pin, InputConfig::default().with_pull(Pull::None)) }
     }
 }
 

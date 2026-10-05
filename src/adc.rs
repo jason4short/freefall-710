@@ -197,10 +197,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                         if prev_button_state != button_state {
                             if let Some(button) = Option::<Button>::from(button_state) {
                                 button_sender
-                                    .send(ButtonEvent {
-                                        button,
-                                        event_type: ButtonEventType::Down,
-                                    })
+                                    .send(ButtonEvent { button, event_type: ButtonEventType::Down })
                                     .await;
                             }
 

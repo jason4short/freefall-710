@@ -64,6 +64,8 @@ pub struct ApiDeviceConfig {
     // Device identity/build metadata, output-only (populated from efuse and
     // build.rs env vars on GET, ignored on POST).
     #[serde(skip_deserializing)]
+    pub hw_model: &'static str,
+    #[serde(skip_deserializing)]
     pub version: &'static str,
     #[serde(skip_deserializing)]
     pub build_sha: &'static str,
@@ -77,21 +79,13 @@ pub struct ApiDeviceConfig {
 
 impl From<device_config::ThermistorCalibration> for ApiThermistorCalibration {
     fn from(c: device_config::ThermistorCalibration) -> Self {
-        ApiThermistorCalibration {
-            t0_c: c.t0_c,
-            r0_ohm: c.r0_ohm,
-            beta: c.beta,
-        }
+        ApiThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
     }
 }
 
 impl From<ApiThermistorCalibration> for device_config::ThermistorCalibration {
     fn from(c: ApiThermistorCalibration) -> Self {
-        device_config::ThermistorCalibration {
-            t0_c: c.t0_c,
-            r0_ohm: c.r0_ohm,
-            beta: c.beta,
-        }
+        device_config::ThermistorCalibration { t0_c: c.t0_c, r0_ohm: c.r0_ohm, beta: c.beta }
     }
 }
 
@@ -174,6 +168,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
                 .unwrap();
                 mac_address
             },
+            hw_model: env!("MODEL"),
             version: env!("CARGO_PKG_VERSION"),
             build_sha: env!("GIT_SHA"),
             build_branch: env!("GIT_BRANCH"),

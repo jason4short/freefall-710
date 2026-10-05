@@ -438,10 +438,7 @@ impl<'a> LcdDisplay<'a> {
                 .with_drive_strength(gpio::DriveStrength::_10mA),
         );
 
-        LcdDisplay {
-            disp_spi,
-            backlight,
-        }
+        LcdDisplay { disp_spi, backlight }
     }
 
     pub fn init_lcd(&mut self) {

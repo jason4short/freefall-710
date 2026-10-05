@@ -59,10 +59,7 @@ impl<const N: usize> TryFrom<&str> for FixedStr<N> {
         }
         let mut buf = [0u8; N];
         buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(Self {
-            len: bytes.len() as u16,
-            buf,
-        })
+        Ok(Self { len: bytes.len() as u16, buf })
     }
 }
 
@@ -79,14 +76,12 @@ pub struct WifiConfig {
     pub password: FixedStr<64>,
 }
 
-const DEFAULT_WIFI_PASSWORD: &str = "Gravity800";
-
 impl Default for WifiConfig {
     fn default() -> Self {
         WifiConfig {
             mode: WifiMode::AccessPoint,
             ssid: default_ssid().as_str().into(),
-            password: DEFAULT_WIFI_PASSWORD.try_into().unwrap(),
+            password: MODEL_DEFAULTS.password.try_into().unwrap(),
         }
     }
 }
@@ -95,12 +90,52 @@ fn default_ssid() -> String {
     let mac = esp_hal::efuse::base_mac_address();
     let bytes = mac.as_bytes();
     alloc::format!(
-        "freefall_800_{:02X}{:02X}{:02X}",
+        "{}_{:02X}{:02X}{:02X}",
+        MODEL_DEFAULTS.ssid_prefix,
         bytes[3],
         bytes[4],
         bytes[5]
     )
 }
+
+/// Defaults that depend on which grill model the firmware was built for (see `FREEFALL_MODEL` in build.rs).
+struct ModelDefaults {
+    ssid_prefix: &'static str,
+    password: &'static str,
+    mdns_hostname: &'static str,
+    tc_cal_curve: &'static [ThermistorCalCurvePoint],
+}
+
+#[cfg(model = "gravity_800")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_800",
+    password: "Gravity800",
+    mdns_hostname: "freefall800",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
+        ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 204.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 316.0, offset_c: 22.778 },
+    ],
+};
+
+#[cfg(model = "gravity_1150")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_1150",
+    password: "Gravity1150",
+    mdns_hostname: "freefall1150",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 37.7778, offset_c: -3.8889 },
+        ThermistorCalCurvePoint { temp_c: 54.4444, offset_c: -5.5556 },
+        ThermistorCalCurvePoint { temp_c: 107.2222, offset_c: -13.8889 },
+        ThermistorCalCurvePoint { temp_c: 135.0, offset_c: -19.4444 },
+        ThermistorCalCurvePoint { temp_c: 162.7778, offset_c: -27.7778 },
+        ThermistorCalCurvePoint { temp_c: 190.5556, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 329.4444, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 357.2222, offset_c: -41.6667 },
+        ThermistorCalCurvePoint { temp_c: 371.1111, offset_c: -33.3333 },
+    ],
+};
 
 #[derive(Clone, Copy)]
 pub struct PIDConfig {
@@ -176,52 +211,22 @@ pub struct DeviceConfig {
 impl Default for DeviceConfig {
     fn default() -> Self {
         DeviceConfig {
-            pid_config: PIDConfig {
-                gain_p: 5.0,
-                gain_i: 0.5,
-                gain_d: 1.0,
-                integral_limit: 100.0,
-            },
+            pid_config: PIDConfig { gain_p: 5.0, gain_i: 0.5, gain_d: 1.0, integral_limit: 100.0 },
 
             // Default board NTC calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            board_ntc_cal: ThermistorCalibration {
-                t0_c: 25.0,
-                r0_ohm: 10000.0,
-                beta: 4104.0,
-            },
+            board_ntc_cal: ThermistorCalibration { t0_c: 25.0, r0_ohm: 10000.0, beta: 4104.0 },
 
             // Default probe calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            probe_cal: [ThermistorCalibration {
-                t0_c: 25.0,
-                r0_ohm: 230795.0,
-                beta: 4331.0,
-            }; 4],
+            probe_cal: [ThermistorCalibration { t0_c: 25.0, r0_ohm: 230795.0, beta: 4331.0 }; 4],
 
             // Default scale calibration value of 0.00390543072717 (deg F/LSB) scaling comes from reverse engineered firmware.
             // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
             thermocouple_cal: ThermocoupleCalibration {
                 scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
-                cal_curve: HVec::from([
-                    ThermistorCalCurvePoint {
-                        temp_c: 10.0,
-                        offset_c: 0.0,
-                    },
-                    ThermistorCalCurvePoint {
-                        temp_c: 107.0,
-                        offset_c: 16.667,
-                    },
-                    ThermistorCalCurvePoint {
-                        temp_c: 204.0,
-                        offset_c: 16.667,
-                    },
-                    ThermistorCalCurvePoint {
-                        temp_c: 316.0,
-                        offset_c: 22.778,
-                    },
-                ]),
+                cal_curve: HVec::from_slice(MODEL_DEFAULTS.tc_cal_curve).unwrap(),
             },
 
             feedback_source: FeedbackSourceConfig::default(),
@@ -236,7 +241,7 @@ impl Default for DeviceConfig {
                 },
                 _ => WifiConfig::default(),
             },
-            mdns_hostname: "freefall800".try_into().unwrap(),
+            mdns_hostname: MODEL_DEFAULTS.mdns_hostname.try_into().unwrap(),
         }
     }
 }
@@ -515,12 +520,8 @@ impl DeviceConfig {
             ],
         );
 
-        let mut pid_config = PIDConfig {
-            gain_p: 0.0,
-            gain_i: 0.0,
-            gain_d: 0.0,
-            integral_limit: 0.0,
-        };
+        let mut pid_config =
+            PIDConfig { gain_p: 0.0, gain_i: 0.0, gain_d: 0.0, integral_limit: 0.0 };
         [pid_config.gain_p, pid_config.gain_i] = read_f32_packed(
             nvs,
             R1_KEY_GAIN_P_I,
@@ -603,11 +604,8 @@ impl DeviceConfig {
             && !pwd.is_empty()
             && let Ok(password) = FixedStr::try_from(pwd.as_str())
         {
-            config.wifi_config = WifiConfig {
-                mode: WifiMode::Station,
-                ssid: ssid.as_str().into(),
-                password,
-            };
+            config.wifi_config =
+                WifiConfig { mode: WifiMode::Station, ssid: ssid.as_str().into(), password };
         }
 
         config
@@ -828,11 +826,7 @@ fn r1_read_thermistor_cals(
         if bytes.len() < (5 * 3 * size_of::<f32>()) {
             default
         } else {
-            let mut cals = [ThermistorCalibration {
-                t0_c: 0.0,
-                r0_ohm: 0.0,
-                beta: 0.0,
-            }; 5];
+            let mut cals = [ThermistorCalibration { t0_c: 0.0, r0_ohm: 0.0, beta: 0.0 }; 5];
             for (i, cal) in cals.iter_mut().enumerate() {
                 let offset = i * 3 * size_of::<f32>();
                 cal.t0_c = f32::from_bits(u32::from_le_bytes(
@@ -1030,11 +1024,7 @@ fn apply_temp_offset_to_thermistor_cal(
 
     let t0_new_k = 1.0 / (a + b * logf(cal.r0_ohm));
 
-    ThermistorCalibration {
-        t0_c: t0_new_k - KELVIN,
-        r0_ohm: cal.r0_ohm,
-        beta: 1.0 / b,
-    }
+    ThermistorCalibration { t0_c: t0_new_k - KELVIN, r0_ohm: cal.r0_ohm, beta: 1.0 / b }
 }
 
 /// Iterate over the existing NVS namespaces and delete any values from the old factory firmware namespaces that

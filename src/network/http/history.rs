@@ -105,10 +105,7 @@ struct HistoryResponse {
 
 impl HistoryResponse {
     async fn new(max_age_secs: Option<u64>) -> Self {
-        Self {
-            snapshot: history_store::snapshot().await,
-            max_age_secs,
-        }
+        Self { snapshot: history_store::snapshot().await, max_age_secs }
     }
 }
 

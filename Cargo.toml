@@ -5,7 +5,7 @@ rust-version = "1.88"
 version      = "0.1.5"
 
 [[bin]]
-name = "freefall_800_fw"
+name = "freefall_fw"
 path = "./src/bin/main.rs"
 
 [build-dependencies]
