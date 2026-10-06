@@ -10,6 +10,8 @@ use picoserve::{
     routing::{get, get_service, post},
 };
 
+use serde::{Deserialize, Deserializer};
+
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::info;
@@ -19,6 +21,37 @@ pub mod control;
 pub mod firmware;
 pub mod history;
 pub mod status;
+
+// Serde field wrapper type to differentiate betwwen a JSON field being missing
+// versus being null.
+#[derive(Clone, Debug, Default)]
+enum OptionalField<T> {
+    #[default]
+    Missing,
+    Null,
+    Value(T),
+}
+
+impl<T> From<Option<T>> for OptionalField<T> {
+    fn from(opt: Option<T>) -> OptionalField<T> {
+        match opt {
+            Some(v) => OptionalField::Value(v),
+            None => OptionalField::Null,
+        }
+    }
+}
+
+impl<'de, T> Deserialize<'de> for OptionalField<T>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::deserialize(deserializer).map(Into::into)
+    }
+}
 
 // Wrapper type around a reference to allow `picoserve::response::Json` to
 // serialize it. Functionally this just dereferences the value before

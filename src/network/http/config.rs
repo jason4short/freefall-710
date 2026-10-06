@@ -14,7 +14,7 @@ use log::info;
 
 use crate::device_config::{self, DeviceConfig};
 
-use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
+use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
 
 pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 2> = Channel::new();
 
@@ -22,7 +22,8 @@ pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 
 pub struct ApiWifiConfig {
     station_mode: bool,
     ssid: String,
-    password: String,
+    #[serde(skip_serializing)]
+    password: OptionalField<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -157,7 +158,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
             wifi_config: ApiWifiConfig {
                 station_mode: config.wifi_config.mode == device_config::WifiMode::Station,
                 ssid: String::from(config.wifi_config.ssid.as_str()),
-                password: config.wifi_config.password.into(),
+                password: OptionalField::Missing,
             },
             mdns_hostname: config.mdns_hostname.into(),
             mac_address: {
@@ -203,6 +204,11 @@ pub(crate) async fn handle_config_get(
 pub(crate) async fn handle_config_post(
     picoserve::extract::Json(config): picoserve::extract::Json<ApiDeviceConfig>,
 ) -> impl picoserve::response::IntoResponse {
+    let cur_config = device_config::DEVICE_CONFIG
+        .anon_receiver()
+        .try_get()
+        .unwrap();
+
     // `Ssid` silently truncates at 32 bytes, so reject over-length SSIDs up front
     // to surface a real error to the client instead of saving a mangled value.
     if config.wifi_config.ssid.len() > 32 {
@@ -211,12 +217,20 @@ pub(crate) async fn handle_config_post(
     }
 
     // WiFi password must be between 8 and 63
-    if config.wifi_config.password.len() > 64 {
-        return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Password too long")
+    if let OptionalField::Value(password) = &config.wifi_config.password {
+        if password.len() > 64 {
+            return picoserve::response::Response::new(
+                StatusCode::BAD_REQUEST,
+                "Password too long",
+            )
             .with_headers(CORS_ORIGIN);
-    } else if config.wifi_config.password.len() < 8 {
-        return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Password too short")
+        } else if password.len() < 8 {
+            return picoserve::response::Response::new(
+                StatusCode::BAD_REQUEST,
+                "Password too short",
+            )
             .with_headers(CORS_ORIGIN);
+        }
     }
 
     if !config.feedback_thermocouple && config.feedback_probe.iter().all(|selected| !selected) {
@@ -261,7 +275,10 @@ pub(crate) async fn handle_config_post(
             device_config::WifiMode::AccessPoint
         },
         ssid: config.wifi_config.ssid.into(),
-        password: config.wifi_config.password.as_str().try_into().unwrap(),
+        password: match config.wifi_config.password {
+            OptionalField::Value(p) => p.as_str().try_into().unwrap(),
+            _ => cur_config.wifi_config.password,
+        },
     };
 
     if config.thermocouple_cal.cal_curve.len() > 16 {
