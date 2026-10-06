@@ -650,7 +650,7 @@
           });
           this.configControls.feedbackSource.combine.value = configData.feedback_combine;
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
-          this.configControls.wifi.password.value = configData.wifi_config.password;
+          this.configControls.wifi.password.value = null;
           this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
           this.configControls.build.hw_model.textContent = configData.hw_model;
           this.configControls.build.version.textContent = configData.version;
@@ -701,6 +701,14 @@
       }
       // Show the points as they are sent, with empty rows dropped
       this.setCalCurve(calCurve);
+      
+      let wifi_config = {
+          station_mode: this.configControls.wifi.mode.input.checked,
+          ssid: this.configControls.wifi.ssid.value,
+      };
+      if (this.configControls.wifi.password.value != "") {
+        wifi_config.password = this.configControls.wifi.password.value;
+      }
 
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
@@ -708,11 +716,7 @@
         feedback_thermocouple: feedbackThermocouple,
         feedback_probe: feedbackProbe,
         feedback_combine: this.configControls.feedbackSource.combine.value,
-        wifi_config: {
-          station_mode: this.configControls.wifi.mode.input.checked,
-          ssid: this.configControls.wifi.ssid.value,
-          password: this.configControls.wifi.password.value
-        },
+        wifi_config: wifi_config,
         mdns_hostname: this.configControls.wifi.mdnsHostname.value,
         gain_p: Number(this.configControls.pid.proportional.value),
         gain_i: Number(this.configControls.pid.integral.value),

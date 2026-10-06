@@ -1,6 +1,8 @@
 # HTTP API Reference
 
-FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication, and returns CORS headers to allow access from any host.
+FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication.
+
+By default no CORS headers are returned, so API access from browsers is limiited only to the web app served by the device itself. Firmware built with the `FREEFALL_CORS_ALLOW_ORIGIN` environment variable set returns the given value in the `Access-Control-Allow-Origin` header and answers CORS preflight requests.
 
 ## Conventions
 
@@ -117,6 +119,8 @@ clearing a probe's setpoint does not clear its name.
 
 Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi configuration, mDNS hostname. In addition to configurable values, the `/api/config` endpoint also returns read-only device identity/build metadata.
 
+`wifi_config.password` is write-only: it is never included in the response. See [POST /api/config](#post-apiconfig) for how to change it.
+
 `ff_gain` and `ff_offset` add a feedforward term to the PID output, computed from the setpoint in °C.
 
 `feedback_thermocouple` and `feedback_probe` select which sensor(s) feed the PID control loop. When more than one source is selected, `feedback_combine` chooses how they're combined: `"average"`, `"median"`, or `"midrange"`).
@@ -157,8 +161,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "temp_unit_f": true,
   "wifi_config": {
     "station_mode": false,
-    "ssid": "freefall_800_A1B2C3",
-    "password": "Gravity800"
+    "ssid": "freefall_800_A1B2C3"
+    // "password" is write-only and never returned.
   },
   "mdns_hostname": "freefall800",
 
@@ -174,16 +178,14 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
 
 ### POST /api/config
 
-Update the entire configuration state (this does not support the PATCH behavior used by the `/api/control` endpoint). Output-only fields (`version`,
-`build_sha`, `build_branch`, `build_time`, `mac_address`) are ignored if
-present in the body.
+Update the device configuration. Unlike the `/api/control` endpoint almost all fields are required to be present. The only optional field is `wifi_config.password`, which can optionally be omitted to leave at it's current state. Output-only fields (`version`, `build_sha`, `build_branch`, `build_time`, `mac_address`) are ignored if present in the body.
 
 FreeFall 800 firmware validates the provided configuration. It will return `400 Bad Request` with a plain-text message on failure:
 
 | Field                                    | Constraint                                       |
 |------------------------------------------|--------------------------------------------------|
 | `wifi_config.ssid`                       | ≤ 32 bytes                                       |
-| `wifi_config.password`                   | 8–64 bytes                                       |
+| `wifi_config.password`                   | 8–64 bytes, when present                         |
 | `mdns_hostname`                          | non-empty, ≤ 63 bytes                            |
 | `feedback_thermocouple`/`feedback_probe` | at least one source must be selected             |
 | `feedback_combine`                       | must be `"average"`, `"median"`, or `"midrange"` |

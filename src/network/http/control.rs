@@ -5,7 +5,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 use picoserve::extract::State;
 use picoserve::response::StatusCode;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
@@ -14,7 +14,7 @@ use log::info;
 use crate::device_config::FixedStr;
 use crate::device_state::{self, DeviceState};
 
-use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
+use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
@@ -84,35 +84,6 @@ struct ApiControlProbeNameRequest {
     probe_2: OptionalField<String>,
     #[serde(rename = "3", default)]
     probe_3: OptionalField<String>,
-}
-
-#[derive(Clone, Debug, Default)]
-enum OptionalField<T> {
-    #[default]
-    Missing,
-    Null,
-    Value(T),
-}
-
-impl<T> From<Option<T>> for OptionalField<T> {
-    fn from(opt: Option<T>) -> OptionalField<T> {
-        match opt {
-            Some(v) => OptionalField::Value(v),
-            None => OptionalField::Null,
-        }
-    }
-}
-
-impl<'de, T> Deserialize<'de> for OptionalField<T>
-where
-    T: Deserialize<'de>,
-{
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Option::deserialize(deserializer).map(Into::into)
-    }
 }
 
 pub(crate) async fn handle_control_get(
