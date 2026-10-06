@@ -1,6 +1,8 @@
 # HTTP API Reference
 
-FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication, and returns CORS headers to allow access from any host.
+FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication.
+
+By default no CORS headers are returned, so API access from browsers is limiited only to the web app served by the device itself. Firmware built with the `FREEFALL_CORS_ALLOW_ORIGIN` environment variable set returns the given value in the `Access-Control-Allow-Origin` header and answers CORS preflight requests.
 
 ## Conventions
 

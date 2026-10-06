@@ -31,13 +31,28 @@ impl<T: serde::Serialize> serde::Serialize for SerializeRef<'_, T> {
     }
 }
 
-const CORS_ORIGIN: (&str, &str) = ("Access-Control-Allow-Origin", "*");
-const CORS_PREFLIGHT: &[(&str, &str)] = &[
-    ("Access-Control-Allow-Origin", "*"),
-    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-    ("Access-Control-Allow-Headers", "content-type"),
-    ("Access-Control-Max-Age", "86400"),
-];
+// Cross-origin API access is disabled by default: no CORS headers are sent, so browsers only allow
+// the web app served by the device itself to use the API. Setting the FREEFALL_CORS_ALLOW_ORIGIN
+// environment variable at compile time additionally allows the origin it names. The value is sent
+// verbatim as `Access-Control-Allow-Origin`, so it is either a single origin (for example
+// `http://localhost:8000`), or `*` to allow any host.
+const CORS_ALLOW_ORIGIN: Option<&str> = match option_env!("FREEFALL_CORS_ALLOW_ORIGIN") {
+    Some(origin) if !origin.is_empty() => Some(origin),
+    _ => None,
+};
+const CORS_ORIGIN: Option<(&str, &str)> = match CORS_ALLOW_ORIGIN {
+    Some(origin) => Some(("Access-Control-Allow-Origin", origin)),
+    None => None,
+};
+const CORS_PREFLIGHT: Option<[(&str, &str); 4]> = match CORS_ALLOW_ORIGIN {
+    Some(origin) => Some([
+        ("Access-Control-Allow-Origin", origin),
+        ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+        ("Access-Control-Allow-Headers", "content-type"),
+        ("Access-Control-Max-Age", "86400"),
+    ]),
+    None => None,
+};
 
 // Number of concurrent HTTP connections supported, each one needs it's own "thread"
 pub const MAX_CONNECTIONS: usize = 6;
@@ -93,10 +108,7 @@ async fn serve_connection(net_stack: Stack<'_>) {
             get_service(picoserve::response::File::with_content_type_and_headers(
                 picoserve::response::File::MIME_HTML,
                 INDEX_HTML,
-                &[
-                    ("Content-Encoding", "gzip"),
-                    ("Access-Control-Allow-Origin", "*"),
-                ],
+                &[("Content-Encoding", "gzip")],
             )),
         )
         .route(

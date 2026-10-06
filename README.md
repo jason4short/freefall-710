@@ -91,6 +91,11 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    FREEFALL_MODEL=gravity_1150 cargo build --release
    ```
 
+   By default the HTTP API does not send any CORS headers, so browsers only allow the web app served by the device to access it. For development purposes it can help to serve the web app from another host, in that case set the `FREEFALL_CORS_ALLOW_ORIGIN` environment variable at build time to control the `Access-Control-Allow-Origin` CORS header.:
+   ```bash
+   FREEFALL_CORS_ALLOW_ORIGIN=http://localhost:8000 cargo build --release
+   ```
+
 ## Flashing Firmware
 
 To flash the FreeFall 800 firmware onto the controller you will need a [3.3 volt USB-Serial adapter](https://www.sparkfun.com/sparkfun-ftdi-basic-breakout-3-3v.html).
