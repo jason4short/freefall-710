@@ -15,6 +15,13 @@ variables:
   RUSTUP_HOME: "/home/esp/.rustup"
   GIT_COMMIT_BRANCH: $CI_COMMIT_BRANCH
 
+# Every supported hardware model, matching MODELS in build.rs. Model-specific
+# jobs run once per entry.
+.models:
+  parallel:
+    matrix:
+      - FREEFALL_MODEL: [gravity_800, gravity_1150]
+
 default:
   image: espressif/idf-rust:esp32_1.95.0.0
   cache:
@@ -49,6 +56,7 @@ fmt:
 
 clippy:
   stage: lint
+  extends: .models
   cache:
     policy: pull
   script:
@@ -56,25 +64,33 @@ clippy:
 
 build:
   stage: build
+  extends: .models
   script:
-    - cargo build --release
+    # Builds the release firmware for all models
     - ./ota.sh
   artifacts:
     paths:
-      - target/xtensa-esp32-none-elf/release/freefall_800_fw
-      - target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin
+      - target/xtensa-esp32-none-elf/release/freefall_fw_${FREEFALL_MODEL}
+      - target/xtensa-esp32-none-elf/release/freefall_fw_${FREEFALL_MODEL}.ota.bin
     expire_in: 1 week
 
 publish:
   stage: publish
+  # Disable cache for publish job. It's purpose is to speed up compiles, and the publish
+  # job does not compile anything. By having the cache persisted into this job non-artifact
+  # files could be uploaded as packages accidentally. Only artifacts from build job, that we
+  # want to release are in the workspace 
+  cache: []
   needs:
     - build
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
   script:
     - |
-      for file in freefall_800_fw freefall_800_fw.ota.bin; do
+      # Artifacts from every model's build job land in the same directory.
+      for path in target/xtensa-esp32-none-elf/release/freefall_fw_*; do
+        file="$(basename "$path")"
         curl --fail-with-body --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-          --upload-file "target/xtensa-esp32-none-elf/release/${file}" \
+          --upload-file "$path" \
           "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/freefall_800/${CI_COMMIT_SHORT_SHA}/${file}"
       done

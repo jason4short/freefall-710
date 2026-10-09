@@ -22,7 +22,8 @@
             try {
                 const response = await fetch(`${this.base_uri}${path}`, { ...options, signal: controller.signal });
                 if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                    const detail = (await response.text().catch(() => "")).trim();
+                    throw new Error(detail ? `${detail} (HTTP ${response.status})` : `HTTP error! status: ${response.status}`);
                 }
                 return response;
             } finally {

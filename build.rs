@@ -1,4 +1,4 @@
-use embundler::{BundleConfig, bundle};
+use embundler::{BundleConfig, bundle_html};
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
@@ -6,16 +6,42 @@ use std::process::Command;
 fn main() {
     linker_be_nice();
 
+    // Hardware model this image is built for, selected with the FREEFALL_MODEL environment variable.
+    // Exposed to the crate as `cfg(model = "...")`, and `env!("MODEL")`, and env!("HW_MODEL_NAME").
+    const MODELS: [(&str, &str); 2] = [
+        ("gravity_800", "FreeFall 800"),
+        ("gravity_1150", "FreeFall 1150"),
+    ];
+    println!("cargo:rerun-if-env-changed=FREEFALL_MODEL");
+    let model = env::var("FREEFALL_MODEL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| MODELS[0].0.into());
+    let Some((_, hw_model_name)) = MODELS.iter().find(|(id, _)| *id == model) else {
+        panic!(
+            "Unknown FREEFALL_MODEL '{model}', expected one of: {:?}",
+            MODELS.map(|(id, _)| id)
+        );
+    };
+    println!(
+        "cargo:rustc-check-cfg=cfg(model, values({}))",
+        MODELS.map(|(id, _)| format!("\"{id}\"")).join(", ")
+    );
+    println!("cargo:rustc-cfg=model=\"{model}\"");
+    println!("cargo:rustc-env=MODEL={model}");
+    println!("cargo:rustc-env=HW_MODEL_NAME={hw_model_name}");
+
     println!("cargo:rerun-if-changed=src/html");
 
     // Inline favicon as a data URI and timechart.js as a <script> body.
+    // The {{HW_MODEL_NAME}} value is used in several places and is replaced by the model name
+    let html_dir = PathBuf::from("src/html");
+    let index_html = std::fs::read_to_string(html_dir.join("index.html"))
+        .unwrap()
+        .replace("{{HW_MODEL_NAME}}", hw_model_name);
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    bundle(
-        &PathBuf::from("src/html/index.html"),
-        &out_dir.join("index.min.html.gz"),
-        BundleConfig::default(),
-    )
-    .unwrap();
+    let bundled = bundle_html(index_html.as_bytes(), &html_dir, BundleConfig::default()).unwrap();
+    std::fs::write(out_dir.join("index.min.html.gz"), bundled).unwrap();
 
     // Set environment variables for repo build state.
     println!("cargo:rerun-if-changed=src");

@@ -159,11 +159,46 @@
       this._ctx     = canvas.getContext("2d");
       this._cfg     = this._normalizeConfig(config || {});
       this._samples = [];
+      /** Series the user has hidden by clicking the legend. */
+      this._hidden = new Set();
+      /** Legend hit boxes from the last draw, for click testing. */
+      this._legendHits = [];
+
+      // The legend is drawn onto the canvas, so there are no DOM nodes to bind to -
+      // clicks are hit-tested against boxes recorded while drawing.
+      canvas.addEventListener("click", (event) => {
+        const name = this._legendHitAt(event);
+        if (!name) return;
+        if (this._hidden.has(name)) {
+          this._hidden.delete(name);
+        } else {
+          this._hidden.add(name);
+        }
+        this._draw();
+      });
+      // Only show a pointer where a click would actually do something.
+      canvas.addEventListener("mousemove", (event) => {
+        canvas.style.cursor = this._legendHitAt(event) ? "pointer" : "";
+      });
 
       if (typeof ResizeObserver !== "undefined") {
         this._ro = new ResizeObserver(() => requestAnimationFrame(() => this._draw()));
         this._ro.observe(canvas);
       }
+    }
+
+    /// Which legend entry, if any, sits under a mouse event.
+    _legendHitAt(event) {
+      const rect = this._canvas.getBoundingClientRect();
+      // Hit boxes are in CSS pixels, matching `getBoundingClientRect`; the canvas
+      // backing store may be scaled by devicePixelRatio but the boxes are not.
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      return (
+        this._legendHits.find(
+          (h) => x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2
+        )?.name ?? null
+      );
     }
 
     // ── Public API ─────────────────────────────────────────────────────────────
@@ -220,6 +255,10 @@
           dash:   opts.dash   || [],
           yAxis:  opts.yAxis  || "left",
           smooth: opts.smooth !== false,
+          // Painted last, so a series carrying identical values cannot hide it.
+          // Must be carried through here: this normaliser drops anything it does not
+          // name, which silently defeated the flag when it was first added.
+          top:    !!opts.top,
         };
       }
 
@@ -288,6 +327,18 @@
       // Compute how many rows the legend needs, then fold that height into pad.bottom
       // so the plot area automatically shrinks to make room.
       const seriesNames = Object.keys(cfg.series);
+      // Hidden series still appear in the legend - that is how you unhide them - but
+      // are excluded from drawing *and* from the axis ranges, so hiding a hot series
+      // rescales the axis rather than leaving dead space above the rest.
+      const visible = seriesNames.filter((n) => !this._hidden.has(n));
+      // Paint order is deliberately *not* declaration order: a series marked `top` is
+      // drawn last so it cannot be hidden by another carrying identical values. Kept
+      // separate from `seriesNames`, which drives the legend and the axis ranges and
+      // should stay in declaration order. `sort` is stable, so everything else keeps
+      // its relative position.
+      const paintOrder = [...visible].sort(
+        (a, b) => (cfg.series[a].top ? 1 : 0) - (cfg.series[b].top ? 1 : 0)
+      );
       const legendRows  = cfg.showLegend
         ? this._buildLegendRows(ctx, seriesNames, W, cfg.padding)
         : [];
@@ -304,8 +355,8 @@
       ctx.fillRect(0, 0, W, H);
 
       const hasData    = this._samples.length >= 2;
-      const leftSeries = seriesNames.filter(n => cfg.series[n].yAxis !== "right");
-      const rightSeries = seriesNames.filter(n => cfg.series[n].yAxis === "right");
+      const leftSeries = visible.filter(n => cfg.series[n].yAxis !== "right");
+      const rightSeries = visible.filter(n => cfg.series[n].yAxis === "right");
 
       // Y ranges: fixed config takes priority, auto-scale from data, or fallback [0,1]
       const autoExtent = (names) => {
@@ -375,7 +426,7 @@
         ctx.rect(px0, py0, px1 - px0, py1 - py0);
         ctx.clip();
 
-        for (const name of seriesNames) {
+        for (const name of paintOrder) {
           const serCfg = cfg.series[name];
           const yRange = serCfg.yAxis === "right" ? rightRange : leftRange;
 
@@ -505,6 +556,7 @@
       const swatchW = 24, gap = 8, itemGap = 18, rowHeight = 16;
       ctx.font         = cfg.font;
       ctx.textBaseline = "middle";
+      this._legendHits = [];
 
       const availW = W - pad.left - pad.right;
 
@@ -518,15 +570,35 @@
 
         for (const name of items) {
           const s = cfg.series[name];
+          const hidden = this._hidden.has(name);
+          const textW = ctx.measureText(name).width;
+          const itemW = swatchW + gap + textW;
+
           ctx.save();
+          // Hidden entries stay legible but clearly off, rather than vanishing -
+          // an entry you cannot see is an entry you cannot click to restore.
+          if (hidden) ctx.globalAlpha = 0.35;
           ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.setLineDash(s.dash);
           ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + swatchW, y); ctx.stroke();
-          ctx.restore();
 
           ctx.fillStyle = cfg.axisColor;
           ctx.textAlign = "left";
+          ctx.setLineDash([]);
           ctx.fillText(name, x + swatchW + gap, y);
-          x += swatchW + gap + ctx.measureText(name).width + itemGap;
+          if (hidden) {
+            // Struck through, so the state reads at a glance and does not rely on
+            // colour alone.
+            ctx.strokeStyle = cfg.axisColor;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + swatchW + gap, y);
+            ctx.lineTo(x + swatchW + gap + textW, y);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          this._legendHits.push({ name, x, y, w: itemW, h: rowHeight });
+          x += itemW + itemGap;
         }
       }
     }
