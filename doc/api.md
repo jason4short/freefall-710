@@ -74,13 +74,13 @@ Update control setpoints. Only the fields present in the POST request are modifi
 - **Field `null`** — cleared/reset (see per-field behavior below).
 - **Field set to a value** — applied.
 
-| Field               | Type                            | On explicit `null`                                |
-|---------------------|----------------------------------|----------------------------------------------------|
-| `power_on`          | `bool`                           | Treated as `false` (device is powered off)          |
-| `set_temp_c`        | `f32`                            | Clears the setpoint                                 |
-| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active         |
-| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                        |
-| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name             |
+| Field               | Type                             | On explicit `null`                                                |
+|---------------------|----------------------------------|-------------------------------------------------------------------|
+| `power_on`          | `bool`                           | Treated as `false` (device is powered off)                        |
+| `set_temp_c`        | `f32`                            | Clears the setpoint                                               |
+| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active. Max 99h:59m = 359940 |
+| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                                      |
+| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name                          |
 
 >>> [!note] Note:
 `probe_set_temp_c` and `probe_name` are **objects keyed by probe index as a

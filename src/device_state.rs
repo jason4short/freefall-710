@@ -29,12 +29,16 @@ fn resolve_current_temp(
 
     if cfg.thermocouple
         && let Some(t) = thermocouple_temp
+        && t.is_finite()
     {
         samples[n] = t;
         n += 1;
     }
     for (selected, temp) in cfg.probe.iter().zip(probe_temp.iter()) {
-        if *selected && let Some(t) = temp {
+        if *selected
+            && let Some(t) = temp
+            && t.is_finite()
+        {
             samples[n] = *t;
             n += 1;
         }

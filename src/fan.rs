@@ -15,6 +15,18 @@ use log::info;
 use crate::lid_switch::LidState;
 use crate::{device_config, device_state};
 
+/// Helper trait to provide fallback on NaN of +/-inf float values
+trait FiniteOr {
+    fn finite_or(self, default: Self) -> Self;
+}
+
+impl FiniteOr for f32 {
+    #[inline]
+    fn finite_or(self, default: Self) -> Self {
+        if self.is_finite() { self } else { default }
+    }
+}
+
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 pub struct FanController<'a> {
@@ -49,7 +61,7 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
     while device_state.set_temp.is_none() {
         device_state = device_state_receiver.changed().await;
     }
-    let mut prev_temp = device_state.current_temp.unwrap();
+    let mut prev_temp_state = device_state.current_temp;
     let mut error_accum = 0.0;
 
     let mut prev_iter_start = Instant::now();
@@ -72,14 +84,16 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
             device_state = new_device_state;
         }
 
-        if let (Some(set_temp), Some(current_temp)) =
-            (device_state.set_temp, device_state.current_temp)
-            && ((device_state.lid_state == LidState::Closed)
-                || (!device_config::DEVICE_CONFIG
-                    .anon_receiver()
-                    .try_get()
-                    .unwrap()
-                    .lid_switch_enable))
+        if let (Some(set_temp), Some(current_temp), Some(prev_temp)) = (
+            device_state.set_temp,
+            device_state.current_temp,
+            prev_temp_state,
+        ) && ((device_state.lid_state == LidState::Closed)
+            || (!device_config::DEVICE_CONFIG
+                .anon_receiver()
+                .try_get()
+                .unwrap()
+                .lid_switch_enable))
         {
             let pid_config = device_config::DEVICE_CONFIG
                 .anon_receiver()
@@ -90,14 +104,18 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
             let prev_error = set_temp - prev_temp;
 
             let dt_s = (iter_start - prev_iter_start).as_millis() as f32 / 1000.0;
-            let p_term = pid_config.gain_p * error;
-            let d_term = pid_config.gain_d * (error - prev_error) / dt_s;
-            let ff_term = pid_config.ff_gain * set_temp + pid_config.ff_offset;
+            let p_term = pid_config.gain_p.finite_or(0.0) * error;
+            let d_term = pid_config.gain_d.finite_or(0.0) * (error - prev_error) / dt_s;
+            let ff_term =
+                pid_config.ff_gain.finite_or(0.0) * set_temp + pid_config.ff_offset.finite_or(0.0);
 
             // Tentatively integrate
-            let tentative_accum = (error_accum + error * dt_s)
-                .clamp(-pid_config.integral_limit, pid_config.integral_limit);
-            let tentative_output = p_term + pid_config.gain_i * tentative_accum + d_term + ff_term;
+            let tentative_accum = (error_accum + error * dt_s).clamp(
+                -pid_config.integral_limit.max(0.0),
+                pid_config.integral_limit.max(0.0),
+            );
+            let tentative_output =
+                p_term + pid_config.gain_i.finite_or(0.0) * tentative_accum + d_term + ff_term;
 
             // Only commit the integration if it's not pushing further into saturation
             let saturated_high = tentative_output > 100.0 && error > 0.0;
@@ -106,15 +124,15 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
                 error_accum = tentative_accum;
             }
 
-            let pid_result = p_term + pid_config.gain_i * error_accum + d_term + ff_term;
+            let pid_result =
+                p_term + pid_config.gain_i.finite_or(0.0) * error_accum + d_term + ff_term;
             let fan_speed = pid_result.clamp(0.0, 100.0) as u8;
 
             fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
             FAN_DUT_STATE_UPDATE.signal(fan_speed);
-
-            prev_temp = current_temp;
         }
 
+        prev_temp_state = device_state.current_temp;
         prev_iter_start = iter_start;
         iter_start += PERIOD;
     }

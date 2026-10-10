@@ -22,7 +22,7 @@ use esp_radio::wifi::{
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
-use log::info;
+use log::{error, info};
 
 use crate::device_config;
 //use select_woken::ArmWakers;
@@ -179,7 +179,11 @@ pub async fn network_task(
                         .with_ssid(wifi_config.ssid)
                         .with_password(wifi_config.password.into()),
                 );
-                controller.set_config(&client_cfg).unwrap();
+                if controller.set_config(&client_cfg).is_err() {
+                    error!("[wifi] Invalid WiFi configuration, falling back to default");
+                    wifi_config = device_config::WifiConfig::default(); // Fall back to default network parameters
+                    continue;
+                }
                 info!("[wifi] connecting to '{}'", wifi_config.ssid.as_str());
 
                 if !wifi_station_connect(&mut controller).await {
@@ -202,7 +206,11 @@ pub async fn network_task(
                         .with_auth_method(AuthenticationMethod::Wpa2Personal)
                         .with_password(String::from(wifi_config.password)),
                 );
-                controller.set_config(&ap_cfg).unwrap();
+                if controller.set_config(&ap_cfg).is_err() {
+                    error!("[wifi] Invalid WiFi configuration, falling back to default");
+                    wifi_config = device_config::WifiConfig::default(); // Fall back to default network parameters
+                    continue;
+                }
                 info!(
                     "[wifi] access point '{}' started on {}",
                     wifi_config.ssid.as_str(),
