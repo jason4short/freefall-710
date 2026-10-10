@@ -16,6 +16,10 @@ use crate::device_state::{self, DeviceState};
 
 use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
 
+// Longest timer a request may set: 99h59m
+pub const MAX_TIMER_SECS: u64 =
+    HalDuration::from_hours(99).as_secs() + HalDuration::from_minutes(59).as_secs();
+
 pub enum ServerDeviceStateUpdate {
     Power(bool),
     SetTemp(Option<f32>),
@@ -123,6 +127,15 @@ pub(crate) async fn handle_control_post(
             return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Name too long")
                 .with_headers(CORS_ORIGIN);
         }
+    }
+
+    // Reject durations over MAX_TIME_SECs, this protects both the frontend display overflow
+    // as well as u64 overflow.
+    if let OptionalField::Value(duration_s) = control.timer_duration_s
+        && duration_s > MAX_TIMER_SECS
+    {
+        return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Timer too long")
+            .with_headers(CORS_ORIGIN);
     }
 
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
