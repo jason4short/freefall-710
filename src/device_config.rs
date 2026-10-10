@@ -2,6 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, watch::Watch};
 use esp_nvs::Key;
+use esp_nvs::error::Error as NvsError;
 use esp_radio::wifi::Ssid;
 use heapless::Vec as HVec;
 use libm::{expf, logf};
@@ -907,7 +908,7 @@ impl NvsFlags {
     }
 
     fn write(self, nvs: &mut shared_flash::FlashNvs, key: &Key) {
-        if let Err(e) = nvs.set::<u64>(NAMESPACE, key, self.0) {
+        if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, self.0) {
             error!("Failed to write {key:?} to NVS: {e:?}");
         }
     }
@@ -940,6 +941,30 @@ fn read_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, default: [f32; 2
         }
         Err(_) => default,
     }
+}
+
+/// Wrapper that writes a primitive type to nvs.
+///
+/// nvs-esp will panic when overwriting a string/blob type key with a primitive
+/// type value. The wrapper handles deleting an existing key if the type is
+/// incorrect before writing.
+///
+/// All paths that write primitive types should use this wrapper instead of nvs.set
+fn nvs_set_primitive<'a, R>(
+    nvs: &mut shared_flash::FlashNvs<'a>,
+    namespace: &Key,
+    key: &Key,
+    value: R,
+) -> Result<(), NvsError>
+where
+    shared_flash::FlashNvs<'a>: esp_nvs::Set<R> + esp_nvs::Get<R>,
+{
+    if let Err(NvsError::ItemTypeMismatch(_)) = nvs.get::<R>(namespace, key)
+        && let Err(e) = nvs.delete(namespace, key)
+    {
+        return Err(e);
+    }
+    nvs.set(NAMESPACE, key, value)
 }
 
 fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<bool> {
@@ -976,13 +1001,13 @@ fn read_str(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<String> {
 
 fn write_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [f32; 2]) {
     let bits = (value[1].to_bits() as u64) << 32 | (value[0].to_bits() as u64);
-    if let Err(e) = nvs.set(NAMESPACE, key, bits) {
+    if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, bits) {
         error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
 
 fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, value: u8) {
-    if let Err(e) = nvs.set(NAMESPACE, key, value) {
+    if let Err(e) = nvs_set_primitive::<u8>(nvs, NAMESPACE, key, value) {
         error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
@@ -996,7 +1021,7 @@ fn write_u8_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [u8; 8]) 
         | (value[2] as u64) << 16
         | (value[1] as u64) << 8
         | (value[0] as u64);
-    if let Err(e) = nvs.set(NAMESPACE, key, bits) {
+    if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, bits) {
         error!("Failed to write {key:?} to NVS: {e:?}");
     }
 }
