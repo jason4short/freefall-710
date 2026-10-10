@@ -85,6 +85,14 @@ opt-level = 3
 # For debug builds always builds with some optimization
 opt-level = "s"
 
+# picoserve's percent-decoder shifts a u8 by 8 when given the escape `%ff`,
+# which only overflow checks object to: without them the shift is a no-op and
+# the escape is rejected as invalid UTF-8 a few lines later. With them, any
+# request with `%ff` in its path or query panics the device. Release builds
+# have the checks off already.
+[profile.dev.package.picoserve]
+overflow-checks = false
+
 [profile.release]
 codegen-units    = 1     # LLVM can perform better optimizations using a single thread
 debug            = "line-tables-only"
