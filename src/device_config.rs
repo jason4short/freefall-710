@@ -243,11 +243,13 @@ impl Default for DeviceConfig {
             lid_switch_enable: true,
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
-                (Some(ssid), Some(password)) => WifiConfig {
-                    mode: WifiMode::Station,
-                    ssid: ssid.into(),
-                    password: password.try_into().unwrap(),
-                },
+                (Some(ssid), Some(password)) if !ssid.is_empty() && !password.is_empty() => {
+                    WifiConfig {
+                        mode: WifiMode::Station,
+                        ssid: ssid.into(),
+                        password: password.try_into().unwrap(),
+                    }
+                }
                 _ => WifiConfig::default(),
             },
             mdns_hostname: MODEL_DEFAULTS.mdns_hostname.try_into().unwrap(),
