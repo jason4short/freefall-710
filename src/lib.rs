@@ -15,6 +15,7 @@ pub mod device_config;
 pub mod device_state;
 pub mod history_store;
 pub mod network;
+pub mod nvs;
 pub mod ota;
 pub mod shared_flash;
 pub mod ui_state;
