@@ -11,11 +11,11 @@ pub enum ThermistorType {
     Probe,
 }
 
-pub fn degrees_c_to_f(c: f32) -> f32 {
+pub const fn degrees_c_to_f(c: f32) -> f32 {
     ((c * 9.0) / 5.0) + 32.0
 }
 
-pub fn degrees_f_to_c(f: f32) -> f32 {
+pub const fn degrees_f_to_c(f: f32) -> f32 {
     ((f - 32.0) * 5.0) / 9.0
 }
 
