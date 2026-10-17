@@ -17,6 +17,18 @@ const SERVER_PORT: u16 = 5353;
 const MDNS_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_TTL_SECS: u32 = 60;
 
+/// Whether two names are the same. DNS names are compared without regard to
+/// ASCII case (RFC 1035 section 2.3.3, carried into mDNS by RFC 6762 section
+/// 16), so `FreeFall800.local` asks for `freefall800.local`. `Name`'s own `==`
+/// compares bytes exactly.
+fn same_name(a: &Name, b: &Name) -> bool {
+    let (a, b) = (a.get_labels(), b.get_labels());
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a.as_ref().eq_ignore_ascii_case(b.as_ref()))
+}
+
 /// This is hand-rolled on top of `simple-dns` (a small, flat parser) rather
 /// than the `edge-mdns` + `domain`. The latter did not work well in a constrained
 /// stack environment.
@@ -103,7 +115,7 @@ pub async fn run(net_stack: Stack<'_>) {
         let Some(question) = query.questions.iter().find(|q| {
             matches!(q.qclass, QCLASS::CLASS(CLASS::IN) | QCLASS::ANY)
                 && matches!(q.qtype, QTYPE::TYPE(TYPE::A | TYPE::AAAA) | QTYPE::ANY)
-                && q.qname == our_name
+                && same_name(&q.qname, &our_name)
         }) else {
             continue;
         };
