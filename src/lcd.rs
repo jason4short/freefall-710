@@ -17,7 +17,6 @@ use log::info;
 mod lcd_segments;
 
 pub static DISPLAY_STATE: Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum SegmentState {
     Off,
@@ -105,6 +104,15 @@ impl DisplayState {
                                 3 => lcd_segments::Character::CH3_A,
                                 _ => continue, // Skip unsupported positions
                             } as usize
+                    }
+                    '-' => {
+                        (match i {
+                            0 => lcd_segments::Character::CH0_DASH,
+                            1 => lcd_segments::Character::CH1_DASH,
+                            2 => lcd_segments::Character::CH2_DASH,
+                            3 => lcd_segments::Character::CH3_DASH,
+                            _ => continue, // Skip unsupported positions
+                        } as usize)
                     }
                     '°' => {
                         (match i {
@@ -224,6 +232,28 @@ impl DisplayState {
                 },
             ),
         ];
+    }
+
+    pub fn set_characters_number_signed(&mut self, num: i16, blink: [bool; 4]) {
+        let magnitude = num.unsigned_abs();
+        if num >= 0 {
+            return self.set_characters_number(magnitude, false, blink);
+        }
+        if magnitude > 999 {
+            return self.set_characters_number(u16::MAX, false, blink);
+        }
+        self.set_characters_number(magnitude, false, blink);
+        let digits = match magnitude {
+            0..=9 => 1,
+            10..=99 => 2,
+            _ => 3,
+        };
+        let state = if blink[digits] {
+            SegmentState::Blink
+        } else {
+            SegmentState::On
+        };
+        self.characters[digits] = ('-', state);
     }
 
     pub fn set_characters_number(&mut self, mut num: u16, leading_zero: bool, blink: [bool; 4]) {
