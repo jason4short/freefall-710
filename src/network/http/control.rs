@@ -113,6 +113,11 @@ pub(crate) async fn handle_control_get(
 pub(crate) async fn handle_control_post(
     picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,
 ) -> impl picoserve::response::IntoResponse {
+    let state = device_state::DEVICE_STATE_CHANGE
+        .anon_receiver()
+        .try_get()
+        .unwrap_or_else(DeviceState::idle);
+
     // Check that probe names are legal before accepting update
     if let Some(probe_names) = &control.probe_name {
         let too_long = [
@@ -133,6 +138,30 @@ pub(crate) async fn handle_control_post(
         }
     }
 
+    // Reject temperature set updates if power is off
+    let power_after = match control.power_on {
+        OptionalField::Value(on) => on,
+        OptionalField::Null => false,
+        OptionalField::Missing => state.power_on,
+    };
+
+    if !power_after
+        && (matches!(control.set_temp_c, OptionalField::Value(_))
+            || control.probe_set_temp_c.as_ref().is_some_and(|probe_set| {
+                matches!(probe_set.probe_0, OptionalField::Value(_))
+                    || matches!(probe_set.probe_1, OptionalField::Value(_))
+                    || matches!(probe_set.probe_2, OptionalField::Value(_))
+                    || matches!(probe_set.probe_3, OptionalField::Value(_))
+            })
+            || matches!(control.timer_duration_s, OptionalField::Value(_)))
+    {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Power is off, temperature and timer not set.",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
     // Reject durations over MAX_TIME_SECs, this protects both the frontend display overflow
     // as well as u64 overflow.
     if let OptionalField::Value(duration_s) = control.timer_duration_s
@@ -142,7 +171,7 @@ pub(crate) async fn handle_control_post(
             .with_headers(CORS_ORIGIN);
     }
 
-    // Reject setpoints outside SET_TEMP_RANGE_C. Like the checks above, this
+    // Reject set points outside SET_TEMP_RANGE_C. Like the checks above, this
     // comes before any update is sent, so a refused request changes nothing.
     let probe_set_temps = control.probe_set_temp_c.as_ref().map(|probe| {
         [
