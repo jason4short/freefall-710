@@ -56,13 +56,9 @@ impl<'a> FanController<'a> {
 pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
     const PERIOD: Duration = Duration::from_millis(1000);
 
-    let mut device_state_receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
-    let mut device_state = device_state_receiver.get().await;
-    while device_state.set_temp.is_none() {
-        device_state = device_state_receiver.changed().await;
-    }
-    let mut prev_temp_state = device_state.current_temp;
+    let mut prev_temp_state: Option<f32> = None;
     let mut error_accum = 0.0;
+    let mut prev_fan_speed = 0u8;
 
     let mut prev_iter_start = Instant::now();
     let mut iter_start = Instant::now() + PERIOD;
@@ -71,35 +67,26 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
         // Wait for next iteration
         Timer::at(iter_start).await;
 
-        if let Some(new_device_state) = device_state_receiver.try_changed() {
-            if (new_device_state.set_temp.is_none() && device_state.set_temp.is_some())
-                || (new_device_state.current_temp.is_none() && device_state.current_temp.is_some())
-                || (new_device_state.lid_state == LidState::Open
-                    && device_state.lid_state == LidState::Closed)
-            {
-                // Shut off fan if was previously on
-                fan_controller.fan_pwm_pin.set_timestamp(0);
-                FAN_DUT_STATE_UPDATE.signal(0);
-            }
-            device_state = new_device_state;
-        }
+        // Get current configuration and state
+        let (lid_switch_enable, pid_config) = device_config::DEVICE_CONFIG
+            .anon_receiver()
+            .try_get()
+            .map(|c| (c.lid_switch_enable, c.pid_config))
+            .unwrap();
 
-        if let (Some(set_temp), Some(current_temp), Some(prev_temp)) = (
-            device_state.set_temp,
-            device_state.current_temp,
-            prev_temp_state,
-        ) && ((device_state.lid_state == LidState::Closed)
-            || (!device_config::DEVICE_CONFIG
-                .anon_receiver()
-                .try_get()
-                .unwrap()
-                .lid_switch_enable))
+        let (power_on, lid_state, set_temp, current_temp) = device_state::DEVICE_STATE_CHANGE
+            .anon_receiver()
+            .try_get()
+            .map_or((false, LidState::Closed, None, None), |s| {
+                (s.power_on, s.lid_state, s.set_temp, s.current_temp)
+            });
+
+        // Update desired fan speed
+        let fan_speed = if power_on
+            && (!lid_switch_enable || (lid_state == LidState::Closed))
+            && let (Some(set_temp), Some(current_temp), Some(prev_temp)) =
+                (set_temp, current_temp, prev_temp_state)
         {
-            let pid_config = device_config::DEVICE_CONFIG
-                .anon_receiver()
-                .try_get()
-                .unwrap()
-                .pid_config;
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;
 
@@ -126,13 +113,23 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
 
             let pid_result =
                 p_term + pid_config.gain_i.finite_or(0.0) * error_accum + d_term + ff_term;
-            let fan_speed = pid_result.clamp(0.0, 100.0) as u8;
 
-            fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
+            pid_result.clamp(0.0, 100.0) as u8
+        } else {
+            error_accum = 0.0;
+            0u8
+        };
+
+        // Always set new fan speed
+        fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
+
+        // Publish fan speed if it has changed
+        if fan_speed != prev_fan_speed {
             FAN_DUT_STATE_UPDATE.signal(fan_speed);
         }
 
-        prev_temp_state = device_state.current_temp;
+        prev_temp_state = current_temp;
+        prev_fan_speed = fan_speed;
         prev_iter_start = iter_start;
         iter_start += PERIOD;
     }

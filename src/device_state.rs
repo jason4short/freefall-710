@@ -15,7 +15,7 @@ use crate::{
     thermocouple, ui_state,
 };
 
-pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
+pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
 
 // Combine the readings from selected temperature sensors to compute current
 // temperature. Returns `None` only when none of the enabled sources have a valid reading.
@@ -177,12 +177,14 @@ pub async fn device_state_task() {
                     state.power_on = on;
                 }
                 ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
-                    state.set_temp = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.set_temp = temp;
+                        record_now = true;
+                    }
                 }
                 ui_state::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.is_none_or(|(_, s)| instant > s) {
+                        if state.power_on && state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }
@@ -195,8 +197,10 @@ pub async fn device_state_task() {
                     }
                 },
                 ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.probe_set_temp[probe as usize] = temp;
+                        record_now = true;
+                    }
                 }
             },
             Either6::Sixth(update) => match update {
@@ -218,12 +222,14 @@ pub async fn device_state_task() {
                     state.power_on = on;
                 }
                 control::ServerDeviceStateUpdate::SetTemp(temp) => {
-                    state.set_temp = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.set_temp = temp;
+                        record_now = true;
+                    }
                 }
                 control::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.is_none_or(|(_, s)| instant > s) {
+                        if state.power_on && state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }
@@ -236,8 +242,10 @@ pub async fn device_state_task() {
                     }
                 },
                 control::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.probe_set_temp[probe as usize] = temp;
+                        record_now = true;
+                    }
                 }
                 control::ServerDeviceStateUpdate::SetProbeName(probe, name) => {
                     state.probe_names[probe as usize] = name;
