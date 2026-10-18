@@ -86,7 +86,7 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    This builds an image for the Gravity 800 by defailt. To build for another model, set the `FREEFALL_MODEL` environment variable to one of the following supported hardware models:
    - `gravity_800` - Masterbuilt Gravity 800 (default)
    - `gravity_1150` - Masterbuilt Gravity 1150
-   
+
    ```bash
    FREEFALL_MODEL=gravity_1150 cargo build --release
    ```
@@ -95,6 +95,13 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    ```bash
    FREEFALL_CORS_ALLOW_ORIGIN=http://localhost:8000 cargo build --release
    ```
+
+   Development-only API endpoints are only compiled in when the `FREEFALL_DEV_API` environment variable is set to a non-empty value:
+   ```bash
+   FREEFALL_DEV_API=1 cargo build --release
+   ```
+   Development APIs:
+   - `/api/panic` - Forces firmware panic
 
 ## Flashing Firmware
 

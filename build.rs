@@ -30,6 +30,11 @@ fn main() {
     println!("cargo:rustc-cfg=model=\"{model}\"");
     println!("cargo:rustc-env=MODEL={model}");
     println!("cargo:rustc-env=HW_MODEL_NAME={hw_model_name}");
+    println!("cargo:rerun-if-env-changed=FREEFALL_DEV_API");
+    println!("cargo:rustc-check-cfg=cfg(dev_api)");
+    if env::var("FREEFALL_DEV_API").is_ok_and(|s| !s.is_empty()) {
+        println!("cargo:rustc-cfg=dev_api");
+    }
 
     println!("cargo:rerun-if-changed=src/html");
 

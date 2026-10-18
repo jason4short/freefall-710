@@ -30,6 +30,7 @@ impl FiniteOr for f32 {
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 pub struct FanController<'a> {
+    locked_out: bool,
     fan_pwm_pin: PwmPin<'a, MCPWM0<'a>, 0, true>,
 }
 
@@ -48,12 +49,22 @@ impl<'a> FanController<'a> {
         );
         fan.set_timestamp(0); // Initialize fan to disabled
 
-        Self { fan_pwm_pin: fan }
+        Self { locked_out: false, fan_pwm_pin: fan }
+    }
+
+    pub fn set_fan_percent(&mut self, pct: u8) {
+        self.fan_pwm_pin
+            .set_timestamp(if self.locked_out { 0 } else { pct as u16 });
+    }
+
+    pub fn force_stop(&mut self) {
+        self.locked_out = true;
+        self.fan_pwm_pin.set_timestamp(0);
     }
 }
 
 #[embassy_executor::task]
-pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
+pub async fn fan_control_task(fan_controller: &'static mut FanController<'static>) {
     const PERIOD: Duration = Duration::from_millis(1000);
 
     let mut prev_temp_state: Option<f32> = None;
@@ -121,7 +132,7 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
         };
 
         // Always set new fan speed
-        fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
+        fan_controller.set_fan_percent(fan_speed);
 
         // Publish fan speed if it has changed
         if fan_speed != prev_fan_speed {

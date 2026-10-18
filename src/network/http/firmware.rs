@@ -111,3 +111,8 @@ pub(crate) async fn handle_reboot_post() -> impl picoserve::response::IntoRespon
         reboot: true,
     }
 }
+
+#[cfg(dev_api)]
+pub(crate) async fn handle_panic_get() -> &'static str {
+    panic!("API Panic")
+}
