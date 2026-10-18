@@ -13,17 +13,13 @@ use log::info;
 
 use crate::device_config::FixedStr;
 use crate::device_state::{self, DeviceState};
-use crate::thermistor::degrees_f_to_c;
+use crate::thermistor::SET_TEMP_RANGE_C;
 
 use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
 
 // Longest timer a request may set: 99h59m
 pub const MAX_TIMER_SECS: u64 =
     HalDuration::from_hours(99).as_secs() + HalDuration::from_minutes(59).as_secs();
-
-/// Range of temperatures a request may set, for the grill or a probe: 32 F up to 800 F
-pub const SET_TEMP_RANGE_C: core::ops::RangeInclusive<f32> =
-    degrees_f_to_c(32.0)..=degrees_f_to_c(800.0);
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),

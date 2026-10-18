@@ -4,7 +4,12 @@ use libm::logf;
 #[allow(unused_imports)]
 use log::info;
 
-use crate::device_config::ThermistorCalibration;
+use core::ops::RangeInclusive;
+
+use crate::device_config::{TemperatureUnit, ThermistorCalibration};
+
+/// Temperatures that may be set, for the grill or probes: 32 F (0 C) up to 800 F.
+pub const SET_TEMP_RANGE_C: RangeInclusive<f32> = degrees_f_to_c(32.0)..=degrees_f_to_c(800.0);
 
 pub enum ThermistorType {
     BoardNTC,
@@ -17,6 +22,22 @@ pub const fn degrees_c_to_f(c: f32) -> f32 {
 
 pub const fn degrees_f_to_c(f: f32) -> f32 {
     ((f - 32.0) * 5.0) / 9.0
+}
+
+/// A temperature in C, expressed in `unit`.
+pub const fn degrees_c_to_unit(c: f32, unit: TemperatureUnit) -> f32 {
+    match unit {
+        TemperatureUnit::Celsius => c,
+        TemperatureUnit::Fahrenheit => degrees_c_to_f(c),
+    }
+}
+
+/// A temperature in `unit`, expressed in C.
+pub const fn degrees_c_from_unit(value: f32, unit: TemperatureUnit) -> f32 {
+    match unit {
+        TemperatureUnit::Celsius => value,
+        TemperatureUnit::Fahrenheit => degrees_f_to_c(value),
+    }
 }
 
 // Convert a temperature *offset* (delta) from degrees F to degrees C. Unlike an
