@@ -7,6 +7,9 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use core::ptr;
+use core::sync::atomic::{AtomicPtr, Ordering};
+
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -26,10 +29,19 @@ use freefall_800_fw::{
     shared_flash, thermocouple, ui_state,
 };
 
+// Holds a reference to the fan controller so the panic handler can steal it.
+static FAN_CTRL: AtomicPtr<fan::FanController<'static>> = AtomicPtr::new(ptr::null_mut());
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
+    // Force fan off by stealing the stored reference
+    if let Some(fan_ctrl) = unsafe { FAN_CTRL.swap(ptr::null_mut(), Ordering::AcqRel).as_mut() } {
+        fan_ctrl.force_stop();
+    }
+
     error!("Panic: {:?}", info);
-    loop {}
+
+    esp_hal::system::software_reset()
 }
 
 extern crate alloc;
@@ -93,8 +105,13 @@ async fn main(spawner: Spawner) -> ! {
     // Configure door switch input
     let lid_sw = lid_switch::LidSwitch::new(peripherals.GPIO25.into());
 
-    // Configure fan controller
-    let fan_ctrl = fan::FanController::new(peripherals.MCPWM0, peripherals.GPIO17.into());
+    // Configure fan controller, and publish it to the panic handler
+    static FAN_CTRL_CELL: StaticCell<fan::FanController<'static>> = StaticCell::new();
+    let fan_ctrl = FAN_CTRL_CELL.init(fan::FanController::new(
+        peripherals.MCPWM0,
+        peripherals.GPIO17.into(),
+    ));
+    FAN_CTRL.store(fan_ctrl, Ordering::Release);
 
     // Configure encoder knob
     let encoder = encoder::Encoder::new(

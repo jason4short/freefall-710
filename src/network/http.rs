@@ -173,8 +173,13 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/reboot",
             post::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_reboot_post)
                 .options(handle_options),
-        )
-        .with_state(&conn_state);
+        );
+    #[cfg(dev_api)]
+    let app = app.route(
+        "/api/panic",
+        get::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_panic_get),
+    );
+    let app = app.with_state(&conn_state);
 
     // Connection buffers are heap allocated. This should be okay because they are a fixed size and
     // number of instances that are allocated when the network stack starts. So if this over-subscribes
