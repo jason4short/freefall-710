@@ -384,6 +384,12 @@
             "CH0_I"
         ]
     },
+    "CH0_DASH": {
+        "segments": [
+            "CH0_G1",
+            "CH0_G2"
+        ]
+    },
     "CH1_0": {
         "segments": [
             "CH1_A1",
@@ -767,6 +773,12 @@
             "CH1_B",
             "CH1_G2",
             "CH1_I"
+        ]
+    },
+    "CH1_DASH": {
+        "segments": [
+            "CH1_G1",
+            "CH1_G2"
         ]
     },
     "CH2_0": {
@@ -1154,6 +1166,12 @@
             "CH2_I"
         ]
     },
+    "CH2_DASH": {
+        "segments": [
+            "CH2_G1",
+            "CH2_G2"
+        ]
+    },
     "CH3_0": {
         "segments": [
             "CH3_A1",
@@ -1537,6 +1555,12 @@
             "CH3_B",
             "CH3_G2",
             "CH3_I"
+        ]
+    },
+    "CH3_DASH": {
+        "segments": [
+            "CH3_G1",
+            "CH3_G2"
         ]
     },
     "COL": {

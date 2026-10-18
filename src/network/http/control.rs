@@ -13,6 +13,7 @@ use log::info;
 
 use crate::device_config::FixedStr;
 use crate::device_state::{self, DeviceState};
+use crate::thermistor::SET_TEMP_RANGE_C;
 
 use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
 
@@ -124,8 +125,11 @@ pub(crate) async fn handle_control_post(
         .any(|name| matches!(name, OptionalField::Value(name) if name.len() > 128));
 
         if too_long {
-            return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Name too long")
-                .with_headers(CORS_ORIGIN);
+            return picoserve::response::Response::new(
+                StatusCode::BAD_REQUEST,
+                "Probe Name too long",
+            )
+            .with_headers(CORS_ORIGIN);
         }
     }
 
@@ -136,6 +140,27 @@ pub(crate) async fn handle_control_post(
     {
         return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Timer too long")
             .with_headers(CORS_ORIGIN);
+    }
+
+    // Reject setpoints outside SET_TEMP_RANGE_C. Like the checks above, this
+    // comes before any update is sent, so a refused request changes nothing.
+    let probe_set_temps = control.probe_set_temp_c.as_ref().map(|probe| {
+        [
+            &probe.probe_0,
+            &probe.probe_1,
+            &probe.probe_2,
+            &probe.probe_3,
+        ]
+    });
+    let out_of_range = core::iter::once(&control.set_temp_c)
+        .chain(probe_set_temps.into_iter().flatten())
+        .any(|temp| matches!(temp, OptionalField::Value(temp) if !SET_TEMP_RANGE_C.contains(temp)));
+    if out_of_range {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Set temperature out of range, must be between 0C and 800F",
+        )
+        .with_headers(CORS_ORIGIN);
     }
 
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
