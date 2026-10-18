@@ -15,7 +15,7 @@ use crate::{
     thermocouple, ui_state,
 };
 
-pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
+pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
 
 // Combine the readings from selected temperature sensors to compute current
 // temperature. Returns `None` only when none of the enabled sources have a valid reading.
