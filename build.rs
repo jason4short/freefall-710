@@ -36,11 +36,18 @@ fn main() {
         println!("cargo:rustc-cfg=dev_api");
     }
 
-    println!("cargo:rerun-if-changed=src/html");
+    let fw_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join(file!())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let fw_path = |path: &str| fw_dir.join(path).display().to_string();
+
+    println!("cargo:rerun-if-changed={}", fw_path("src/html"));
 
     // Inline favicon as a data URI and timechart.js as a <script> body.
     // The {{HW_MODEL_NAME}} value is used in several places and is replaced by the model name
-    let html_dir = PathBuf::from("src/html");
+    let html_dir = fw_dir.join("src/html");
     let index_html = std::fs::read_to_string(html_dir.join("index.html"))
         .unwrap()
         .replace("{{HW_MODEL_NAME}}", hw_model_name);
@@ -49,10 +56,10 @@ fn main() {
     std::fs::write(out_dir.join("index.min.html.gz"), bundled).unwrap();
 
     // Set environment variables for repo build state.
-    println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=.git/HEAD");
-    println!("cargo:rerun-if-changed=.git/index");
+    println!("cargo:rerun-if-changed={}", fw_path("src"));
+    println!("cargo:rerun-if-changed={}", fw_path("Cargo.toml"));
+    println!("cargo:rerun-if-changed={}", fw_path(".git/HEAD"));
+    println!("cargo:rerun-if-changed={}", fw_path(".git/index"));
 
     let git = |args: &[&str]| {
         Command::new("git")
@@ -98,7 +105,10 @@ fn main() {
     println!("cargo:rustc-env=BUILD_TIME={build_time}");
 
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
-    println!("cargo:rustc-link-arg=-Tlinkall.x");
+    // Only for the device: host builds (the tests run from sim/) link like any other program.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
+        println!("cargo:rustc-link-arg=-Tlinkall.x");
+    }
 }
 
 fn linker_be_nice() {

@@ -1,0 +1,9 @@
+[package]
+name    = "esp-radio"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+embassy-net-driver.workspace = true
+embassy-time.workspace = true
+esp-hal.workspace = true
