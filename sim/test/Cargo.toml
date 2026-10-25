@@ -1,0 +1,10 @@
+# Rust test infrastructure for the firmware's tests: the #[freefall_test::test]
+# attribute and the per-process isolation behind it. It knows nothing about the
+# simulation kernel, the testbench or the firmware.
+[package]
+name    = "freefall_test"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+freefall_test_macros = { path = "macros" }

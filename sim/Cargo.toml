@@ -6,6 +6,7 @@
 #   - hal/*:             Mocks for esp-rs abstraction APIs
 #   - kernel:            Simulation kernel the firmware and testbench run on
 #   - tb:                Testbench: hardware models of controller and grill
+#   - test, test/macros: Rust test infrastructure
 [package]
 name    = "freefall_800_fw"
 edition.workspace = true
@@ -59,8 +60,15 @@ nb.workspace = true
 edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
 
+[dev-dependencies]
+freefall_sim_kernel = { path = "kernel" }
+freefall_test       = { path = "test" }
+# Holds a board model per controller; the tests pick the one matching
+# FREEFALL_MODEL (see ../src/tests/mod.rs).
+freefall_tb         = { path = "tb" }
+
 [workspace]
-members         = ["hal/*", "kernel", "tb"]
+members         = ["hal/*", "kernel", "tb", "test", "test/macros"]
 default-members = ["."]
 resolver        = "3"
 
