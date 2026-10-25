@@ -276,3 +276,80 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use freefall_sim_kernel::{Config, Duration, Sim};
+
+    use super::*;
+    use crate::tests::{PARTITION_CSV_PATH, tb};
+
+    /// A frame as the front-panel ADC sends it: header, seven big-endian
+    /// channels, checksum.
+    fn frame(channels: [u16; 7]) -> [u8; 16] {
+        let mut frame = [0u8; 16];
+        frame[0] = 0xe1;
+        for (i, value) in channels.iter().enumerate() {
+            frame[2 * i + 1..2 * i + 3].copy_from_slice(&value.to_be_bytes());
+        }
+        frame[15] = frame[..15].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+        frame
+    }
+
+    /// Unit test: a plain function, called directly. Nothing is simulated.
+    #[freefall_test::test]
+    fn frames_are_decoded_and_corrupt_ones_rejected() {
+        let good = frame([4095, 1000, 0xff0, 2000, 4095, 2048, 0]);
+        let data = parse_adc_data(&good).unwrap();
+        assert_eq!(data.button_state, ButtonState::None);
+        assert_eq!(data.probe_temp, [Some(1000), None, Some(2000), None]);
+        assert_eq!(data.board_temp, 2048);
+
+        let mut bad_checksum = good;
+        bad_checksum[15] ^= 0x01;
+        assert!(parse_adc_data(&bad_checksum).is_none());
+    }
+
+    /// Stand alone ADC task test
+    /// Check probes and button presses are correctly published.
+    #[freefall_test::test]
+    fn task_reports_probes_and_buttons() {
+        let mut sim = Sim::new(Config::default());
+        let mut board = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+        sim.register_firmware(|spawner| async move {
+            spawner.spawn(adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+        });
+
+        board.set_probe_c(0, Some(60.0));
+        board.set_probe_c(2, Some(95.0));
+        sim.run_for(Duration::from_secs(2));
+
+        let probes = PROBE_TEMPS
+            .try_take()
+            .expect("no probe temperatures published");
+        assert!((probes[0].unwrap() - 60.0).abs() < 0.2, "{probes:?}");
+        assert!((probes[2].unwrap() - 95.0).abs() < 0.2, "{probes:?}");
+        assert_eq!((probes[1], probes[3]), (None, None));
+        assert!(
+            BUTTON_CHANNEL.try_receive().is_err(),
+            "button event with no button held"
+        );
+
+        board.set_button(tb::Button::Enter);
+        sim.run_for(Duration::from_millis(300));
+        board.set_button(tb::Button::None);
+        sim.run_for(Duration::from_millis(300));
+
+        let down = BUTTON_CHANNEL.try_receive().expect("no button down event");
+        assert_eq!(
+            (down.button, down.event_type),
+            (Button::Enter, ButtonEventType::Down)
+        );
+        let up = BUTTON_CHANNEL.try_receive().expect("no button up event");
+        assert_eq!(
+            (up.button, up.event_type),
+            (Button::Enter, ButtonEventType::Up)
+        );
+    }
+}

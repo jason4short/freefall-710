@@ -4,6 +4,12 @@ runner = "espflash flash --erase-parts otadata --monitor --chip esp32"
 [env]
 ESP_LOG="info"
 
+[alias]
+# Runs the host tests (sim/README.md) from the repository root. Cargo reads
+# its configuration from the current directory, not the manifest's, so the
+# simulation's host retargeting has to be passed explicitly.
+sim-test = "test --manifest-path sim/Cargo.toml --config sim/.cargo/config.toml"
+
 [build]
 rustflags = [
   "-C", "link-arg=-nostartfiles",
