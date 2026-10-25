@@ -1,0 +1,15 @@
+# The testbench: models of the hardware around the firmware, one module per
+# controller board, plus the component models they share (ESP32, flash). Built on the simulation
+# kernel (../kernel) and the peripheral stand-ins (../hal).
+[package]
+name    = "freefall_tb"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+freefall_sim_kernel = { path = "../kernel" }
+esp-hal.workspace = true
+esp-storage.workspace = true
+
+embassy-time.workspace = true
+md-5 = "0.10"

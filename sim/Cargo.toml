@@ -5,6 +5,7 @@
 #   - freefall_800_fw:   Firmware source, compiled as a library to link into the simulation
 #   - hal/*:             Mocks for esp-rs abstraction APIs
 #   - kernel:            Simulation kernel the firmware and testbench run on
+#   - tb:                Testbench: hardware models of controller and grill
 [package]
 name    = "freefall_800_fw"
 edition.workspace = true
@@ -59,7 +60,7 @@ edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
 
 [workspace]
-members         = ["hal/*", "kernel"]
+members         = ["hal/*", "kernel", "tb"]
 default-members = ["."]
 resolver        = "3"
 

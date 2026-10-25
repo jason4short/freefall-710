@@ -1,0 +1,11 @@
+//! Testbench for the FreeFall firmware
+//!
+//! Each controller board has a module of its own; the firmware's tests pick
+//! the one matching the model the firmware is built for. Shared component
+//! models are defined in their own modules.
+
+pub mod adc;
+pub mod esp32;
+pub mod flash;
+pub mod gravity_800;
+pub mod thermocouple_adc;
