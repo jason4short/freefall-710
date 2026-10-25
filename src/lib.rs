@@ -1,4 +1,4 @@
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![recursion_limit = "256"]
 extern crate alloc;
 
@@ -18,4 +18,10 @@ pub mod network;
 pub mod nvs;
 pub mod ota;
 pub mod shared_flash;
+pub mod startup;
 pub mod ui_state;
+
+pub use startup::{on_panic, run};
+
+#[cfg(test)]
+mod tests;
