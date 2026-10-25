@@ -1,9 +1,10 @@
-# Host testbench for the FreeFall firmware.
+# Host simulation infrastructure for FreeFall firmware.
 #
 # Components:
-# - freefall_800_sim:  Simulation workspace
-#   - freefall_800_fw: Firmware source, compiled as a library to link into simulator
-#   - hal/*:           Mocks for esp-rs abstraction APIs
+# - freefall_800_sim:    Simulation workspace
+#   - freefall_800_fw:   Firmware source, compiled as a library to link into the simulation
+#   - hal/*:             Mocks for esp-rs abstraction APIs
+#   - kernel:            Simulation kernel the firmware and testbench run on
 [package]
 name    = "freefall_800_fw"
 edition.workspace = true
@@ -58,7 +59,7 @@ edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
 
 [workspace]
-members         = ["hal/*"]
+members         = ["hal/*", "kernel"]
 default-members = ["."]
 resolver        = "3"
 
