@@ -5,7 +5,10 @@
 //! models are defined in their own modules.
 
 pub mod adc;
+pub mod encoder;
 pub mod esp32;
 pub mod flash;
 pub mod gravity_800;
+pub mod ht1621;
+pub mod pwm;
 pub mod thermocouple_adc;
