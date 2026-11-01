@@ -26,6 +26,7 @@ pub(crate) static PARTITION_CSV_PATH: &str =
 /// Test Definition Modules
 mod boot;
 mod device_config;
+mod network;
 
 /// Sets up a simulation of the firmware on the testbench it was built for
 pub(crate) fn setup_sim(config: Config, dev_config: Option<&DeviceConfig>) -> (Sim, tb::TestBench) {

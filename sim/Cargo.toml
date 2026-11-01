@@ -66,6 +66,7 @@ freefall_test       = { path = "test" }
 # Holds a board model per controller; the tests pick the one matching
 # FREEFALL_MODEL (see ../src/tests/mod.rs).
 freefall_tb         = { path = "tb" }
+serde_json          = "1"
 
 [workspace]
 members         = ["hal/*", "kernel", "tb", "test", "test/macros"]

@@ -33,17 +33,23 @@ pub(crate) struct Link {
     pub to_firmware: VecDeque<Vec<u8>>,
     pub from_firmware: VecDeque<Vec<u8>>,
     pub driver_waker: Option<Waker>,
-    pub testbench_waker: Option<Waker>,
+    pub testbench_wakers: Vec<Waker>,
 }
 
 impl Link {
+    fn wait(&mut self, waker: &Waker) {
+        if !self.testbench_wakers.iter().any(|w| w.will_wake(waker)) {
+            self.testbench_wakers.push(waker.clone());
+        }
+    }
+
     const fn new() -> Self {
         Self {
             up: false,
             to_firmware: VecDeque::new(),
             from_firmware: VecDeque::new(),
             driver_waker: None,
-            testbench_waker: None,
+            testbench_wakers: Vec::new(),
         }
     }
 }
@@ -80,10 +86,9 @@ impl Radio {
         link.up = up;
         link.to_firmware.clear();
         link.from_firmware.clear();
-        let wakers = [link.driver_waker.take(), link.testbench_waker.take()];
+        let wakers = link.driver_waker.take().into_iter();
         for waker in wakers
-            .into_iter()
-            .flatten()
+            .chain(link.testbench_wakers.drain(..))
             .chain(self.controller_wakers.drain(..))
         {
             waker.wake();
@@ -96,7 +101,7 @@ impl Radio {
             return;
         }
         link.from_firmware.push_back(frame);
-        if let Some(waker) = link.testbench_waker.take() {
+        for waker in link.testbench_wakers.drain(..) {
             waker.wake();
         }
     }
@@ -184,7 +189,7 @@ pub fn poll_recv(iface: Iface, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
     match link.from_firmware.pop_front() {
         Some(frame) => Poll::Ready(frame),
         None => {
-            link.testbench_waker = Some(cx.waker().clone());
+            link.wait(cx.waker());
             Poll::Pending
         }
     }
@@ -195,6 +200,6 @@ pub fn poll_recv(iface: Iface, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
 pub fn poll_link_up(iface: Iface, cx: &mut Context<'_>) -> bool {
     let mut radio = RADIO.lock().unwrap();
     let link = radio.link_mut(iface);
-    link.testbench_waker = Some(cx.waker().clone());
+    link.wait(cx.waker());
     link.up
 }
