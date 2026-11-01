@@ -42,6 +42,11 @@ impl Flash {
         esp_storage::sim::load_image(image);
     }
 
+    /// A copy of the whole contents.
+    pub fn image(&self) -> Vec<u8> {
+        esp_storage::sim::with_image(|image| image.to_vec())
+    }
+
     /// Writes `data` at `offset` into the flash model
     pub fn write(&self, offset: usize, data: &[u8]) {
         esp_storage::sim::with_image(|image| image[offset..][..data.len()].copy_from_slice(data));

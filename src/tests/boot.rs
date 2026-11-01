@@ -2,16 +2,8 @@ use freefall_sim_kernel::{Config, Duration};
 
 use freefall_sim_kernel::Sim;
 
-use super::setup_sim;
+use super::{DeviceConfig, press_btn, setup_sim};
 use super::{degrees_c_to_f, degrees_f_to_c, tb::Button, tb::Character, tb::TestBench};
-
-/// Taps `button`: held well short of the 3 s hold time, then released.
-fn press(sim: &mut Sim, tb: &mut TestBench, button: Button) {
-    tb.set_button(button);
-    sim.run_for(Duration::from_millis(300));
-    tb.set_button(Button::None);
-    sim.run_for(Duration::from_millis(500));
-}
 
 /// Samples the buzzer every 100 ms for `duration`: how many samples found it
 /// sounding, and how many found it silent.
@@ -59,7 +51,7 @@ fn assert_shows_temp(characters: [Character; 4], temp: f32) {
 
 #[freefall_test::test]
 fn boots_and_keeps_running() {
-    let (mut sim, _tb) = setup_sim(Config::default());
+    let (mut sim, _tb) = setup_sim(Config::default(), None);
     sim.run_for(Duration::from_secs(5));
 
     let log = esp_println::sim::lines().join("\n");
@@ -71,7 +63,7 @@ fn boots_and_keeps_running() {
 
 #[freefall_test::test]
 fn power_on_show_temps() {
-    let (mut sim, mut tb) = setup_sim(Config::default());
+    let (mut sim, mut tb) = setup_sim(Config::default(), Some(&DeviceConfig::default()));
     sim.run_for(Duration::from_secs(1));
 
     // Set non-default temperatures
@@ -129,20 +121,20 @@ fn power_on_show_temps() {
 
 #[freefall_test::test]
 fn probe_alarm_sounds_buzzer() {
-    let (mut sim, mut tb) = setup_sim(Config::default());
+    let (mut sim, mut tb) = setup_sim(Config::default(), Some(&DeviceConfig::default()));
     tb.set_probe_c(0, Some(degrees_f_to_c(140.0)));
     sim.run_for(Duration::from_secs(1));
-    press(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Enter);
 
     // Set probe 0's target to 145 F: the editor starts at its current
     // reading, and each slow detent adds a degree.
-    press(&mut sim, &mut tb, Button::Probe);
+    press_btn(&mut sim, &mut tb, Button::Probe);
     tb.turn_knob(5, Duration::from_millis(500));
     sim.run_for(Duration::from_secs(3));
     let disp_state = tb.display_state();
     assert_eq!(disp_state.characters, float_to_disp_char(145.0));
     assert!(disp_state.indicators.probe[0]);
-    press(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Enter);
 
     // Below the target, no alarm
     assert_eq!(
@@ -160,7 +152,7 @@ fn probe_alarm_sounds_buzzer() {
     );
 
     // Enter acknowledges the alarm, and the beeping stops
-    press(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Enter);
     sim.run_for(Duration::from_secs(1));
     assert_eq!(
         sample_buzzer(&mut sim, &tb, Duration::from_secs(2)),
@@ -170,18 +162,18 @@ fn probe_alarm_sounds_buzzer() {
 
 #[freefall_test::test]
 fn fan_follows_set_temp_and_lid() {
-    let (mut sim, mut tb) = setup_sim(Config::default());
+    let (mut sim, mut tb) = setup_sim(Config::default(), Some(&DeviceConfig::default()));
     sim.run_for(Duration::from_secs(1));
 
     // Powered on with no set temperature, the fan stays off
-    press(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Enter);
     sim.run_for(Duration::from_secs(3));
     assert_eq!(tb.fan_duty(), 0.0, "fan ran with no set temperature");
 
     // Set the grill to its default starting target, 250 F
-    press(&mut sim, &mut tb, Button::Temp);
+    press_btn(&mut sim, &mut tb, Button::Temp);
     assert_eq!(tb.display_state().characters, float_to_disp_char(250.0));
-    press(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Enter);
 
     // Far below the target, the fan runs flat out
     sim.run_for(Duration::from_secs(3));
