@@ -20,8 +20,9 @@
 //! each `run_*` call.
 //!
 //! Finally, if a `busy_poll_time` delay has been inserted more than
-//! `busy_poll_limit` times without all tasks blocking, the simulator panics.
-//! This will fail a test if tasks have infinite zero time wake loops.
+//! `busy_poll_limit` times without all tasks blocking, the run stops with a
+//! [`BusyLoop`]: `run_for` and `run_until` panic with it, failing a test whose
+//! tasks have infinite zero time wake loops.
 
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -156,7 +157,9 @@ impl Sim {
             !self.reset,
             "the firmware has reset; this instance cannot run any further"
         );
-        let reached = self.run(timeout, &mut condition);
+        let reached = self
+            .run(timeout, &mut condition)
+            .unwrap_or_else(|busy_loop| panic!("{busy_loop}"));
         assert!(
             !self.reset,
             "the firmware reset itself at t={}ms",
@@ -165,20 +168,35 @@ impl Sim {
         reached
     }
 
+    /// Like [`run_for`](Self::run_for), for a firmware that is allowed to
+    /// reset the chip, as it does after a panic or a firmware update. Stops
+    /// at the reset, if there is one, and returns whether there was. A busy
+    /// loop is returned rather than panicking.
+    pub fn run_for_or_reset(&mut self, duration: Duration) -> Result<bool, BusyLoop> {
+        if !self.reset {
+            self.run(duration, &mut || false)?;
+        }
+        Ok(self.reset)
+    }
+
     /// Main simulation loop
     /// Polls on the embassy executor if there are busy tasks. Otherwise
     /// advances time until there are tasks ready to run.
     /// Once the `timeout` or `condition` are satisfied the function returns.
     /// The simulation can be restarted after `run` returns for further
     /// execution.
-    fn run(&mut self, timeout: Duration, condition: &mut dyn FnMut() -> bool) -> bool {
+    fn run(
+        &mut self,
+        timeout: Duration,
+        condition: &mut dyn FnMut() -> bool,
+    ) -> Result<bool, BusyLoop> {
         let limit = (self.now() + timeout).as_ticks();
         let mut polls_at_this_instant = 0u32;
         loop {
             if rtos::take_work_pending() {
                 self.poll();
                 if self.reset {
-                    return false;
+                    return Ok(false);
                 }
                 polls_at_this_instant += 1;
                 if polls_at_this_instant <= self.free_polls_per_instant || !rtos::work_pending() {
@@ -186,19 +204,15 @@ impl Sim {
                 }
                 // Still busy: this pass took CPU time.
                 self.busy_streak += 1;
-                assert!(
-                    self.busy_streak <= self.busy_poll_limit,
-                    "the firmware is busy-looping: at t={}ms it has gone {} executor passes without \
-                     every task waiting (see Config::busy_poll_limit)",
-                    self.now().as_millis(),
-                    self.busy_streak
-                );
+                if self.busy_streak > self.busy_poll_limit {
+                    return Err(BusyLoop { at: self.now(), passes: self.busy_streak });
+                }
                 if condition() {
-                    return true;
+                    return Ok(true);
                 }
                 let now = rtos::now();
                 if now >= limit {
-                    return false;
+                    return Ok(false);
                 }
                 let step = (now + self.busy_poll_time.as_ticks()).min(limit);
                 rtos::advance(rtos::next_deadline().map_or(step, |deadline| deadline.min(step)));
@@ -207,13 +221,13 @@ impl Sim {
             // Everything is waiting.
             self.busy_streak = 0;
             if condition() {
-                return true;
+                return Ok(true);
             }
             match rtos::next_deadline() {
                 Some(deadline) if deadline <= limit => rtos::advance(deadline),
                 _ => {
                     rtos::advance(limit);
-                    return false;
+                    return Ok(false);
                 }
             }
             polls_at_this_instant = 0;
@@ -231,5 +245,28 @@ impl Sim {
                 resume_unwind(payload);
             }
         }
+    }
+}
+
+/// The firmware's tasks kept each other running for more than
+/// `Config::busy_poll_limit` busy executor passes without all of them
+/// waiting: on the device that firmware would never let the CPU sleep.
+#[derive(Debug, Clone, Copy)]
+pub struct BusyLoop {
+    /// Simulated time the limit was passed at.
+    pub at: Instant,
+    /// Busy passes without all tasks waiting.
+    pub passes: u64,
+}
+
+impl core::fmt::Display for BusyLoop {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the firmware is busy-looping: at t={}ms it has gone {} executor passes without \
+             every task waiting (see Config::busy_poll_limit)",
+            self.at.as_millis(),
+            self.passes
+        )
     }
 }

@@ -138,8 +138,8 @@ fn joined(ssid: &str) -> bool {
 /// name and password, and gets an address from the firmware's DHCP server.
 /// There can only be one per process.
 pub struct WifiClient {
-    ssid: String,
-    password: String,
+    /// The network name and password it looks for, shared with its link.
+    network: Arc<Mutex<(String, String)>>,
     host: Host,
 }
 
@@ -152,29 +152,40 @@ impl WifiClient {
             !CREATED.swap(true, Ordering::SeqCst),
             "only one WifiClient can exist per process"
         );
-        let (wanted_ssid, wanted_password) = (ssid.to_string(), password.to_string());
+        let network = Arc::new(Mutex::new((ssid.to_string(), password.to_string())));
+        let wanted = network.clone();
         let host = Host::new(
             sim,
             Iface::AccessPoint,
             [0x02, 0x00, 0x00, 0xC1, 0x1E, 0x01],
-            move || associated(&wanted_ssid, &wanted_password),
+            move || {
+                let (ssid, password) = &*wanted.lock().unwrap();
+                associated(ssid, password)
+            },
             embassy_net::Config::dhcpv4(Default::default()),
             0x5EED,
         );
-        Self { ssid: ssid.into(), password: password.into(), host }
+        Self { network, host }
     }
 
-    pub fn ssid(&self) -> &str {
-        &self.ssid
+    pub fn ssid(&self) -> String {
+        self.network.lock().unwrap().0.clone()
     }
 
-    pub fn password(&self) -> &str {
-        &self.password
+    pub fn password(&self) -> String {
+        self.network.lock().unwrap().1.clone()
+    }
+
+    /// Looks for the access point `ssid` with `password` from now on, as a
+    /// user would after the firmware's network settings change.
+    pub fn set_network(&mut self, ssid: &str, password: &str) {
+        *self.network.lock().unwrap() = (ssid.into(), password.into());
     }
 
     /// Whether the client is associated with the firmware's access point.
     pub fn associated(&self) -> bool {
-        associated(&self.ssid, &self.password)
+        let (ssid, password) = &*self.network.lock().unwrap();
+        associated(ssid, password)
     }
 
     /// The client's address, once the firmware's DHCP server has given it

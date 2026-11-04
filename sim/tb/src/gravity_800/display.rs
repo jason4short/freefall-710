@@ -8,7 +8,7 @@ mod lcd_segments {
     include!("../../../../src/lcd/lcd_segments.rs");
 }
 
-use lcd_segments::{CHARACTER_TABLE, Character as Row};
+use lcd_segments::{CHARACTER_TABLE, Character as Row, SEGMENT_TABLE};
 
 /// The firmware writes a segment vector at bytes 17 to 26 of an HT1621
 /// write frame that starts at RAM address 0 (see `update_display` in
@@ -86,6 +86,7 @@ pub struct DisplayState {
     /// The four characters, left to right.
     pub characters: [Character; 4],
     pub indicators: Indicators,
+    pub segments: [u8; 10],
 }
 
 impl DisplayState {
@@ -141,6 +142,7 @@ impl DisplayState {
                 temp: indicator(Row::TEMP),
                 probe: [Row::MP1, Row::MP2, Row::MP3, Row::MP4].map(indicator),
             },
+            segments: vector,
         }
     }
 
@@ -152,6 +154,15 @@ impl DisplayState {
         } else {
             Self::from_ram(&[0; RAM_SIZE])
         }
+    }
+
+    /// The names of the segments lit
+    pub fn lit_segments(&self) -> Vec<&'static str> {
+        SEGMENT_TABLE
+            .iter()
+            .filter(|(_, byte, bit)| self.segments[*byte] >> bit & 1 == 1)
+            .map(|(name, ..)| *name)
+            .collect()
     }
 
     /// The characters as text, left to right: a blank position as a space,

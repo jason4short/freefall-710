@@ -5,10 +5,14 @@ runner = "espflash flash --erase-parts otadata --monitor --chip esp32"
 ESP_LOG="info"
 
 [alias]
-# Runs the host tests (sim/README.md) from the repository root. Cargo reads
-# its configuration from the current directory, not the manifest's, so the
-# simulation's host retargeting has to be passed explicitly.
+# Runs the host tests from the repository root.
+# This is equivalent to running cargo test from the the sim/ directory. Sim
+# tests need to be built from the sim to run on the host architecture, this
+# alias just makes it easier to run tests.
 sim-test = "test --manifest-path sim/Cargo.toml --config sim/.cargo/config.toml"
+
+# Shortcut to run the interactive simulator from the repository root.
+sim = "run -p freefall_interactive --manifest-path sim/interactive/Cargo.toml --config sim/.cargo/config.toml"
 
 [build]
 rustflags = [

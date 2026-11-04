@@ -1,4 +1,4 @@
 mod kernel;
 
 pub use embassy_time::{Duration, Instant};
-pub use kernel::{Config, Sim};
+pub use kernel::{BusyLoop, Config, Sim};

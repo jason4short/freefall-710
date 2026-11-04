@@ -50,7 +50,7 @@ impl QuadratureEncoder {
 
     /// Queues a turn of `detents` clicks, positive or negative, one every
     /// `interval` (or every four edge times, if that is longer). It plays
-    /// out after any turns already queued.
+    /// out after any turns already queued
     pub fn turn(&mut self, detents: i32, interval: Duration) {
         self.turns.push_back((detents, interval));
         if let Some(waker) = self.waker.take() {
@@ -95,8 +95,14 @@ async fn drive(encoder: Arc<Mutex<QuadratureEncoder>>) {
         } else {
             (pin_a, pin_b)
         };
+        // The interval spaces a turn's detents; the turn is over after its
+        // last one, so the next turn can follow straight away.
+        let mut previous_start: Option<Instant> = None;
         for _ in 0..detents.unsigned_abs() {
-            let detent_start = Instant::now();
+            if let Some(previous_start) = previous_start {
+                Timer::at(previous_start + interval.max(edge_time * 4)).await;
+            }
+            previous_start = Some(Instant::now());
             for (pin, level) in [
                 (first, false),
                 (second, false),
@@ -106,7 +112,6 @@ async fn drive(encoder: Arc<Mutex<QuadratureEncoder>>) {
                 gpio::drive(pin, level);
                 Timer::after(edge_time).await;
             }
-            Timer::at(detent_start + interval.max(edge_time * 4)).await;
         }
     }
 }

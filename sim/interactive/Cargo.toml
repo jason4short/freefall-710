@@ -1,0 +1,22 @@
+# Interactive mode: runs the firmware in real time on the testbench, and
+# serves the controller's front panel, and the device's own web app, to a
+# browser
+[package]
+name    = "freefall_interactive"
+edition.workspace = true
+version.workspace = true
+build   = "build.rs"
+
+[dependencies]
+freefall_800_fw     = { path = ".." }
+freefall_sim_kernel = { path = "../kernel" }
+freefall_tb         = { path = "../tb" }
+esp-println.workspace = true
+esp-radio.workspace = true
+
+embassy-time.workspace = true
+clap       = { version = "4", features = ["derive"] }
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+ctrlc      = "3"
+tiny_http  = "0.12"
