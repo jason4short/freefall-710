@@ -74,6 +74,27 @@ build:
       - target/xtensa-esp32-none-elf/release/freefall_fw_${FREEFALL_MODEL}.ota.bin
     expire_in: 1 week
 
+# Host simulation tests. Same stage as build, so they run alongside the
+# firmware compiles rather than after them.
+sim-test:
+  stage: build
+  extends: .models
+  cache:
+    # The sim is its own workspace with its own lock file and target dir, so
+    # it gets a cache of its own rather than fighting the firmware builds
+    # over target/.
+    key:
+      prefix: sim
+      files:
+        - sim/Cargo.lock
+    paths:
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+      - .cargo-home/git/db/
+      - sim/target/
+  script:
+    - cargo sim-test
+
 publish:
   stage: publish
   # Disable cache for publish job. It's purpose is to speed up compiles, and the publish
