@@ -3,6 +3,9 @@
 //! data line low when a result is ready. The master then clocks out 27 bits,
 //! the first 24 of which are the signed result. Anything else on the bus is
 //! configuration which this model accepts but ignores.
+//!
+//! What the converter measures is up to the board: it samples an input
+//! function at each conversion.
 
 use std::sync::{Arc, Mutex};
 
@@ -25,46 +28,32 @@ pub struct ThermocoupleAdc {
     pub conversion_period: Duration,
     /// SPI bus the converter was attached to.
     bus: Bus,
-    /// Code the next conversion produces
-    code: i32,
-    /// Sampled result of the latest conversion, modeled by sampling `code`
-    /// every conversion period.
+    /// Result of the latest conversion.
     sampled_code: i32,
 }
 
+/// What the converter measures: the code a conversion produces, called at
+/// each conversion. Codes outside 24 bits saturate.
+pub type Input = Box<dyn FnMut() -> i32>;
+
 impl ThermocoupleAdc {
-    pub fn new(sim: &mut Sim, bus: Bus, data_ready_pin: u8) -> Arc<Mutex<Self>> {
+    pub fn new(sim: &mut Sim, bus: Bus, data_ready_pin: u8, input: Input) -> Arc<Mutex<Self>> {
         let adc = Arc::new(Mutex::new(Self {
             data_ready_pin,
             conversion_period: Duration::from_millis(100),
-            code: 0,
             bus,
             sampled_code: 0,
         }));
         // No result ready yet.
         gpio::drive(data_ready_pin, true);
         spi::attach(bus, Box::new(Device(adc.clone())));
-        sim.register_task(convert(adc.clone()));
+        sim.register_task(convert(adc.clone(), input));
         adc
     }
 
     /// SPI bus the converter was attached to.
     pub fn bus(&self) -> Bus {
         self.bus
-    }
-
-    /// Code the next conversion produces.
-    pub fn code(&self) -> i32 {
-        self.code
-    }
-
-    /// Sets the code conversions produce, from the next one on.
-    pub fn set_code(&mut self, code: i32) {
-        assert!(
-            (MIN_CODE..=MAX_CODE).contains(&code),
-            "{code} is not a 24-bit code"
-        );
-        self.code = code;
     }
 }
 
@@ -89,13 +78,14 @@ impl SpiDevice for Device {
 }
 
 /// Converts every conversion period and signals each result as ready.
-async fn convert(adc: Arc<Mutex<ThermocoupleAdc>>) {
+async fn convert(adc: Arc<Mutex<ThermocoupleAdc>>, mut input: Input) {
     let mut next_conversion = Instant::now() + adc.lock().unwrap().conversion_period;
     loop {
         Timer::at(next_conversion).await;
+        let code = input().clamp(MIN_CODE, MAX_CODE);
         let data_ready_pin = {
             let mut adc = adc.lock().unwrap();
-            adc.sampled_code = adc.code;
+            adc.sampled_code = code;
             next_conversion += adc.conversion_period;
             adc.data_ready_pin
         };

@@ -28,15 +28,32 @@ mod boot;
 mod device_config;
 mod network;
 
-/// Sets up a simulation of the firmware on the testbench it was built for
+/// Sets up a simulation of the firmware on the testbench it was built for.
 pub(crate) fn setup_sim(config: Config, dev_config: Option<&DeviceConfig>) -> (Sim, tb::TestBench) {
     let mut sim = Sim::new(config);
-    let tb = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
+    let mut tb = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
+    let default_config = DeviceConfig::default();
+    tb.set_thermocouple_correction(thermocouple_correction(
+        dev_config.unwrap_or(&default_config),
+    ));
     if let Some(dev_config) = dev_config {
         write_device_config(&tb.flash, dev_config);
     }
     sim.register_firmware(crate::run);
     (sim, tb)
+}
+
+/// The firmware's thermocouple calibration curve in `config`, as the
+/// testbench's correction curve.
+pub(crate) fn thermocouple_correction(config: &DeviceConfig) -> tb::CorrectionCurve {
+    tb::CorrectionCurve::new(
+        config
+            .thermocouple_cal
+            .cal_curve
+            .iter()
+            .map(|p| tb::CurvePoint { temp_c: p.temp_c, offset_c: p.offset_c })
+            .collect(),
+    )
 }
 
 /// Test helper methods

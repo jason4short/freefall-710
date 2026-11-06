@@ -3,7 +3,7 @@ use freefall_sim_kernel::{Config, Duration};
 use freefall_sim_kernel::Sim;
 
 use super::{DeviceConfig, press_btn, setup_sim};
-use super::{degrees_c_to_f, degrees_f_to_c, tb::Button, tb::Character, tb::TestBench};
+use super::{degrees_c_to_f, degrees_f_to_c, tb, tb::Button, tb::Character, tb::TestBench};
 
 /// Samples the buzzer every 100 ms for `duration`: how many samples found it
 /// sounding, and how many found it silent.
@@ -191,4 +191,55 @@ fn fan_follows_set_temp_and_lid() {
     tb.set_thermocouple_c(Some(degrees_f_to_c(400.0)));
     sim.run_for(Duration::from_secs(5));
     assert_eq!(tb.fan_duty(), 0.0, "fan ran above the set temperature");
+}
+
+#[freefall_test::test]
+fn fan_brings_fire_to_set_temp_and_holds_it() {
+    let (mut sim, mut tb) = setup_sim(Config::default(), Some(&DeviceConfig::default()));
+    let fire_config = tb::FireConfig::default();
+    let holding_duty = fire_config.holding_duty();
+    tb.set_fire_config(fire_config);
+    tb.set_thermocouple_source(tb::TempSource::FireModel);
+    // A probe left in the pit follows the fire too.
+    tb.set_probe_c(0, Some(25.0));
+    tb.set_probe_source(0, tb::TempSource::FireModel);
+    sim.run_for(Duration::from_secs(1));
+
+    // Power on and set the grill to its default starting target, 250 F
+    press_btn(&mut sim, &mut tb, Button::Enter);
+    press_btn(&mut sim, &mut tb, Button::Temp);
+    assert_eq!(tb.display_state().characters, float_to_disp_char(250.0));
+    press_btn(&mut sim, &mut tb, Button::Enter);
+    let set_c = degrees_f_to_c(250.0);
+
+    // The fire heats up to the target...
+    for minute in 1..=30 {
+        sim.run_for(Duration::from_secs(60));
+        println!(
+            "{minute:2} min: {:6.1} C, fan {:3.0}%",
+            tb.thermocouple_c().unwrap(),
+            tb.fan_duty() * 100.0
+        );
+    }
+    // ...and is held there, with the fan near the duty that holds the fire.
+    for _ in 0..60 {
+        sim.run_for(Duration::from_secs(5));
+        let temp_c = tb.thermocouple_c().unwrap();
+        assert!(
+            (temp_c - set_c).abs() < 2.0,
+            "fire at {temp_c} C, set to {set_c} C"
+        );
+    }
+    assert_eq!(tb.probe_c(0), tb.thermocouple_c());
+
+    // The fan cycles every couple of minutes, so average it over several.
+    let mut fan_duty = 0.0;
+    for _ in 0..600 {
+        sim.run_for(Duration::from_secs(1));
+        fan_duty += tb.fan_duty() / 600.0;
+    }
+    assert!(
+        (fan_duty - holding_duty).abs() < 0.03,
+        "fan averaged {fan_duty}, the fire holds at {holding_duty}"
+    );
 }

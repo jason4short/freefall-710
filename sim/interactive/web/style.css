@@ -40,6 +40,15 @@ button:hover { border-color: var(--muted); }
 button.held, button:active { background: var(--accent); color: #1b1d21; }
 input:disabled { opacity: .4; }
 .row { display: grid; grid-template-columns: 130px auto 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
+/* One grid for all the sensors, so their columns line up; the numbers shrink
+   to fit, and on a narrow screen "plugged in" is just its checkbox. */
+.temperatures {
+  display: grid; grid-template-columns: minmax(5em, max-content) max-content max-content minmax(3.5em, 1fr);
+  gap: 8px; align-items: center; margin-bottom: 8px;
+}
+.temperatures .row { display: contents; }
+.temperatures .temp { width: 100%; min-width: 0; }
+@media (max-width: 480px) { .temperatures .check-text { display: none; } }
 label.check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .led { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--raised); vertical-align: middle; margin-right: 6px; }
 .led.on { background: var(--accent); box-shadow: 0 0 8px var(--accent); }

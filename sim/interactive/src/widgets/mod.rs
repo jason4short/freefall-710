@@ -14,7 +14,7 @@ pub use knob::Knob;
 pub use outputs::{Output, OutputValue, Outputs};
 pub use segment_lcd::{SegmentLcd, SegmentLcdState};
 pub use switches::{Switch, Switches};
-pub use temperatures::{Sensor, Temperatures};
+pub use temperatures::{Sensor, SourceChoice, Temperatures};
 
 use serde_json::Value;
 

@@ -22,3 +22,4 @@ simple-dns = "0.11.3"
 
 embassy-time.workspace = true
 md-5 = "0.10"
+rand = { version = "0.9", default-features = false, features = ["small_rng"] }
