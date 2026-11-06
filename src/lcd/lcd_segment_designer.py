@@ -256,6 +256,16 @@ if __name__ == '__main__':
                             res = f"Error loading saved character '{key}'. Unknown segment '{failed_key}'."
                         exit(1)
                     f.write(f"    [{', '.join(f'0x{v:02X}' for v in display.get_value_list())}], // {key}\n")
+                f.write("];\n\n")
+                f.write("// Segment table: each segment's name, and the byte and bit of the segment vector that drives it\n")
+                f.write("#[allow(unused)]\n")
+                f.write(f"pub static SEGMENT_TABLE: [(&str, usize, u8); {len(display.segment_bit_vec_map)}] = [\n")
+                for name, bit_vec in display.segment_bit_vec_map.items():
+                    bits = [(byte, bit) for byte, value in enumerate(bit_vec) for bit in range(8) if value >> bit & 1]
+                    if len(bits) != 1:
+                        print(f"Segment '{name}' must drive exactly one bit")
+                        exit(1)
+                    f.write(f"    (\"{name}\", {bits[0][0]}, {bits[0][1]}),\n")
                 f.write("];\n")
         except Exception:
             print(f"Failed to generate character table for '{args.generate}'")

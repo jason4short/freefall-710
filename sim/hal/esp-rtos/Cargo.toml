@@ -1,0 +1,11 @@
+[package]
+name    = "esp-rtos"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+embassy-time-driver = "0.2"
+# The same timer queue the real esp-rtos puts behind its time driver. Which
+# queue this is (integrated or generic) is chosen by this crate's features,
+# set in the firmware's manifest and mirrored in ../../Cargo.toml.
+embassy-time-queue-utils = "0.3"

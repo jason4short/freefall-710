@@ -145,7 +145,7 @@ impl DeviceConfig {
         );
     }
 
-    fn load_config(nvs: &mut shared_flash::FlashNvs) -> (DeviceConfig, u8) {
+    pub fn load_config(nvs: &mut shared_flash::FlashNvs) -> (DeviceConfig, u8) {
         let [nvs_rev, _ver_major, _ver_minor, _ver_patch, ..] =
             read_u8_packed(nvs, KEY_IDENTITY, [0; 8]);
 
@@ -480,10 +480,10 @@ enum NvsFlagBit {
 }
 
 // Namespace we will use to hold our configuration parameters
-const NAMESPACE: &Key = &Key::from_str("freefall");
+pub const NAMESPACE: &Key = &Key::from_str("freefall");
 
 // Namespace used when migrating from factory firmware
-const MIGRATION_NAMESPACE: &Key = &Key::from_str("storage");
+pub const MIGRATION_NAMESPACE: &Key = &Key::from_str("storage");
 
 const KEY_IDENTITY: &Key = &Key::from_str("identity");
 

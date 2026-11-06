@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeFall Simulator</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">FreeFall simulator</h1>
+    <span class="meta">simulated time <span id="time">-</span></span>
+    <span class="meta">
+      speed
+      <select id="speed">
+        <option value="1">1×</option>
+        <option value="10">10×</option>
+        <option value="60">60×</option>
+        <option value="600">600×</option>
+      </select>
+    </span>
+    <span class="meta">web app: <a id="app-link" target="_blank" rel="noopener">open</a> <span id="app-state"></span></span>
+    <div id="halted" class="warn" hidden></div>
+  </header>
+
+  <!-- The front panel's widgets go into the areas named by data-area. -->
+  <section class="front">
+    <div data-area="display"></div>
+    <div class="controls" data-area="controls"></div>
+  </section>
+  <section>
+    <h2>Inputs</h2>
+    <div data-area="inputs"></div>
+    <div class="hint">Temperatures in °C, at the sensor.</div>
+  </section>
+  <section>
+    <h2>Outputs</h2>
+    <div data-area="outputs"></div>
+  </section>
+
+  <section class="wide">
+    <h2>WiFi</h2>
+    <div id="wifi-device"></div>
+    <table id="wifi-networks"></table>
+    <form id="wifi-add">
+      <input id="wifi-ssid" placeholder="network name" required>
+      <input id="wifi-password" placeholder="password" required minlength="8">
+      <button type="submit">Put in range</button>
+    </form>
+  </section>
+
+  <section class="wide">
+    <h2>Firmware log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script src="/app.js"></script>
+<script src="/widgets/segment_lcd.js"></script>
+<script src="/widgets/buttons.js"></script>
+<script src="/widgets/knob.js"></script>
+<script src="/widgets/switches.js"></script>
+<script src="/widgets/temperatures.js"></script>
+<script src="/widgets/outputs.js"></script>
+<script>start();</script>
+</body>
+</html>
