@@ -59,6 +59,8 @@ heapless.workspace = true
 nb.workspace = true
 edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
+embedded-graphics = "0.8.2"
+u8g2-fonts = "0.8.0"
 
 [dev-dependencies]
 freefall_sim_kernel = { path = "kernel" }

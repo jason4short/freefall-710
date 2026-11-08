@@ -8,9 +8,10 @@ fn main() {
 
     // Hardware model this image is built for, selected with the FREEFALL_MODEL environment variable.
     // Exposed to the crate as `cfg(model = "...")`, and `env!("MODEL")`, and env!("HW_MODEL_NAME").
-    const MODELS: [(&str, &str); 2] = [
+    const MODELS: [(&str, &str); 3] = [
         ("gravity_800", "FreeFall 800"),
         ("gravity_1150", "FreeFall 1150"),
+        ("gravity_xt", "FreeFall XT"),
     ];
     println!("cargo:rerun-if-env-changed=FREEFALL_MODEL");
     let model = env::var("FREEFALL_MODEL")

@@ -13,9 +13,13 @@ use crate::thermistor::degrees_c_to_unit;
 
 #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 mod gravity_800;
+#[cfg(model = "gravity_xt")]
+mod gravity_xt;
 
 #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 pub use gravity_800::{Display, display_task, ui_task};
+#[cfg(model = "gravity_xt")]
+pub use gravity_xt::{BusPins, Display, DisplayPins, display_task, ui_task};
 
 fn timer_increment(interval: Duration) -> HalDuration {
     match interval.as_millis() as u32 {

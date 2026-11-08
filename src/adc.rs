@@ -12,15 +12,28 @@ use heapless::Vec;
 #[allow(unused_imports)]
 use log::info;
 
+#[cfg(model = "gravity_xt")]
+use crate::DoorState;
 use crate::device_config::{self, DeviceConfig};
 use crate::thermistor;
 
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Button {
     Timer,
     Probe,
     Temp,
     Enter,
+    Connect,
+}
+
+#[cfg(model = "gravity_xt")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Button {
+    Timer,
+    Disp,
+    Temp,
+    Power,
     Connect,
 }
 
@@ -38,10 +51,14 @@ pub struct ButtonEvent {
 }
 
 pub static BUTTON_CHANNEL: Channel<CriticalSectionRawMutex, ButtonEvent, 2> = Channel::new();
+#[cfg(model = "gravity_xt")]
+pub static DOOR_STATE_SIGNAL: Signal<CriticalSectionRawMutex, (DoorState, DoorState)> =
+    Signal::new();
 pub static BOARD_TEMP: Mutex<CriticalSectionRawMutex, RefCell<f32>> =
     Mutex::new(RefCell::new(25.0));
 pub static PROBE_TEMPS: Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
 
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ButtonState {
     None,
@@ -52,7 +69,19 @@ enum ButtonState {
     Connect,
 }
 
+#[cfg(model = "gravity_xt")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ButtonState {
+    None,
+    Timer,
+    Disp,
+    Temp,
+    Power,
+    Connect,
+}
+
 impl From<ButtonState> for Option<Button> {
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     fn from(state: ButtonState) -> Self {
         match state {
             ButtonState::None => Option::None,
@@ -63,6 +92,18 @@ impl From<ButtonState> for Option<Button> {
             ButtonState::Connect => Some(Button::Connect),
         }
     }
+
+    #[cfg(model = "gravity_xt")]
+    fn from(state: ButtonState) -> Self {
+        match state {
+            ButtonState::None => Option::None,
+            ButtonState::Timer => Some(Button::Timer),
+            ButtonState::Disp => Some(Button::Disp),
+            ButtonState::Temp => Some(Button::Temp),
+            ButtonState::Power => Some(Button::Power),
+            ButtonState::Connect => Some(Button::Connect),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +111,10 @@ struct ADCData {
     button_state: ButtonState,
     board_temp: u16,
     probe_temp: [Option<u16>; 4],
+    #[cfg(model = "gravity_xt")]
+    hopper_lid: DoorState,
+    #[cfg(model = "gravity_xt")]
+    ash_door: DoorState,
 }
 
 fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
@@ -86,13 +131,14 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     }
 
     // Get the raw ADC channel values
-    let mut channel_values: [u16; 6] = [0u16; 6];
-    for i in 0..6 {
+    let mut channel_values: [u16; 7] = [0u16; 7];
+    for i in 0..7 {
         channel_values[i] = u16::from_be_bytes([adc_data[2 * i + 1], adc_data[2 * i + 2]]);
     }
 
     // Figure out which button is pressed, by mapping the values into buckets by switch.
     // See [button_multipexing_calc.ods] for derivation of the thresholds.
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     let button_state = match channel_values[0] {
         3971.. => ButtonState::None,
         3452..3931 => ButtonState::Timer,
@@ -102,13 +148,48 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         0..574 => ButtonState::Connect,
         _ => ButtonState::None,
     };
+    #[cfg(model = "gravity_xt")]
+    let button_state = match channel_values[0] {
+        3951.. => ButtonState::None,
+        3452..3931 => ButtonState::Timer,
+        2335..3412 => ButtonState::Disp,
+        1272..2295 => ButtonState::Temp,
+        614..1232 => ButtonState::Power,
+        0..574 => ButtonState::Connect,
+        _ => ButtonState::None,
+    };
 
+    // Door switch states
+    #[cfg(model = "gravity_xt")]
+    let (hopper_lid, ash_door) = match channel_values[3] {
+        3900.. => (DoorState::Open, DoorState::Open),
+        2451..2999 => (DoorState::Open, DoorState::Closed),
+        1901..2199 => (DoorState::Closed, DoorState::Open),
+        0..1799 => (DoorState::Closed, DoorState::Closed),
+        _ => (DoorState::Closed, DoorState::Closed),
+    };
+
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     let probe_samples: [u16; 4] = channel_values[1..5].try_into().unwrap();
+    #[cfg(model = "gravity_xt")]
+    let probe_samples: [u16; 4] = [
+        channel_values[6],
+        channel_values[4],
+        channel_values[2],
+        channel_values[1],
+    ];
 
     Some(ADCData {
         button_state,
+        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        board_temp: channel_values[5],
+        #[cfg(model = "gravity_xt")]
         board_temp: channel_values[5],
         probe_temp: probe_samples.map(|v| if v >= 0xff0 { None } else { Some(v) }),
+        #[cfg(model = "gravity_xt")]
+        hopper_lid,
+        #[cfg(model = "gravity_xt")]
+        ash_door,
     })
 }
 
@@ -122,6 +203,12 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
     let mut prev_button_sample = ButtonState::None;
     let mut last_button_change = Instant::now();
     let mut button_timeout = false;
+
+    // Door switch state tracking
+    #[cfg(model = "gravity_xt")]
+    let mut prev_hopper_lid_state = DoorState::Closed;
+    #[cfg(model = "gravity_xt")]
+    let mut prev_ash_door_state = DoorState::Closed;
 
     let button_sender = BUTTON_CHANNEL.sender();
 
@@ -204,6 +291,17 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                             prev_button_state = button_state;
                             last_button_change = Instant::now();
                             button_timeout = false;
+                        }
+
+                        // Generate door switch updates
+                        #[cfg(model = "gravity_xt")]
+                        if (prev_hopper_lid_state != parsed_data.hopper_lid)
+                            || (prev_ash_door_state != parsed_data.ash_door)
+                        {
+                            DOOR_STATE_SIGNAL
+                                .signal((parsed_data.hopper_lid, parsed_data.ash_door));
+                            prev_hopper_lid_state = parsed_data.hopper_lid;
+                            prev_ash_door_state = parsed_data.ash_door;
                         }
 
                         let config = config_rcvr.try_get().unwrap_or_else(DeviceConfig::default);

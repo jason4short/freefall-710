@@ -55,7 +55,11 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
             probe_set_temp_c: state.probe_set_temp,
             probe_name: state.probe_names.map(|n| n.map(String::from)),
             power_on: state.power_on,
+            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
             lid_open: state.lid_state == DoorState::Open,
+            #[cfg(model = "gravity_xt")]
+            lid_open: (state.hopper_lid_state == DoorState::Open)
+                || (state.ash_door_state == DoorState::Open),
             temp_unit_f,
         }
     }

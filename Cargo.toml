@@ -74,6 +74,8 @@ ryu = { version = "1.0.23", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless = "0.9.3"
 nb = "1.1"
+embedded-graphics = "0.8.2"
+u8g2-fonts = "0.8.0"
 edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
 

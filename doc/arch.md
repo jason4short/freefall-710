@@ -15,3 +15,9 @@ The front panel UIs for FreeFall are implemented as state machines. Since differ
 ```plantuml
 ::include{file=front_panel_ui_800.puml}
 ```
+
+### UI state machine for Gravity XT controller
+
+```plantuml
+::include{file=front_panel_ui_xt.puml}
+```
