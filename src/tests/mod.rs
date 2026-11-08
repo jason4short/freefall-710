@@ -17,6 +17,8 @@ use crate::shared_flash::FlashNvs;
 /// The testbench for the controller this firmware is built for.
 #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 pub(crate) use freefall_tb::gravity_800 as tb;
+#[cfg(model = "gravity_xt")]
+pub(crate) use freefall_tb::gravity_xt as tb;
 
 /// Partition table CSV
 pub(crate) static PARTITION_CSV_PATH: &str = concat!(
@@ -31,6 +33,8 @@ mod boot;
 mod device_config;
 #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 mod gravity_800;
+#[cfg(model = "gravity_xt")]
+mod gravity_xt;
 mod network;
 
 /// Sets up a simulation of the firmware on the testbench it was built for.
@@ -124,6 +128,13 @@ fn open_nvs(flash: &tb::Flash) -> (FlashNvs<'static>, usize, usize) {
     (nvs, offset, size)
 }
 
+#[cfg_attr(
+    model = "gravity_xt",
+    expect(
+        dead_code,
+        reason = "no XT test reads a temperature off the screen yet"
+    )
+)]
 pub const fn degrees_c_to_f(c: f32) -> f32 {
     ((c * 9.0) / 5.0) + 32.0
 }

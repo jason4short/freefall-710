@@ -397,7 +397,11 @@ mod tests {
     /// Unit test: a plain function, called directly. Nothing is simulated.
     #[freefall_test::test]
     fn frames_are_decoded_and_corrupt_ones_rejected() {
+        // Probe 0 at 1000, probe 2 at 2000, the others unplugged, the board at 2048.
+        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
         let good = frame([4095, 1000, 0xff0, 2000, 4095, 2048, 0]);
+        #[cfg(model = "gravity_xt")]
+        let good = frame([4095, 4095, 2000, 0, 0xff0, 2048, 1000]);
         let data = parse_adc_data(&good).unwrap();
         assert_eq!(data.button_state, ButtonState::None);
         assert_eq!(data.probe_temp, [Some(1000), None, Some(2000), None]);
@@ -408,6 +412,12 @@ mod tests {
         assert!(parse_adc_data(&bad_checksum).is_none());
     }
 
+    /// The button the test presses, as the testbench and the firmware name it.
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    const BUTTON: (tb::Button, Button) = (tb::Button::Enter, Button::Enter);
+    #[cfg(model = "gravity_xt")]
+    const BUTTON: (tb::Button, Button) = (tb::Button::Power, Button::Power);
+
     /// Stand alone ADC task test
     /// Check probes and button presses are correctly published.
     #[freefall_test::test]
@@ -415,8 +425,12 @@ mod tests {
         let mut sim = Sim::new(Config::default());
         let mut board = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        let rx_pin = peripherals.GPIO32.into();
+        #[cfg(model = "gravity_xt")]
+        let rx_pin = peripherals.GPIO35.into();
         sim.register_firmware(|spawner| async move {
-            spawner.spawn(adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+            spawner.spawn(adc_task(peripherals.UART1.into(), rx_pin).unwrap());
         });
 
         board.set_probe_c(0, Some(60.0));
@@ -434,7 +448,7 @@ mod tests {
             "button event with no button held"
         );
 
-        board.set_button(tb::Button::Enter);
+        board.set_button(BUTTON.0);
         sim.run_for(Duration::from_millis(300));
         board.set_button(tb::Button::None);
         sim.run_for(Duration::from_millis(300));
@@ -442,12 +456,47 @@ mod tests {
         let down = BUTTON_CHANNEL.try_receive().expect("no button down event");
         assert_eq!(
             (down.button, down.event_type),
-            (Button::Enter, ButtonEventType::Down)
+            (BUTTON.1, ButtonEventType::Down)
         );
         let up = BUTTON_CHANNEL.try_receive().expect("no button up event");
-        assert_eq!(
-            (up.button, up.event_type),
-            (Button::Enter, ButtonEventType::Up)
+        assert_eq!((up.button, up.event_type), (BUTTON.1, ButtonEventType::Up));
+    }
+
+    /// Stand alone ADC task test
+    /// Check each combination of the door switches is published.
+    #[cfg(model = "gravity_xt")]
+    #[freefall_test::test]
+    fn task_reports_door_switches() {
+        let mut sim = Sim::new(Config::default());
+        let mut board = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+        sim.register_firmware(|spawner| async move {
+            spawner.spawn(adc_task(peripherals.UART1.into(), peripherals.GPIO35.into()).unwrap());
+        });
+        sim.run_for(Duration::from_millis(300));
+        assert!(
+            DOOR_STATE_SIGNAL.try_take().is_none(),
+            "door change published with both doors closed"
         );
+
+        let state = |open| {
+            if open {
+                DoorState::Open
+            } else {
+                DoorState::Closed
+            }
+        };
+        for (hopper_lid_open, ash_door_open) in
+            [(true, false), (true, true), (false, true), (false, false)]
+        {
+            board.set_hopper_lid_open(hopper_lid_open);
+            board.set_ash_door_open(ash_door_open);
+            sim.run_for(Duration::from_millis(300));
+            assert_eq!(
+                DOOR_STATE_SIGNAL.try_take(),
+                Some((state(hopper_lid_open), state(ash_door_open))),
+                "hopper lid open {hopper_lid_open}, ash door open {ash_door_open}"
+            );
+        }
     }
 }

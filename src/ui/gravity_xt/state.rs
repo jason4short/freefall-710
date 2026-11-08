@@ -620,3 +620,6 @@ async fn ui_on_state_set_probe_temp<'a>(
     }
     state
 }
+
+#[cfg(test)]
+mod tests;

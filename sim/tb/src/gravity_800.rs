@@ -16,12 +16,12 @@ pub use crate::fire::{FireConfig, FireModel};
 pub use crate::flash::Flash;
 pub use crate::ht1621::Ht1621;
 pub use crate::pwm::PwmProbe;
+pub use crate::sensors::{DEFAULT_THERMOCOUPLE_NOISE_C, TempSource};
+use crate::sensors::{NtcDivider, PROBE_UNPLUGGED, TempInput, ThermocoupleInput};
 pub use crate::thermocouple_adc::ThermocoupleAdc;
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::sim::gpio;
 use esp_hal::sim::spi::Bus;
-use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
 use freefall_sim_kernel::Sim;
 
 /// Size of the flash chip on the board's ESP32 module.
@@ -75,111 +75,6 @@ impl Button {
             Button::Enter => 950,
             Button::Connect => 290,
         }
-    }
-}
-
-/// An NTC thermistor on the low side of a divider, read by a 12-bit ADC.
-struct NtcDivider {
-    r0_ohm: f32,
-    t0_c: f32,
-    beta: f32,
-    r_high_ohm: f32,
-}
-
-impl NtcDivider {
-    /// The 10k NTC on the controller board.
-    const BOARD: Self = Self { r0_ohm: 10_000.0, t0_c: 25.0, beta: 4104.0, r_high_ohm: 10_000.0 };
-    /// A meat probe.
-    const PROBE: Self = Self { r0_ohm: 230_795.0, t0_c: 25.0, beta: 4331.0, r_high_ohm: 47_000.0 };
-
-    fn adc_code(&self, temp_c: f32) -> u16 {
-        let r = self.r0_ohm
-            * (self.beta * (1.0 / (temp_c + 273.15) - 1.0 / (self.t0_c + 273.15))).exp();
-        (4096.0 * r / (r + self.r_high_ohm))
-            .round()
-            .clamp(0.0, 4095.0) as u16
-    }
-}
-
-/// ADC reading of an empty probe jack: the input floats to full scale.
-const PROBE_UNPLUGGED: u16 = 4095;
-
-/// Thermocouple amplifier output per degree C between the hot junction and
-/// the board (the cold junction), in thermocouple ADC codes.
-const THERMOCOUPLE_CODES_PER_C: f32 = 9.0 / (5.0 * 0.003_905_430_7);
-
-/// What the thermocouple ADC reads with no thermocouple connected: the
-/// input is pulled to positive full scale.
-const THERMOCOUPLE_OPEN: i32 = crate::thermocouple_adc::MAX_CODE;
-
-/// Typical noise on the thermocouple's reading: each conversion off by up to
-/// this much either way. The testbench starts without noise, so that tests
-/// see exactly the temperatures they set.
-pub const DEFAULT_THERMOCOUPLE_NOISE_C: f32 = 1.5;
-
-/// Where a temperature sensor's temperature comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TempSource {
-    /// Held wherever it is set.
-    Static,
-    /// The fire model's: the fire task sets it at each step.
-    FireModel,
-}
-
-/// A temperature sensor, which may be unplugged.
-struct TempInput {
-    temp_c: f32,
-    plugged_in: bool,
-    source: TempSource,
-}
-
-impl TempInput {
-    fn new(temp_c: f32, plugged_in: bool) -> Self {
-        Self { temp_c, plugged_in, source: TempSource::Static }
-    }
-
-    /// The temperature, `None` when unplugged.
-    fn temp_c(&self) -> Option<f32> {
-        self.plugged_in.then_some(self.temp_c)
-    }
-
-    /// Plugs the sensor in at `temp_c`, or unplugs it with `None`.
-    fn set_temp_c(&mut self, temp_c: Option<f32>) {
-        self.plugged_in = temp_c.is_some();
-        if let Some(temp_c) = temp_c {
-            self.temp_c = temp_c;
-        }
-    }
-}
-
-/// The thermocouple in the grill, as the thermocouple ADC measures it:
-/// against the controller board as its cold junction.
-struct ThermocoupleInput {
-    input: TempInput,
-    /// The correction the thermocouple's readings need: they are off by its
-    /// inverse.
-    correction: CorrectionCurve,
-    /// Most a conversion is off by, either way.
-    noise_c: f32,
-    /// Seeded, so a test's noise is the same on every run.
-    noise: SmallRng,
-}
-
-impl ThermocoupleInput {
-    /// The code a conversion produces, with the board at `board_temp_c`.
-    fn code(&mut self, board_temp_c: f32) -> i32 {
-        let Some(temp_c) = self.input.temp_c() else {
-            return THERMOCOUPLE_OPEN;
-        };
-        let noise_c = if self.noise_c > 0.0 {
-            self.noise.random_range(-self.noise_c..=self.noise_c)
-        } else {
-            0.0
-        };
-        let raw_c = self.correction.uncorrect(temp_c) + noise_c;
-        let code = ((raw_c - board_temp_c) * THERMOCOUPLE_CODES_PER_C).round() as i32;
-        // One below full scale, so it never reads as open.
-        code.clamp(crate::thermocouple_adc::MIN_CODE, THERMOCOUPLE_OPEN - 1)
     }
 }
 
@@ -278,12 +173,7 @@ impl TestBench {
         let fire = Arc::new(Mutex::new(FireModel::new(FireConfig::default(), 25.0)));
         let temps = Arc::new(Mutex::new(TempInputs {
             board_temp_c: 25.0,
-            thermocouple: ThermocoupleInput {
-                input: TempInput::new(25.0, true),
-                correction: CorrectionCurve::default(),
-                noise_c: 0.0,
-                noise: SmallRng::seed_from_u64(0),
-            },
+            thermocouple: ThermocoupleInput::new(25.0),
             probes: std::array::from_fn(|_| TempInput::new(25.0, false)),
         }));
         let thermocouple_input = {
@@ -390,14 +280,13 @@ impl TestBench {
 
     /// Most each thermocouple conversion is off by, either way.
     pub fn thermocouple_noise_c(&self) -> f32 {
-        self.temps.lock().unwrap().thermocouple.noise_c
+        self.temps.lock().unwrap().thermocouple.noise_c()
     }
 
     /// Sets the most each thermocouple conversion is off by, either way: 0
     /// for none. The noise is uniform.
     pub fn set_thermocouple_noise_c(&mut self, noise_c: f32) {
-        assert!(noise_c >= 0.0, "noise must not be negative");
-        self.temps.lock().unwrap().thermocouple.noise_c = noise_c;
+        self.temps.lock().unwrap().thermocouple.set_noise_c(noise_c);
     }
 
     /// Current probe thermistor values (0 to 3). `None` when unplugged.

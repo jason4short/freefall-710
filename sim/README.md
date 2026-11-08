@@ -234,6 +234,7 @@ component models currently defined are:
 | `adc`              | UART ADC input model used for button and probe inputs. |
 | `thermocouple_adc` | The 24-bit SPI converter, for sampling thermocouple. |
 | `ht1621`           | The segment LCD controller, commands and display RAM. |
+| `ili9488`          | The TFT controller on the I2S parallel bus: commands, frame memory, and the image the panel shows. |
 | `pwm`              | A probe for the PWM waveform on an output pin. |
 | `encoder`          | A quadrature encoder input model. |
 | `calibration`      | The firmware's piecewise linear temperature correction used by thermocouple. |
@@ -242,6 +243,7 @@ component models currently defined are:
 | `http`             | HTTP requests over such a connection. |
 | `mdns`             | mDNS queries, in each form a responder must answer. |
 | `fire`             | A fire model to generate thermocouple temperatures based on fan speed. |
+| `sensors`          | Temperature sensor components: an NTC on a divider, a probe input that can be unplugged, a thermocouple against its cold junction. Each board has its own set of them, wired to its own ADC channels. |
 
 A board module wires these components up and gives the values meaning.
 `gravity_800`, the Gravity 800/1150 board, sets the flash size, encodes
@@ -249,8 +251,28 @@ temperatures and button presses into the ADCs' values, drives the lid
 switch, updates the fire model, and interprets the outputs (fan duty,
 buzzer tone, backlight). Its `display` submodule decodes the HT1621's
 RAM into the panel's characters and indicators, using the firmware's
-own generated segment table (`../src/ui/gravity_800/display/lcd_segments.rs`). New hardware
-models will get defined along side the `gravity_800` module.
+own generated segment table (`../src/ui/gravity_800/display/lcd_segments.rs`).
+
+`gravity_xt`, the Gravity XT board, does the same for its pins and ADC
+channels, with 16 MB of flash (the PSRAM stand-in always maps 4 MB, as much
+as the ESP32 can). It encodes the
+hopper lid and ash door switches into their ADC channel, and attaches an
+`ili9488` to the TFT bus. `TestBench::screen` is the 480x320 RGB565 image the
+panel shows, for tests to check regions of (`src/tests/gravity_xt.rs`), and
+`Screen::to_ppm` saves it to look at.
+
+The XT's TFT driver (`../src/ui/gravity_xt/bus.rs`) starts each transfer by
+writing the I2S1 and DMA registers itself, because esp-hal's `I2sParallel::send`
+can hang on short transfers. That isn't modelled in the stand-ins. Instead, the
+simulation boundary is the driver's `transfer()`. Under `cfg(freefall_sim)` it
+is replaced by one that hands the bytes, in the order the I2S peripheral would
+send them, to `esp_hal::sim::parallel_bus`, where the testbench's `ili9488`
+is attached. Everything above `transfer()` (command framing, the I2S byte
+order, pixel packing) is the firmware's own code, run as on the device. The
+stand-in's `i2s` module only offers the types the driver needs to set the bus
+up.
+
+New hardware models will get defined alongside these board modules.
 
 The firmware is built for one controller at a time, chosen with
 `FREEFALL_MODEL` as on the device (`FREEFALL_MODEL=gravity_1150 cargo test`).

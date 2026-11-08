@@ -93,7 +93,7 @@ sim-test:
       - .cargo-home/git/db/
       - sim/target/
   script:
-    - cargo sim-test
+    - cargo sim-test -- --test-threads=4
 
 publish:
   stage: publish
