@@ -19,13 +19,18 @@ use crate::shared_flash::FlashNvs;
 pub(crate) use freefall_tb::gravity_800 as tb;
 
 /// Partition table CSV
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
-pub(crate) static PARTITION_CSV_PATH: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../partitions.csv");
+pub(crate) static PARTITION_CSV_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../partition_tables/",
+    env!("MODEL"),
+    ".csv"
+);
 
 /// Test Definition Modules
 mod boot;
 mod device_config;
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+mod gravity_800;
 mod network;
 
 /// Sets up a simulation of the firmware on the testbench it was built for.

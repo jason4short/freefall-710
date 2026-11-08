@@ -206,7 +206,7 @@ testbench. Each widget kind is generic, a Rust type in
 
 | Kind           | What it is |
 |----------------|------------|
-| `segment_lcd`  | An SVG drawing of the panel whose segments are the elements of class `seg`, lit by `id`. The Gravity 800 board's is `boards/gravity_800_lcd.svg` (measured from the real display), its segments named as `../src/lcd/lcd_segment_designer.py` names them, and lit by `DisplayState::lit_segments`, which reads the generated `SEGMENT_TABLE`. |
+| `segment_lcd`  | An SVG drawing of the panel whose segments are the elements of class `seg`, lit by `id`. The Gravity 800 board's is `boards/gravity_800_lcd.svg` (measured from the real display), its segments named as `../src/ui/gravity_800/display/lcd_segment_designer.py` names them, and lit by `DisplayState::lit_segments`, which reads the generated `SEGMENT_TABLE`. |
 | `buttons`      | Push buttons, one held at a time. |
 | `knob`         | A rotary knob; each turn carries how fast it was turned. |
 | `switches`     | On/off switches the board senses, such as the lid switch. |
@@ -249,16 +249,14 @@ temperatures and button presses into the ADCs' values, drives the lid
 switch, updates the fire model, and interprets the outputs (fan duty,
 buzzer tone, backlight). Its `display` submodule decodes the HT1621's
 RAM into the panel's characters and indicators, using the firmware's
-own generated segment table (`../src/lcd/lcd_segments.rs`). New hardware
+own generated segment table (`../src/ui/gravity_800/display/lcd_segments.rs`). New hardware
 models will get defined along side the `gravity_800` module.
 
 The firmware is built for one controller at a time, chosen with
 `FREEFALL_MODEL` as on the device (`FREEFALL_MODEL=gravity_1150 cargo test`).
 `src/tests/mod.rs` makes the matching board module of `freefall_tb` available
-to the tests as `tb`, so tests that only use what every board has
-(`tb::TestBench::new`, `.esp32`, `.flash`) work for every model. Tests of a
-particular board's inputs and outputs are `#[cfg(model = ...)]` like the
-firmware code they test.
+to the tests as `tb`. System tests of a particular board's inputs and outputs
+should be located in board specific modules.
 
 ### Networking Models
 

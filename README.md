@@ -256,24 +256,18 @@ It couldn't connect to the configured network within 60 seconds. Reconnect to th
 **OTA update rejected with "current firmware not yet confirmed"**
 The currently running firmware is still within its 30-second trial boot window (see [OTA Firmware Updates](#ota-over-the-air-firmware-updates)). Wait a few seconds and retry.
 
-## Architecture
+## Technical Notes
 
-### Tasks
-FreeFall 800 firmware makes heavy use of the embassy async tasks for separation of components. This diagram shows the overall structure of the project with the communication channels between them:
+### Architecture
 
-```plantuml
-::include{file=doc/tasks.puml}
-```
+The implementation architecture of the FreeFall 800 firmware is documented in: [doc/arch.md](doc/arch.md)
 
-### UI Interface State Machine
-The front panel UI roughly follows the state machine shown below. There are some implementation details that are not shown, just to make the diagram readable:
+### HTTP API
+FreeFall 800 exposes a JSON HTTP API on port 80. This is used by the web app and external integrations (such as for [Home Assistant](https://gitlab.com/prbs23/freefall_800_ha_integration)). The full API documentation is in: [doc/api.md](doc/api.md)
 
-```plantuml
-::include{file=doc/front_panel_ui.puml}
-```
+### Tests and Simulator
 
-## HTTP API
-FreeFall 800 exposes a JSON HTTP API on port 80, used by the web app. See [doc/api.md](doc/api.md) for the full API reference.
+This repository includes a full simulation model for FreeFall 800 for both firmware and hardware. It provides both an interactive simulator for development, as well as a platform to write unit and integration tests against. The simulation environment is documented in: [sim/README.md](sim/README.md)
 
 ## Reporting Issues
 Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).

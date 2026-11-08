@@ -15,8 +15,8 @@ use static_cell::StaticCell;
 use log::{error, info};
 
 use crate::{
-    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, network, ota,
-    shared_flash, thermocouple, ui_state,
+    adc, buzzer, device_config, device_state, encoder, fan, lid_switch, network, ota, shared_flash,
+    thermocouple, ui,
 };
 
 // Holds a reference to the fan controller so the panic handler can steal it.
@@ -79,7 +79,7 @@ pub async fn run(spawner: Spawner) -> ! {
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     // Configure display peripherals
-    let lcd_display = lcd::LcdDisplay::new(
+    let lcd_display = ui::Display::new(
         peripherals.SPI3.into(),
         peripherals.GPIO22.into(),
         peripherals.GPIO23.into(),
@@ -117,10 +117,10 @@ pub async fn run(spawner: Spawner) -> ! {
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
     spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
-    spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
+    spawner.spawn(ui::display_task(lcd_display).unwrap());
     spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
     spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
-    spawner.spawn(ui_state::ui_task().unwrap());
+    spawner.spawn(ui::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
     spawner.spawn(network::network_task(wifi_controller, interfaces, seed).unwrap());

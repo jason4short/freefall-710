@@ -100,7 +100,7 @@ publish:
   # Disable cache for publish job. It's purpose is to speed up compiles, and the publish
   # job does not compile anything. By having the cache persisted into this job non-artifact
   # files could be uploaded as packages accidentally. Only artifacts from build job, that we
-  # want to release are in the workspace 
+  # want to release are in the workspace
   cache: []
   needs:
     - build

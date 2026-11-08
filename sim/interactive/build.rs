@@ -18,4 +18,5 @@ fn main() {
         MODELS.map(|m| format!("\"{m}\"")).join(", ")
     );
     println!("cargo:rustc-cfg=model=\"{model}\"");
+    println!("cargo:rustc-env=MODEL={model}");
 }

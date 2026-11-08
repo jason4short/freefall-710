@@ -12,7 +12,7 @@ use esp_hal::time::Rate as HalRate;
 #[allow(unused_imports)]
 use log::info;
 
-use crate::lid_switch::LidState;
+use crate::DoorState;
 use crate::{device_config, device_state};
 
 /// Helper trait to provide fallback on NaN of +/-inf float values
@@ -88,13 +88,13 @@ pub async fn fan_control_task(fan_controller: &'static mut FanController<'static
         let (power_on, lid_state, set_temp, current_temp) = device_state::DEVICE_STATE_CHANGE
             .anon_receiver()
             .try_get()
-            .map_or((false, LidState::Closed, None, None), |s| {
+            .map_or((false, DoorState::Closed, None, None), |s| {
                 (s.power_on, s.lid_state, s.set_temp, s.current_temp)
             });
 
         // Update desired fan speed
         let fan_speed = if power_on
-            && (!lid_switch_enable || (lid_state == LidState::Closed))
+            && (!lid_switch_enable || (lid_state == DoorState::Closed))
             && let (Some(set_temp), Some(current_temp), Some(prev_temp)) =
                 (set_temp, current_temp, prev_temp_state)
         {
