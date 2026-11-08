@@ -8,6 +8,7 @@ mod outputs;
 mod segment_lcd;
 mod switches;
 mod temperatures;
+mod tft;
 
 pub use buttons::Buttons;
 pub use knob::Knob;
@@ -15,6 +16,7 @@ pub use outputs::{Output, OutputValue, Outputs};
 pub use segment_lcd::{SegmentLcd, SegmentLcdState};
 pub use switches::{Switch, Switches};
 pub use temperatures::{Sensor, SourceChoice, Temperatures};
+pub use tft::{Tft, TftState};
 
 use serde_json::Value;
 

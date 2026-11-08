@@ -5,9 +5,10 @@
 // and polls /view to update them, the WiFi section and the log. Nothing
 // here knows which controller is being simulated.
 
-/** Widget renderers, by kind. Each is `(element, description, send) => update`,
- *  where `send(input)` hands the widget an input and `update(state)` shows
- *  its state. */
+/** Widget renderers, by kind. Each is `(element, description, send, dataUrl) => update`,
+ *  where `send(input)` hands the widget an input, `dataUrl` is where its bulk
+ *  data (if it has any, such as a display's image) is fetched from, and
+ *  `update(state)` shows its state. */
 const Widgets = {};
 
 const post = (input) =>
@@ -38,7 +39,7 @@ async function start() {
     element.className = `widget ${widget.kind}`;
     document.querySelector(`[data-area="${widget.area}"]`).appendChild(element);
     updaters[widget.id] = render(element, widget.description, (input) =>
-      post({ target: "widget", id: widget.id, input }));
+      post({ target: "widget", id: widget.id, input }), `/data/${encodeURIComponent(widget.id)}`);
   }
   setUpControls();
   poll();

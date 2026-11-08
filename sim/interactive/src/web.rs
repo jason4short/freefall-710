@@ -2,11 +2,13 @@
 //! It only exchanges plain data with the simulation thread, through
 //! [`Page`].
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
+
+use crate::panel::WidgetData;
 
 /// Something the user did on the page, for the simulation thread to apply.
 pub enum Input {
@@ -32,6 +34,8 @@ pub struct Page {
     pub view: Value,
     /// Firmware log lines with their numbers, most recent last.
     pub log: VecDeque<(usize, String)>,
+    /// The latest bulk data of each widget that has any, by id.
+    pub data: HashMap<String, WidgetData>,
 }
 
 /// Log lines kept for the page.
@@ -50,6 +54,11 @@ const ASSETS: &[(&str, &str, &str)] = &[
         "/widgets/segment_lcd.js",
         "text/javascript",
         include_str!("../web/widgets/segment_lcd.js"),
+    ),
+    (
+        "/widgets/tft.js",
+        "text/javascript",
+        include_str!("../web/widgets/tft.js"),
     ),
     (
         "/widgets/buttons.js",
@@ -104,6 +113,19 @@ fn handle(mut request: Request, page: &Mutex<Page>) -> std::io::Result<()> {
             let mut view = page.view.clone();
             view["log"] = Value::Array(log);
             json_response(&view)
+        }
+        (Method::Get, path) if path.starts_with("/data/") => {
+            let data = page
+                .lock()
+                .unwrap()
+                .data
+                .get(&path["/data/".len()..])
+                .cloned();
+            match data {
+                Some(data) => Response::from_data(data.bytes.as_slice())
+                    .with_header(header("Content-Type", data.content_type)),
+                None => Response::from_string("not found").with_status_code(404),
+            }
         }
         (Method::Post, "/input") => {
             let mut body = String::new();

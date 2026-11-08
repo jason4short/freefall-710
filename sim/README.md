@@ -164,6 +164,7 @@ cargo run -p freefall_interactive                        # testbench on :8800, w
 cargo run -p freefall_interactive -- --state grill.json --flash grill.bin   # keep everything between runs
 cargo run -p freefall_interactive -- --network HomeNet:password
 FREEFALL_MODEL=gravity_1150 cargo run -p freefall_interactive
+FREEFALL_MODEL=gravity_xt cargo run -p freefall_interactive
 ```
 
 ![Interactive Simulator GUI](../doc/interactive_sim.png)
@@ -207,16 +208,18 @@ testbench. Each widget kind is generic, a Rust type in
 | Kind           | What it is |
 |----------------|------------|
 | `segment_lcd`  | An SVG drawing of the panel whose segments are the elements of class `seg`, lit by `id`. The Gravity 800 board's is `boards/gravity_800_lcd.svg` (measured from the real display), its segments named as `../src/ui/gravity_800/display/lcd_segment_designer.py` names them, and lit by `DisplayState::lit_segments`, which reads the generated `SEGMENT_TABLE`. |
+| `tft`          | A pixel display. Its state carries only a version number; when that changes the page loads the image again, as a PNG from `/data/<id>`, which a widget's `data()` supplies. The Gravity XT's shows `TestBench::screen`. |
 | `buttons`      | Push buttons, one held at a time. |
 | `knob`         | A rotary knob; each turn carries how fast it was turned. |
 | `switches`     | On/off switches the board senses, such as the lid switch. |
 | `temperatures` | Temperature sensors, optionally pluggable, optionally with a choice of source (the board names the sources). |
 | `outputs`      | On/off levels, fractions (fan) and tones (buzzer). |
 
-Currently the only models supported use the same physical controller, so we
-only need one front panel defined. A new physical controller type will require
-a new module in `boards/`, providing `testbench()` and `panel()`. It can reuse
-widget kinds from the gravity_800 model if they apply, or add ones if needed.
+Each physical controller has a module in `boards/`, providing `testbench()`
+and `panel()`: `gravity_800` (also the 1150) and `gravity_xt`. Each wires its
+own sensors, switches and outputs, since they differ between controllers. A
+new controller can reuse widget kinds if they apply, or add ones if needed. The partition table is the one
+for the model built, `partition_tables/$FREEFALL_MODEL.csv`.
 
 # Test Bench Models
 

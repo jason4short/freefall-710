@@ -7,6 +7,8 @@
 //! with a different display, buttons or switches gets a panel of its own
 //! without anything else changing.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
 
 /// One element of the panel.
@@ -22,6 +24,22 @@ pub trait Widget<T> {
 
     /// Applies something the user did to it.
     fn input(&mut self, testbench: &mut T, input: &Value) -> Result<(), String>;
+
+    /// Data too big to send at each poll, such as a display's image, with
+    /// its version: the renderer fetches it from `/data/<id>` when the
+    /// version in its state changes. Called after [`Widget::state`], and up
+    /// to date with it.
+    fn data(&self) -> Option<WidgetData> {
+        None
+    }
+}
+
+/// A widget's bulk data, and its version.
+#[derive(Clone)]
+pub struct WidgetData {
+    pub version: u64,
+    pub content_type: &'static str,
+    pub bytes: Arc<Vec<u8>>,
 }
 
 /// Where on the page a widget goes.
@@ -96,6 +114,13 @@ impl<T> Panel<T> {
             .map(|(id, _, widget)| (id.clone(), widget.state(testbench)))
             .collect();
         Value::Object(states)
+    }
+
+    /// Each widget's bulk data, by id, for those that have any.
+    pub fn data(&self) -> impl Iterator<Item = (&str, WidgetData)> {
+        self.widgets
+            .iter()
+            .filter_map(|(id, _, widget)| Some((id.as_str(), widget.data()?)))
     }
 
     /// Hands `input` to widget `id`.
