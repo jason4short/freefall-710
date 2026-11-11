@@ -105,7 +105,10 @@ fn off_shows_nothing() {
     sim.run_for(Duration::from_secs(2));
 
     assert!(!tb.backlight_on());
-    assert!(blank(&screen(&tb), FULL_SCREEN), "something drawn while off");
+    assert!(
+        blank(&screen(&tb), FULL_SCREEN),
+        "something drawn while off"
+    );
 }
 
 #[freefall_test::test]
@@ -151,7 +154,10 @@ fn open_doors_show_notifications() {
     sim.run_for(Duration::from_secs(1));
     assert!(notifying(&tb), "ash door open");
     let ash_door = notification(&tb);
-    assert_ne!(hopper_lid, ash_door, "both doors show the same notification");
+    assert_ne!(
+        hopper_lid, ash_door,
+        "both doors show the same notification"
+    );
 
     // With both open, the notification area cycles between them.
     tb.set_hopper_lid_open(true);
@@ -199,7 +205,10 @@ fn expired_timer_shows_a_notification_until_dismissed() {
     press_btn(&mut sim, &mut tb, Button::Timer);
 
     sim.run_for(Duration::from_secs(50));
-    assert!(!notifying(&tb), "notification shown before the timer expired");
+    assert!(
+        !notifying(&tb),
+        "notification shown before the timer expired"
+    );
 
     sim.run_for(Duration::from_secs(15));
     assert!(notifying(&tb), "timer expired");
