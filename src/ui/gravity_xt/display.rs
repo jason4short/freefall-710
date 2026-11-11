@@ -303,31 +303,20 @@ pub async fn display_task(mut display: Display<'static>) {
     }
     info!("TFT initialized");
     let mut renderer = Renderer::new();
-    let mut last_blink_time = Instant::now();
-    let mut blink_cnt = 0u8;
+    let mut last_refresh_time = Instant::now();
     let mut ui_state = UIState::idle();
 
     loop {
         let new_state = embassy_time::with_deadline(
-            last_blink_time + Duration::from_millis(250),
+            last_refresh_time + Duration::from_millis(250),
             UI_STATE.wait(),
         )
         .await;
         match new_state {
-            Ok(new_state) => {
-                ui_state = new_state;
-            }
-            Err(_) => {
-                blink_cnt = (blink_cnt + 1) % 4;
-                last_blink_time = Instant::now();
-            }
+            Ok(new_state) => ui_state = new_state,
+            Err(_) => last_refresh_time = Instant::now(),
         };
-        renderer.draw(
-            &mut display,
-            &ui_state,
-            blink_cnt >= 2,
-            (blink_cnt & 1) == 1,
-        );
+        renderer.draw(&mut display, &ui_state);
         if display.update().await.is_err() {
             // The panel no longer matches the framebuffer, so redraw everything next time.
             renderer = Renderer::new();

@@ -24,6 +24,7 @@ doctest = false
 
 [build-dependencies]
 embundler = { version = "0.1", git = "https://gitlab.com/prbs23/embundler.git" }
+png = "0.18.1"
 
 [dependencies]
 esp32.workspace = true
