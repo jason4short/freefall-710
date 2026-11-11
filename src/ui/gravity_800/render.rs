@@ -32,7 +32,7 @@ pub fn render(ui: &UIState, display: &mut Display) {
                                     [false; 4],
                                 );
                             }
-                        },
+                        }
                         None => display.set_characters(['E', 'R', 'R', '0'], [true; 4]),
                     }
                 }

@@ -503,7 +503,11 @@ impl Renderer {
                         1,
                         "Temp",
                         &value_str,
-                        if (ui.device_state.fan_pause) {"PAUSE"} else { &set_str },
+                        if ui.device_state.fan_pause {
+                            "PAUSE"
+                        } else {
+                            &set_str
+                        },
                         ui.on_state == UIOnState::SetTemp
                             || (ui.on_state == UIOnState::Idle
                                 && ui.idle_state == UIIdleState::Temp),
@@ -600,7 +604,9 @@ impl Renderer {
                                 unit_changed
                                     || ui.device_state.current_temp
                                         != prev.device_state.current_temp
-                                    || ui.device_state.set_temp != prev.device_state.set_temp,
+                                    || ui.device_state.set_temp != prev.device_state.set_temp
+                                    || ui.device_state.fan_pause
+                                        != self.prev_state.device_state.fan_pause,
                                 false,
                                 None,
                                 None,

@@ -85,17 +85,24 @@ pub async fn fan_control_task(fan_controller: &'static mut FanController<'static
             .map(|c| (c.lid_switch_enable, c.pid_config))
             .unwrap();
 
-        let (power_on, doors_closed, fan_pause, set_temp, current_temp) = device_state::DEVICE_STATE_CHANGE
-            .anon_receiver()
-            .try_get()
-            .map_or((false, true, false, None, None), |s| {
-                #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
-                let doors_closed = s.lid_state == DoorState::Closed;
-                #[cfg(model = "gravity_xt")]
-                let doors_closed = (s.hopper_lid_state == DoorState::Closed)
-                    && (s.ash_door_state == DoorState::Closed);
-                (s.power_on, doors_closed, s.fan_pause, s.set_temp, s.current_temp)
-            });
+        let (power_on, doors_closed, fan_pause, set_temp, current_temp) =
+            device_state::DEVICE_STATE_CHANGE
+                .anon_receiver()
+                .try_get()
+                .map_or((false, true, false, None, None), |s| {
+                    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+                    let doors_closed = s.lid_state == DoorState::Closed;
+                    #[cfg(model = "gravity_xt")]
+                    let doors_closed = (s.hopper_lid_state == DoorState::Closed)
+                        && (s.ash_door_state == DoorState::Closed);
+                    (
+                        s.power_on,
+                        doors_closed,
+                        s.fan_pause,
+                        s.set_temp,
+                        s.current_temp,
+                    )
+                });
 
         // Update desired fan speed
         let fan_speed = if power_on

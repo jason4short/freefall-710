@@ -21,6 +21,7 @@
         chartDownload: document.getElementById("chartDownload"),
         controlStatusElements: {
           powerToggle: document.getElementById("PowerToggle"),
+          fanPauseToggle: document.getElementById("FanPauseToggle"),
           lidStatus: document.getElementById("lidStatus"),
           grillTempStatus: document.getElementById("grillTempStatus"),
           grillTempControl: document.getElementById("grillTempControl"),
@@ -179,7 +180,13 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x2668;&#xFE0F; Fan</div>
+      <div class="card-label card-label-row">
+        <span>&#x2668;&#xFE0F; Fan</span>
+        <span id="FanPauseToggle" class="mini-toggle">
+          <label class="toggle-label" for="fanPauseInput">Pause</label>
+          <div class="toggle-switch"><input type="checkbox" id="fanPauseInput"><label class="toggle-slider" for="fanPauseInput"></label></div>
+        </span>
+      </div>
       <div id="fanStatus" class="card-value-row"><span class="card-value">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>

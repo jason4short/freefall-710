@@ -197,6 +197,7 @@ pub async fn device_state_task() {
                         state.timer = None;
                         state.probe_set_temp = [None; 4];
                         state.set_temp = None;
+                        state.fan_pause = false;
                     }
                     state.power_on = on;
                 }
@@ -225,7 +226,7 @@ pub async fn device_state_task() {
                         state.probe_set_temp[probe as usize] = temp;
                         record_now = true;
                     }
-                },
+                }
                 ui::UIDeviceStateUpdate::TogglePause => {
                     state.fan_pause = !state.fan_pause;
                 }
@@ -245,6 +246,7 @@ pub async fn device_state_task() {
                         state.timer = None;
                         state.probe_set_temp = [None; 4];
                         state.set_temp = None;
+                        state.fan_pause = false;
                     }
                     state.power_on = on;
                 }
@@ -276,6 +278,9 @@ pub async fn device_state_task() {
                 }
                 control::ServerDeviceStateUpdate::SetProbeName(probe, name) => {
                     state.probe_names[probe as usize] = name;
+                }
+                control::ServerDeviceStateUpdate::FanPause(pause) => {
+                    state.fan_pause = pause;
                 }
             },
         }

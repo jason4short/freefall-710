@@ -103,6 +103,7 @@
         const pe = try_get(se, "probe");
 
         const powerToggle = try_get(se, "powerToggle");
+        const fanPauseToggle = try_get(se, "fanPauseToggle");
         const grillTempStatus = try_get(se, "grillTempStatus");
         const grillTempControl = try_get(se, "grillTempControl");
         const timerStatus = try_get(se, "timerStatus");
@@ -114,6 +115,10 @@
           power: {
             input: first(powerToggle, "toggle-switch").getElementsByTagName("input")[0],
             label: first(powerToggle, "toggle-label"),
+          },
+          fanPause: {
+            input: first(fanPauseToggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(fanPauseToggle, "toggle-label"),
           },
           lid: {
             statusValue: first(try_get(se, "lidStatus"), "card-value"),
@@ -291,6 +296,7 @@
 
       // Register control button handlers
       this.controlStatusControls.power.input.addEventListener('change', (e) => this.applyPowerState(e.target.checked));
+      this.controlStatusControls.fanPause.input.addEventListener('change', (e) => this.applyFanPauseState(e.target.checked));
       this.controlStatusControls.grillTemp.controlDisable.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, true));
       this.controlStatusControls.grillTemp.controlApply.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
       addOnEnterListener(this.controlStatusControls.grillTemp.controlInput, () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
@@ -407,6 +413,7 @@
         try {
           this.updateTempUnitLabels();
           this.setPowerState(statusData.power_on);
+          this.setFanPauseState(statusData.fan_pause);
           this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
@@ -463,6 +470,21 @@
         this.showStatus(`Power state set`);
       }).catch(error => {
         this.showStatus(`Error setting power state: ${error.message}`, "error");
+      });
+    }
+
+    setFanPauseState(paused) {
+      this.controlStatusControls.fanPause.input.checked = paused;
+      this.controlStatusControls.fanPause.label.textContent = paused ? "Paused" : "Pause";
+      this.controlStatusControls.fanPause.label.classList.toggle("alarm", paused);
+    }
+
+    applyFanPauseState(paused) {
+      this.setFanPauseState(paused);
+      this.api.setControl({'fan_pause': paused}).then(() => {
+        this.showStatus(paused ? `Fan paused` : `Fan resumed`);
+      }).catch(error => {
+        this.showStatus(`Error setting fan pause: ${error.message}`, "error");
       });
     }
 
