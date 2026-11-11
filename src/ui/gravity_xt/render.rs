@@ -3,7 +3,7 @@
 use core::fmt::Write;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::{Dimensions, Point, Size};
-use embedded_graphics::image::Image;
+use embedded_graphics::image::{Image, ImageRaw};
 use embedded_graphics::pixelcolor::{BinaryColor, Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{
@@ -271,7 +271,7 @@ fn draw_fan_panel(display: &mut Display, label: &str) {
     );
 }
 
-fn draw_value_panel(display: &mut Display, value: &str, set: &str, alert: bool) {
+fn draw_value_panel(display: &mut Display, value: &str, set: &str, alert: bool, icon: Option<&ImageRaw<BinaryColor>>, note: Option<&str>) {
     let position = Point::new(129, 36);
     let size = Size::new(347, 252);
 
@@ -306,6 +306,40 @@ fn draw_value_panel(display: &mut Display, value: &str, set: &str, alert: bool) 
         FontColor::Transparent(MUTED_COLOR),
         display,
     );
+
+    if let Some(note) = note {
+        let icon_offset = match icon {
+            Some(img) => {
+                Image::new(
+                    img,
+                    Point::new(
+                        position.x + 5,
+                        position.y + size.height as i32 - 20,
+                    ),
+                )
+                .draw(&mut Tint {
+                    inner: display,
+                    on: TEXT_COLOR,
+                    off: None,
+                });
+
+                18
+            }
+            None => 0,
+        };
+
+        let _ = SMALL_TEXT_FONT.render_aligned(
+            note,
+            Point::new(
+                position.x + 5 + icon_offset,
+                position.y + size.height as i32 - 5
+            ),
+            VerticalPosition::Bottom,
+            HorizontalAlignment::Left,
+            FontColor::Transparent(TEXT_COLOR),
+            display,
+        );
+    }
 }
 
 /// Messages the notification area cycles through while they apply.
@@ -538,7 +572,7 @@ impl Renderer {
                 // Rerender main value area when the values it shows or the state change
                 let prev = &self.prev_state;
                 let unit_changed = ui.temp_unit != prev.temp_unit;
-                let (value_changed, alert) = match ui.on_state {
+                let (value_changed, alert, icon, note) = match ui.on_state {
                     UIOnState::Idle => match ui.idle_state {
                         UIIdleState::Temp => {
                             temp_to_string(
@@ -559,6 +593,8 @@ impl Renderer {
                                         != prev.device_state.current_temp
                                     || ui.device_state.set_temp != prev.device_state.set_temp,
                                 false,
+                                None,
+                                None,
                             )
                         }
                         UIIdleState::Timer => {
@@ -575,6 +611,8 @@ impl Renderer {
                             (
                                 ui.device_state.timer != prev.device_state.timer,
                                 ui.timer_alarm_active,
+                                if ui.timer_alarm_active { Some(&icons::POWER) } else { None },
+                                if ui.timer_alarm_active { Some("Cancel alarm") } else { None },
                             )
                         }
                         UIIdleState::ProbeTemp(probe) => {
@@ -598,6 +636,8 @@ impl Renderer {
                                     || ui.device_state.probe_set_temp[probe]
                                         != prev.device_state.probe_set_temp[probe],
                                 ui.probe_alarm_active[probe],
+                                if ui.probe_alarm_active[probe] { Some(&icons::POWER) } else { None },
+                                if ui.probe_alarm_active[probe] { Some("Cancel alarm") } else { None },
                             )
                         }
                     },
@@ -609,6 +649,8 @@ impl Renderer {
                                 || ui.set_temp_cur != prev.set_temp_cur
                                 || ui.device_state.set_temp != prev.device_state.set_temp,
                             false,
+                            Some(&icons::TEMP),
+                            Some("Apply (hold to cancel)"),
                         )
                     }
                     UIOnState::SetTimer => {
@@ -618,6 +660,8 @@ impl Renderer {
                             ui.set_timer_cur != prev.set_timer_cur
                                 || ui.device_state.timer != prev.device_state.timer,
                             false,
+                            Some(&icons::TIMER),
+                            Some("Apply (hold to cancel)"),
                         )
                     }
                     UIOnState::SetProbeTemp(probe) => {
@@ -630,11 +674,13 @@ impl Renderer {
                                 || ui.device_state.probe_set_temp[probe]
                                     != prev.device_state.probe_set_temp[probe],
                             false,
+                            Some(&icons::TEMP),
+                            Some("Apply (hold to clear)"),
                         )
                     }
                 };
                 if switch_on || state_changed || value_changed {
-                    draw_value_panel(display, &value_str, &set_str, alert);
+                    draw_value_panel(display, &value_str, &set_str, alert, icon, note);
                 }
 
                 // Move on to the next notification once this one has been up for its period, or
