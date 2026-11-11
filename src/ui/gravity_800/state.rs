@@ -278,7 +278,7 @@ async fn ui_on_state_idle<'a>(mut state: UIStateMachine<'a>) -> UIStateMachine<'
                                 .send(UIDeviceStateUpdate::SetTime(None, start))
                                 .await;
                         }
-                    } else {
+                    } else if state.ui.probe_alarm_active.iter().any(|&active| active) {
                         for (i, &active) in state.ui.probe_alarm_active.iter().enumerate() {
                             if active {
                                 state
@@ -288,6 +288,11 @@ async fn ui_on_state_idle<'a>(mut state: UIStateMachine<'a>) -> UIStateMachine<'
                                 break;
                             }
                         }
+                    } else {
+                        state
+                            .device_state_update_sender
+                            .send(UIDeviceStateUpdate::TogglePause)
+                            .await;
                     }
                 } else if (button_event.event_type == ButtonEventType::Up)
                     && (button_event.button == Button::Timer)

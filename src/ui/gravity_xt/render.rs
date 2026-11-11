@@ -486,6 +486,7 @@ impl Renderer {
 
                 if (ui.device_state.current_temp != self.prev_state.device_state.current_temp)
                     || (ui.device_state.set_temp != self.prev_state.device_state.set_temp)
+                    || (ui.device_state.fan_pause != self.prev_state.device_state.fan_pause)
                     || (ui.temp_unit != self.prev_state.temp_unit)
                     || switch_on
                     || state_changed
@@ -502,7 +503,7 @@ impl Renderer {
                         1,
                         "Temp",
                         &value_str,
-                        &set_str,
+                        if (ui.device_state.fan_pause) {"PAUSE"} else { &set_str },
                         ui.on_state == UIOnState::SetTemp
                             || (ui.on_state == UIOnState::Idle
                                 && ui.idle_state == UIIdleState::Temp),
@@ -584,12 +585,17 @@ impl Renderer {
                                 "ERR",
                                 &mut value_str,
                             );
-                            temp_to_string(
-                                ui.device_state.set_temp,
-                                ui.temp_unit,
-                                "",
-                                &mut set_str,
-                            );
+                            if ui.device_state.fan_pause {
+                                set_str.clear();
+                                set_str.write_str("PAUSE").unwrap();
+                            } else {
+                                temp_to_string(
+                                    ui.device_state.set_temp,
+                                    ui.temp_unit,
+                                    "",
+                                    &mut set_str,
+                                );
+                            }
                             (
                                 unit_changed
                                     || ui.device_state.current_temp

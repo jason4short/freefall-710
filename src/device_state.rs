@@ -82,6 +82,7 @@ pub struct DeviceState {
     pub hopper_lid_state: DoorState,
     #[cfg(model = "gravity_xt")]
     pub ash_door_state: DoorState,
+    pub fan_pause: bool,
 
     pub current_temp: Option<f32>,
     pub thermocouple_temp: Option<f32>,
@@ -103,6 +104,7 @@ impl DeviceState {
             hopper_lid_state: DoorState::Closed,
             #[cfg(model = "gravity_xt")]
             ash_door_state: DoorState::Closed,
+            fan_pause: false,
             current_temp: None,
             thermocouple_temp: None,
             probe_temp: [None; 4],
@@ -223,6 +225,9 @@ pub async fn device_state_task() {
                         state.probe_set_temp[probe as usize] = temp;
                         record_now = true;
                     }
+                },
+                ui::UIDeviceStateUpdate::TogglePause => {
+                    state.fan_pause = !state.fan_pause;
                 }
             },
             Either6::Sixth(update) => match update {

@@ -89,6 +89,7 @@ pub enum UIDeviceStateUpdate {
     SetTemp(Option<f32>),
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
+    TogglePause,
 }
 pub static UI_DEVICE_STATE_UPDATE: Channel<CriticalSectionRawMutex, UIDeviceStateUpdate, 4> =
     Channel::new();

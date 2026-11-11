@@ -324,10 +324,17 @@ async fn ui_on_state_idle<'a>(mut state: UIStateMachine<'a>) -> UIStateMachine<'
             Either4::First(button_event) => {
                 if held(&button_event, Button::Power) {
                     state.power_off().await;
-                } else if button_event.button == Button::Power
-                    && button_event.event_type == ButtonEventType::Down
-                {
-                    state.dismiss_alarm().await;
+                } else if pushed(&button_event, Button::Power) {
+                    if state.ui.timer_alarm_active
+                        || state.ui.probe_alarm_active.iter().any(|&active| active)
+                    {
+                        state.dismiss_alarm().await;
+                    } else {
+                        state
+                            .device_state_update_sender
+                            .send(UIDeviceStateUpdate::TogglePause)
+                            .await;
+                    }
                 } else if pushed(&button_event, Button::Disp) {
                     state.ui.idle_state = state.ui.idle_state.next(&state.ui.device_state);
                     idle_change_time = Instant::now();

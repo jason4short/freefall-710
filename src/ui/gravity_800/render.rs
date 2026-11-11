@@ -23,10 +23,16 @@ pub fn render(ui: &UIState, display: &mut Display) {
                 UIIdleState::Temp => {
                     display.set_temp(SegmentState::On);
                     match ui.device_state.current_temp {
-                        Some(temp) => display.set_characters_number_signed(
-                            degrees_c_to_unit(temp, temp_unit) as i16,
-                            [false; 4],
-                        ),
+                        Some(temp) => {
+                            if ui.device_state.fan_pause {
+                                display.set_characters(['P', ' ', '-', '-'], [false; 4]);
+                            } else {
+                                display.set_characters_number_signed(
+                                    degrees_c_to_unit(temp, temp_unit) as i16,
+                                    [false; 4],
+                                );
+                            }
+                        },
                         None => display.set_characters(['E', 'R', 'R', '0'], [true; 4]),
                     }
                 }
