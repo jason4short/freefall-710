@@ -1,11 +1,11 @@
 <h1>FreeFall 800</h1>
-Open source and stand alone firmware for MasterBuilt Gravity 800 charcoal smoker/grill.
+Open source and stand alone firmware for MasterBuilt Gravity 800 and XT charcoal smoker/grills.
 
 <p><img src="doc/web_app.png" alt="FreeFall 800 Web App" height="400" ></p>
 
 [[_TOC_]]
 
-This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
+This firmware replaces the factory firmware on the Gravity 800 or XT smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
 
 >>> [!caution] Caution - Alpha Firmware
 So far this project has mainly just been hacked together as a proof of concept. Expect that there will be bugs, you may need to touch the source code.
@@ -24,11 +24,9 @@ This firmware was originally developed for the Gravity 800 controller with hardw
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V09`.
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V08`.
 - Gravity 1150 with controller board hardware version `ZH-PCB-331802-C-V09`.
+- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. 
 
-Preliminary work has been done to enable the following hardware, but has not been released:
-- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. The `gravity_xt_support` branch includes first pass to enable this hardware, but full support is not yet available.
-
-If you have a different board revision or firmware version it is possible there will be compatability issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
+If you have a different board revision or firmware version it is possible there will be compatibility issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
 >>>
 
 ## Features
@@ -92,6 +90,7 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    This builds an image for the Gravity 800 by defailt. To build for another model, set the `FREEFALL_MODEL` environment variable to one of the following supported hardware models:
    - `gravity_800` - Masterbuilt Gravity 800 (default)
    - `gravity_1150` - Masterbuilt Gravity 1150
+   - `gravity_xt` - Masterbuilt Gravity XT
 
    ```bash
    FREEFALL_MODEL=gravity_1150 cargo build --release
@@ -128,7 +127,11 @@ Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT
 
 The commands below use `/dev/ttyUSB0`, the typical Linux device name. On macOS look for `/dev/cu.usbserial-*`; on Windows use the `COMx` port shown in Device Manager.
 
-<p><img src="doc/programming_setup.png" alt="Programming Setup" width="800" ></p>
+### Gravity 800/1150 Controller
+<p><img src="doc/programming_setup_800.png" alt="Programming Header for Gravity 800 controller" width="800" ></p>
+
+### Gravity XT Controller
+<p><img src="doc/programming_setup_xt.png" alt="Programming Header for Gravity XT controller" width="800" ></p>
 
 >>> [!warning] Warning - Always back Up Your Firmware
 This is alpha firmware. There are likely bugs, it very well may corrupt NVS storage used to hold calibration values, tuning paramters, and keys. If you don't save a flash dump, you will not be able to restore factory firmware in case of failure.
@@ -162,12 +165,13 @@ In Access Point mode the firmware creates its own WiFi network that you can conn
 
 If no network has been configured — including nothing migrated from the factory firmware (see [NVS Migration](#non-volatile-storage-nvs-migration)) — the controller starts in Access Point mode with these defaults:
 
-|              | Gravity 800 defaults                                            | Gravity 1150                                      |
-|--------------|-----------------------------------------------------------------|---------------------------------------------------|
-|**SSID**      |`freefall_800_XXXXXX` (where Xs are lower 3 bytes of MAC address)| `freefall_1150_XXXXXX`                            |
-|**Password**  |`Gravity800`                                                     | `Gravity1150`                                     |
-|**IP Address**|[`192.168.4.1`](http://192.168.4.1)                              | [`192.168.4.1`](http://192.168.4.1)               |
-|**Hostname**  |[`freefall800.local`](http://freefall800.local)                  | [`freefall1150.local`](http://freefall1150.local) |
+| **Model Defaults** | **SSID**                   | **Password**  | **IP Address**                      | **Hostname**                                      |
+|--------------------|----------------------------|---------------|-------------------------------------|---------------------------------------------------|
+| **Gravity 800**    | `freefall_800_XXXXXX`[^1]  | `Gravity800`  | [`192.168.4.1`](http://192.168.4.1) | [`freefall800.local`](http://freefall800.local)   |
+| **Gravity 1150**   | `freefall_1150_XXXXXX`[^1] | `Gravity1150` | [`192.168.4.1`](http://192.168.4.1) | [`freefall1150.local`](http://freefall1150.local) |
+| **Gravity XT**     | `freefall_xt_XXXXXX`[^1]   | `GravityXT`   | [`192.168.4.1`](http://192.168.4.1) | [`freefallxt.local`](http://freefallxt.local)   |
+
+[^1] Last 6 hex characters of SSID is are the lower 3 bytes of WiFi MAC address.
 
 ### Station Mode
 When configured in Station mode, the device connects to a configured existing network. The IP address is assigned by the router over DHCP, but the controller still advertises an mDNS hostname: [`freefall800.local`](http://freefall800.local) by default, but this can be changed from the web app.
