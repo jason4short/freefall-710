@@ -6,7 +6,7 @@ pub mod adc;
 pub mod buzzer;
 pub mod encoder;
 pub mod fan;
-pub mod lcd;
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 pub mod lid_switch;
 pub mod thermistor;
 pub mod thermocouple;
@@ -19,9 +19,15 @@ pub mod nvs;
 pub mod ota;
 pub mod shared_flash;
 pub mod startup;
-pub mod ui_state;
+pub mod ui;
 
 pub use startup::{on_panic, run};
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DoorState {
+    Closed,
+    Open,
+}

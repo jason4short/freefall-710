@@ -114,6 +114,50 @@ impl<'d> AnyPin<'d> {
     pub unsafe fn clone_unchecked(&self) -> AnyPin<'d> {
         AnyPin::new(self.num)
     }
+
+    /// The pin as a peripheral output, to route through the GPIO matrix.
+    pub fn into_output_signal(self) -> interconnect::OutputSignal<'d> {
+        interconnect::OutputSignal::new()
+    }
+}
+
+/// Peripheral signals routed through the GPIO matrix.
+pub mod interconnect {
+    use core::marker::PhantomData;
+
+    /// A pin a peripheral drives, possibly through the matrix's inverter.
+    /// Nothing reads it: the only peripheral routed this way (I2S1, for the
+    /// Gravity XT's TFT) isn't modelled.
+    pub struct OutputSignal<'d> {
+        _lifetime: PhantomData<&'d mut ()>,
+    }
+
+    impl OutputSignal<'_> {
+        pub(crate) fn new() -> Self {
+            Self { _lifetime: PhantomData }
+        }
+
+        pub fn with_output_inverter(self, _invert: bool) -> Self {
+            self
+        }
+    }
+
+    /// What a peripheral's output can be routed to.
+    pub trait PeripheralOutput<'d> {
+        fn into_output_signal(self) -> OutputSignal<'d>;
+    }
+
+    impl<'d> PeripheralOutput<'d> for super::AnyPin<'d> {
+        fn into_output_signal(self) -> OutputSignal<'d> {
+            OutputSignal::new()
+        }
+    }
+
+    impl<'d> PeripheralOutput<'d> for OutputSignal<'d> {
+        fn into_output_signal(self) -> OutputSignal<'d> {
+            self
+        }
+    }
 }
 
 pub struct Input<'d> {
@@ -299,7 +343,7 @@ pub(crate) fn update(pin: u8, f: impl FnOnce(&mut PinState)) {
     }
 }
 
-async fn wait_for_edge(pin: u8, rising: bool, falling: bool) {
+pub(crate) async fn wait_for_edge(pin: u8, rising: bool, falling: bool) {
     let count =
         |p: &PinState| (if rising { p.rising } else { 0 }) + (if falling { p.falling } else { 0 });
     let start = count(&PINS.lock().unwrap()[pin as usize]);

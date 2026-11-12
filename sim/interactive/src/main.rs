@@ -23,6 +23,11 @@ mod bridge;
 mod panel;
 mod state;
 mod web;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each board uses only the widget kinds its panel needs"
+)]
 mod widgets;
 mod wifi;
 
@@ -41,8 +46,14 @@ use crate::state::{NetworkState, State};
 use crate::web::{Input, LOG_LINES_KEPT, Page};
 use crate::wifi::Wifi;
 
-/// The partition table programmed onto the flash.
-const PARTITION_CSV: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../partitions.csv");
+/// The partition table programmed onto the flash: the one for the model the
+/// firmware is built for.
+const PARTITION_CSV: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../partition_tables/",
+    env!("MODEL"),
+    ".csv"
+);
 
 /// Real time per step of the simulation loop.
 const STEP: std::time::Duration = std::time::Duration::from_millis(20);
@@ -269,6 +280,15 @@ fn main() {
         {
             let mut page = page.lock().unwrap();
             page.view = view;
+            for (id, data) in panel.data() {
+                if page
+                    .data
+                    .get(id)
+                    .is_none_or(|old| old.version != data.version)
+                {
+                    page.data.insert(id.into(), data);
+                }
+            }
             for line in new_lines {
                 page.log.push_back((log_base + log_seen, line));
                 log_seen += 1;

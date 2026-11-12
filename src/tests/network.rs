@@ -1,8 +1,9 @@
 use core::net::{Ipv4Addr, SocketAddrV4};
 
-use freefall_sim_kernel::{Config, Duration};
+use freefall_sim_kernel::{Config, Duration, Sim};
 use freefall_tb::mdns::{MDNS_GROUP, MDNS_PORT, MdnsResolver, QueryKind};
 use freefall_tb::wifi::{WifiClient, WifiNetwork};
+use serde_json::json;
 
 use super::setup_sim;
 use crate::device_config::{DeviceConfig, WifiConfig, WifiMode};
@@ -30,6 +31,65 @@ fn access_point_serves_status_and_page() {
             .unwrap()
             .starts_with("text/html")
     );
+}
+
+#[freefall_test::test]
+fn control_sets_fan_pause() {
+    let (mut sim, tb) = setup_sim(Config::default(), None);
+    let wifi = WifiConfig::default();
+    let client = WifiClient::new(&mut sim, wifi.ssid.as_str(), wifi.password.as_str());
+    assert!(
+        sim.run_until(Duration::from_secs(30), || client.http().is_some()),
+        "client never got an address from the access point"
+    );
+    let http = client.http().unwrap();
+    let fan_pause = |sim: &mut Sim| {
+        let status = http.get(sim, "/api/status").json()["fan_pause"].clone();
+        let control = http.get(sim, "/api/control").json()["fan_pause"].clone();
+        assert_eq!(status, control, "status and control disagree on fan_pause");
+        status
+    };
+
+    // Power on far below a set temperature, so the fan runs flat out
+    let request = json!({ "power_on": true, "set_temp_c": 120.0 });
+    assert_eq!(
+        http.post_json(&mut sim, "/api/control", &request).status,
+        200
+    );
+    sim.run_for(Duration::from_secs(3));
+    assert_eq!(fan_pause(&mut sim), false);
+    assert_eq!(tb.fan_duty(), 1.0);
+
+    // Pausing stops the fan, and setting it again leaves it paused
+    for _ in 0..2 {
+        let request = json!({ "fan_pause": true });
+        assert_eq!(
+            http.post_json(&mut sim, "/api/control", &request).status,
+            200
+        );
+        sim.run_for(Duration::from_secs(3));
+        assert_eq!(fan_pause(&mut sim), true);
+        assert_eq!(tb.fan_duty(), 0.0, "fan ran while paused");
+    }
+
+    // Requests that leave fan_pause out don't change it
+    let request = json!({ "set_temp_c": 125.0 });
+    assert_eq!(
+        http.post_json(&mut sim, "/api/control", &request).status,
+        200
+    );
+    sim.run_for(Duration::from_secs(3));
+    assert_eq!(fan_pause(&mut sim), true);
+
+    // An explicit null resumes the fan
+    let request = json!({ "fan_pause": null });
+    assert_eq!(
+        http.post_json(&mut sim, "/api/control", &request).status,
+        200
+    );
+    sim.run_for(Duration::from_secs(3));
+    assert_eq!(fan_pause(&mut sim), false);
+    assert_eq!(tb.fan_duty(), 1.0);
 }
 
 #[freefall_test::test]

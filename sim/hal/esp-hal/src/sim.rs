@@ -36,6 +36,11 @@ pub mod gpio {
     pub fn output(pin: u8) -> Option<bool> {
         PINS.lock().unwrap()[pin as usize].out
     }
+
+    /// Waits for the level on the pin to change, whoever changes it.
+    pub async fn wait_for_change(pin: u8) {
+        crate::gpio::wait_for_edge(pin, true, true).await
+    }
 }
 
 pub mod uart {
@@ -114,6 +119,37 @@ pub mod spi {
     pub fn pins(bus: Bus) -> (Option<u8>, Option<u8>, Option<u8>, Option<u8>) {
         let p = BUSES.lock().unwrap()[bus as usize].pins;
         (p.sck, p.mosi, p.miso, p.cs)
+    }
+}
+
+/// Fake 8-bit parallel output bus interface.
+/// This is used for Gravity XT TFT simulations in place of the I2S peripheral
+/// model. Since we can't use the HAL as an interface boundary, that boundary
+/// is defined in the firmware itself, and the sim side of that interface
+/// interfaces with the simulation through this API.
+pub mod parallel_bus {
+    use std::sync::Mutex;
+
+    /// A device on the bus.
+    pub trait ParallelDevice: Send {
+        /// Bytes clocked out by one transfer, in the order they were on the
+        /// bus. Control lines (chip select, data/command) are plain GPIOs the
+        /// device reads for itself.
+        fn write(&mut self, bytes: &[u8]);
+    }
+
+    static DEVICE: Mutex<Option<Box<dyn ParallelDevice>>> = Mutex::new(None);
+
+    /// Connects a device model to the bus, replacing any previous one.
+    pub fn attach(device: Box<dyn ParallelDevice>) {
+        *DEVICE.lock().unwrap() = Some(device);
+    }
+
+    /// Clocks `bytes` out on the bus, to the attached device if there is one.
+    pub fn write(bytes: &[u8]) {
+        if let Some(device) = DEVICE.lock().unwrap().as_mut() {
+            device.write(bytes);
+        }
     }
 }
 

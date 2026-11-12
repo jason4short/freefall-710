@@ -27,6 +27,7 @@ pub enum ServerDeviceStateUpdate {
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
     SetProbeName(u8, Option<FixedStr<128>>),
+    FanPause(bool),
 }
 pub static SERVER_DEVICE_STATE_UPDATE: Channel<
     CriticalSectionRawMutex,
@@ -40,6 +41,7 @@ pub struct ApiControlResponse {
     pub timer_duration_s: Option<u64>,
     pub probe_set_temp_c: [Option<f32>; 4],
     pub probe_name: [Option<String>; 4],
+    pub fan_pause: bool,
 }
 
 impl From<DeviceState> for ApiControlResponse {
@@ -49,6 +51,7 @@ impl From<DeviceState> for ApiControlResponse {
             timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             probe_set_temp_c: state.probe_set_temp,
             probe_name: state.probe_names.map(|n| n.map(String::from)),
+            fan_pause: state.fan_pause,
         }
     }
 }
@@ -65,6 +68,8 @@ pub(crate) struct ApiControlRequest {
     probe_set_temp_c: Option<ApiControlProbeRequest>,
     #[serde(default)]
     probe_name: Option<ApiControlProbeNameRequest>,
+    #[serde(default)]
+    fan_pause: OptionalField<bool>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -199,6 +204,12 @@ pub(crate) async fn handle_control_post(
             sender.send(ServerDeviceStateUpdate::Power(power_on)).await
         }
         OptionalField::Null => sender.send(ServerDeviceStateUpdate::Power(false)).await,
+        OptionalField::Missing => {}
+    };
+
+    match control.fan_pause {
+        OptionalField::Value(pause) => sender.send(ServerDeviceStateUpdate::FanPause(pause)).await,
+        OptionalField::Null => sender.send(ServerDeviceStateUpdate::FanPause(false)).await,
         OptionalField::Missing => {}
     };
 

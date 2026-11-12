@@ -1,5 +1,5 @@
 @startuml
-title FreeFall 800 - Front Panel UI
+title FreeFall 800/1150 - Front Panel UI
 
 [*] --> OFF
 ON -left> OFF : Ok hold (3s)
@@ -17,31 +17,34 @@ state ON {
         IDLE_PROBE4_TEMP ---> IDLE_PROBE3_TEMP : knob_down
         IDLE_PROBE4_TEMP ---> IDLE_TIMER : 10s | !en | knob up
         IDLE_TIMER ---> IDLE_PROBE4_TEMP : knob_down
-        IDLE_TIMER ---> IDLE_TEMP : 10s | knob up
+        IDLE_TIMER ---> IDLE_TEMP : 10s | !en | knob up
         IDLE_TEMP ---> IDLE_TIMER : knob_down
     }
     IDLE : Display cycles through temperatures and time
 
     IDLE -left-> SET_TIMER : Time push
-    SET_TIMER -left-> IDLE : Ok push\n(apply)
-    SET_TIMER -left-> IDLE : Connect push\n(cancel)
+    SET_TIMER -right-> IDLE : Ok push\n(apply)
+    SET_TIMER -right-> IDLE : Connect push\n(cancel)
+    SET_TIMER -right-> IDLE : Time push\n(back)
 
     IDLE -right-> SET_TEMP : Temp push
-    SET_TEMP -right-> IDLE : Ok push\n(apply)
-    SET_TEMP -right-> IDLE : Connect push\n(cancel)
+    SET_TEMP -left-> IDLE : Ok push\n(apply)
+    SET_TEMP -left-> IDLE : Connect push\n(cancel)
+    SET_TEMP -left-> IDLE : Temp push\n(back)
 
     IDLE --> SET_PROBE1_TEMP : MP push
     SET_PROBE1_TEMP --> IDLE : Ok push\n(apply)
     SET_PROBE1_TEMP --> IDLE : Connect push\n(cancel)
-    SET_PROBE1_TEMP --> SET_PROBE2_TEMP : MP push
+    SET_PROBE1_TEMP --> SET_PROBE2_TEMP : MP push | !en
     SET_PROBE2_TEMP --> IDLE : Ok push\n(apply)
     SET_PROBE2_TEMP --> IDLE : Connect push\n(cancel)
-    SET_PROBE2_TEMP --> SET_PROBE3_TEMP : MP push
+    SET_PROBE2_TEMP --> SET_PROBE3_TEMP : MP push | !en
     SET_PROBE3_TEMP --> IDLE : Ok push\n(apply)
     SET_PROBE3_TEMP --> IDLE : Connect push\n(cancel)
-    SET_PROBE3_TEMP --> SET_PROBE4_TEMP : MP push
+    SET_PROBE3_TEMP --> SET_PROBE4_TEMP : MP push | !en
     SET_PROBE4_TEMP --> IDLE : Ok push\n(apply)
     SET_PROBE4_TEMP --> IDLE : Connect push\n(cancel)
+    SET_PROBE4_TEMP --> IDLE : MP push | !en\n(back)
 
 }
 

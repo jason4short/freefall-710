@@ -138,6 +138,24 @@ const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ],
 };
 
+#[cfg(model = "gravity_xt")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_xt",
+    password: "GravityXT",
+    mdns_hostname: "freefallxt",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 37.7778, offset_c: -3.8889 },
+        ThermistorCalCurvePoint { temp_c: 54.4444, offset_c: -5.5556 },
+        ThermistorCalCurvePoint { temp_c: 107.2222, offset_c: -13.8889 },
+        ThermistorCalCurvePoint { temp_c: 135.0, offset_c: -19.4444 },
+        ThermistorCalCurvePoint { temp_c: 162.7778, offset_c: -27.7778 },
+        ThermistorCalCurvePoint { temp_c: 190.5556, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 329.4444, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 357.2222, offset_c: -41.6667 },
+        ThermistorCalCurvePoint { temp_c: 371.1111, offset_c: 33.3333 },
+    ],
+};
+
 #[derive(Clone, Copy)]
 pub struct PIDConfig {
     pub gain_p: f32,

@@ -1,5 +1,5 @@
 [target.xtensa-esp32-none-elf]
-runner = "espflash flash --erase-parts otadata --monitor --chip esp32"
+runner = "./flash.sh"
 
 [env]
 ESP_LOG="info"

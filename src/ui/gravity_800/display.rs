@@ -1,42 +1,26 @@
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
+//! Segment LCD of the Gravity 800 and 1150: the segment buffer, the HT1621 that drives the
+//! glass, and the task that keeps it up to date.
+
 use embassy_time::{Duration, Instant};
-use esp_hal::spi::master::{AnySpi, Config as SpiConfig};
-use esp_hal::spi::{BitOrder as SpiBitOrder, Mode as SpiMode};
-use esp_hal::time::Rate;
-use esp_hal::{
-    Async,
-    gpio::{self, AnyPin, Output},
-    spi::master::Spi,
-};
+use esp_hal::gpio::{self, AnyPin, Output};
+use esp_hal::spi::master::AnySpi;
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::info;
 
+use super::bus::{Bus, SEGMENT_BYTES};
+use super::render;
+use super::state::{UI_STATE, UIState};
+
 mod lcd_segments;
 
-pub static DISPLAY_STATE: Signal<CriticalSectionRawMutex, DisplayState> = Signal::new();
 #[derive(Clone, Copy, PartialEq)]
 pub enum SegmentState {
     Off,
     On,
     Blink,
     BlinkFast,
-}
-
-pub struct DisplayState {
-    pub backlight: bool,
-    pub characters: [(char, SegmentState); 4],
-    pub colon: SegmentState,
-    pub heat_top: SegmentState,
-    pub smoke: SegmentState,
-    pub heat_bottom: SegmentState,
-    pub bluetooth: SegmentState,
-    pub reload: SegmentState,
-    pub time: SegmentState,
-    pub temp: SegmentState,
-    pub probe: [SegmentState; 4],
 }
 
 impl SegmentState {
@@ -50,15 +34,49 @@ impl SegmentState {
     }
 }
 
-impl Default for DisplayState {
-    fn default() -> Self {
-        Self::new()
+pub struct Display<'a> {
+    bus: Bus<'a>,
+    backlight_pin: Output<'a>,
+
+    // What the LCD is to show. Set through the functions below, and written out by `update`.
+    backlight: bool,
+    characters: [(char, SegmentState); 4],
+    colon: SegmentState,
+    heat_top: SegmentState,
+    smoke: SegmentState,
+    heat_bottom: SegmentState,
+    bluetooth: SegmentState,
+    reload: SegmentState,
+    time: SegmentState,
+    temp: SegmentState,
+    probe: [SegmentState; 4],
+}
+
+fn or_byte_vec(a: &mut [u8; SEGMENT_BYTES], b: &[u8; SEGMENT_BYTES]) {
+    for i in 0..SEGMENT_BYTES {
+        a[i] |= b[i];
     }
 }
 
-impl DisplayState {
-    pub fn new() -> Self {
-        Self {
+impl<'a> Display<'a> {
+    pub fn new(
+        spi_periph: AnySpi<'a>,
+        sck_pin: AnyPin<'a>,
+        mosi_pin: AnyPin<'a>,
+        cs_pin: AnyPin<'a>,
+        backlight_pin: AnyPin<'a>,
+    ) -> Self {
+        let backlight_pin: gpio::Output<'_> = gpio::Output::new(
+            backlight_pin,
+            gpio::Level::High,
+            gpio::OutputConfig::default()
+                .with_drive_mode(gpio::DriveMode::PushPull)
+                .with_drive_strength(gpio::DriveStrength::_10mA),
+        );
+
+        Display {
+            bus: Bus::new(spi_periph, sck_pin, mosi_pin, cs_pin),
+            backlight_pin,
             backlight: false,
             characters: [(' ', SegmentState::Off); 4],
             colon: SegmentState::Off,
@@ -73,14 +91,20 @@ impl DisplayState {
         }
     }
 
-    fn or_byte_vec(a: &mut [u8; 10], b: &[u8; 10]) {
-        for i in 0..10 {
-            a[i] |= b[i];
-        }
+    fn init(&mut self) {
+        // Shut off backlight
+        self.backlight_pin.set_high();
+
+        self.bus.write_command([0x85, 0x20]); // BIAS 1/3 10:4 COM
+        self.bus.write_command([0x83, 0x00]); // RC 256K
+        self.bus.write_command([0x80, 0x00]); // SYS DIS
+        self.bus.write_command([0x80, 0xa0]); // WDT DIS
+        self.bus.write_command([0x80, 0x20]); // SYS EN
+        self.bus.write_command([0x80, 0x60]); // LCD ON
     }
 
-    fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; 10] {
-        let mut bytes = [0u8; 10];
+    fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; SEGMENT_BYTES] {
+        let mut bytes = [0u8; SEGMENT_BYTES];
 
         for (i, &(ch, state)) in self.characters.iter().enumerate() {
             if state.is_on(blink_on, blink_fast_on) {
@@ -125,61 +149,61 @@ impl DisplayState {
                     }
                     _ => continue, // Skip unsupported characters
                 };
-                Self::or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[char_index]);
+                or_byte_vec(&mut bytes, &lcd_segments::CHARACTER_TABLE[char_index]);
             }
         }
 
         if self.colon.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::COL as usize],
             );
         }
 
         if self.heat_top.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::HT1 as usize],
             );
         }
 
         if self.smoke.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::SMK as usize],
             );
         }
 
         if self.heat_bottom.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::HT2 as usize],
             );
         }
 
         if self.bluetooth.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::BT as usize],
             );
         }
 
         if self.reload.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::RLD as usize],
             );
         }
 
         if self.time.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::TIME as usize],
             );
         }
 
         if self.temp.is_on(blink_on, blink_fast_on) {
-            Self::or_byte_vec(
+            or_byte_vec(
                 &mut bytes,
                 &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::TEMP as usize],
             );
@@ -187,7 +211,7 @@ impl DisplayState {
 
         for (i, &en) in self.probe.iter().enumerate() {
             if en.is_on(blink_on, blink_fast_on) {
-                Self::or_byte_vec(
+                or_byte_vec(
                     &mut bytes,
                     &lcd_segments::CHARACTER_TABLE[lcd_segments::Character::MP1 as usize + i],
                 );
@@ -195,6 +219,40 @@ impl DisplayState {
         }
 
         bytes
+    }
+
+    /// Writes the segment buffer to the LCD, with blinking segments on or off as given.
+    async fn update(&mut self, blink_on: bool, blink_fast_on: bool) {
+        // Turn off backlight before updating display
+        if !self.backlight {
+            self.backlight_pin.set_high();
+        }
+
+        let segments = self.to_byte_vec(blink_on, blink_fast_on);
+        self.bus.write_segments(&segments).await;
+
+        // Turn on backlight after updating display
+        if self.backlight {
+            self.backlight_pin.set_low();
+        }
+    }
+
+    /// Turns every segment and the backlight off.
+    pub fn clear(&mut self) {
+        self.backlight = false;
+        self.clear_characters();
+        self.heat_top = SegmentState::Off;
+        self.smoke = SegmentState::Off;
+        self.heat_bottom = SegmentState::Off;
+        self.bluetooth = SegmentState::Off;
+        self.reload = SegmentState::Off;
+        self.time = SegmentState::Off;
+        self.temp = SegmentState::Off;
+        self.probe = [SegmentState::Off; 4];
+    }
+
+    pub fn set_backlight(&mut self, on: bool) {
+        self.backlight = on;
     }
 
     pub fn set_characters(&mut self, chars: [char; 4], blink: [bool; 4]) {
@@ -434,114 +492,29 @@ impl DisplayState {
     }
 }
 
-pub struct LcdDisplay<'a> {
-    disp_spi: Spi<'a, Async>,
-    backlight: Output<'a>,
-}
-
-impl<'a> LcdDisplay<'a> {
-    pub fn new(
-        spi_periph: AnySpi<'a>,
-        sck_pin: AnyPin<'a>,
-        mosi_pin: AnyPin<'a>,
-        cs_pin: AnyPin<'a>,
-        backlight_pin: AnyPin<'a>,
-    ) -> Self {
-        let disp_spi = Spi::new(
-            spi_periph,
-            SpiConfig::default()
-                .with_frequency(Rate::from_mhz(1))
-                .with_mode(SpiMode::_3) // Drive on fallint edge, sample on rising edge, clock idle high
-                .with_write_bit_order(SpiBitOrder::MsbFirst),
-        )
-        .unwrap()
-        .with_sck(sck_pin)
-        .with_mosi(mosi_pin)
-        .with_cs(cs_pin)
-        .into_async();
-
-        let backlight: gpio::Output<'_> = gpio::Output::new(
-            backlight_pin,
-            gpio::Level::High,
-            gpio::OutputConfig::default()
-                .with_drive_mode(gpio::DriveMode::PushPull)
-                .with_drive_strength(gpio::DriveStrength::_10mA),
-        );
-
-        LcdDisplay { disp_spi, backlight }
-    }
-
-    pub fn init_lcd(&mut self) {
-        // Shut off backlight
-        self.backlight.set_high();
-
-        let set_bias = [0x85u8, 0x20u8]; // BIAS 1/3 10:4 COM
-        let set_clk = [0x83u8, 0x00u8]; // RC 256K
-        let sys_off = [0x80u8, 0x00u8]; // SYS DIS
-        let wdt_dis = [0x80u8, 0xa0u8]; // WDT DIS
-        let sys_en = [0x80u8, 0x20u8]; // SYS EN
-        let lcd_on = [0x80u8, 0x60u8]; // LCD ON
-
-        let _ = self.disp_spi.write(&set_bias);
-        let _ = self.disp_spi.write(&set_clk);
-        let _ = self.disp_spi.write(&sys_off);
-        let _ = self.disp_spi.write(&wdt_dis);
-        let _ = self.disp_spi.write(&sys_en);
-        let _ = self.disp_spi.write(&lcd_on);
-    }
-
-    pub async fn update_display(
-        &mut self,
-        state: &DisplayState,
-        blink_on: bool,
-        blink_fast_on: bool,
-    ) {
-        // Turn off backlight before updating display
-        if !state.backlight {
-            self.backlight.set_high();
-        }
-
-        // Update display
-        let mut display_data = [0u8; 32];
-        display_data[0] = 0xA0;
-        display_data[17..27].copy_from_slice(&state.to_byte_vec(blink_on, blink_fast_on));
-        self.disp_spi
-            .transfer_in_place_async(&mut display_data)
-            .await
-            .unwrap();
-        self.disp_spi.flush_async().await.unwrap();
-
-        // Turn on backlight after updating display
-        if state.backlight {
-            self.backlight.set_low();
-        }
-    }
-}
-
 #[embassy_executor::task]
-pub async fn lcd_display_task(mut display: LcdDisplay<'static>) {
-    display.init_lcd();
+pub async fn display_task(mut display: Display<'static>) {
+    display.init();
     let mut last_blink_time = Instant::now();
     let mut blink_cnt = 0u8;
-    let mut state = DisplayState::new();
+    let mut ui_state = UIState::idle();
 
     loop {
         let new_state = embassy_time::with_deadline(
             last_blink_time + Duration::from_millis(250),
-            DISPLAY_STATE.wait(),
+            UI_STATE.wait(),
         )
         .await;
         match new_state {
             Ok(new_state) => {
-                state = new_state;
+                ui_state = new_state;
             }
             Err(_) => {
                 blink_cnt = (blink_cnt + 1) % 4;
                 last_blink_time = Instant::now();
             }
         };
-        display
-            .update_display(&state, blink_cnt >= 2, (blink_cnt & 1) == 1)
-            .await;
+        render::render(&ui_state, &mut display);
+        display.update(blink_cnt >= 2, (blink_cnt & 1) == 1).await;
     }
 }

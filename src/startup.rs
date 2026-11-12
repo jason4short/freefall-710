@@ -14,9 +14,11 @@ use static_cell::StaticCell;
 
 use log::{error, info};
 
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+use crate::lid_switch;
 use crate::{
-    adc, buzzer, device_config, device_state, encoder, fan, lcd, lid_switch, network, ota,
-    shared_flash, thermocouple, ui_state,
+    adc, buzzer, device_config, device_state, encoder, fan, network, ota, shared_flash,
+    thermocouple, ui,
 };
 
 // Holds a reference to the fan controller so the panic handler can steal it.
@@ -57,6 +59,34 @@ pub async fn run(spawner: Spawner) -> ! {
 
     info!("Embassy initialized!");
 
+    // Set up the display first, enabling PSRAM changes the flash cache configuration.
+    #[cfg(model = "gravity_xt")]
+    let tft_display = ui::Display::new(
+        peripherals.I2S1,
+        peripherals.DMA_I2S1,
+        peripherals.PSRAM,
+        ui::DisplayPins {
+            bus: ui::BusPins {
+                data: [
+                    peripherals.GPIO19.into(),
+                    peripherals.GPIO21.into(),
+                    peripherals.GPIO26.into(),
+                    peripherals.GPIO22.into(),
+                    peripherals.GPIO12.into(),
+                    peripherals.GPIO33.into(),
+                    peripherals.GPIO25.into(),
+                    peripherals.GPIO27.into(),
+                ],
+                wr: peripherals.GPIO18.into(),
+                dc: peripherals.GPIO5.into(),
+                cs: peripherals.GPIO2.into(),
+                rd: peripherals.GPIO0.into(),
+            },
+            reset: peripherals.GPIO4.into(),
+            backlight: peripherals.GPIO32.into(),
+        },
+    );
+
     static PT_MEM: StaticCell<[u8; PARTITION_TABLE_MAX_LEN]> = StaticCell::new();
     static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash>> =
         StaticCell::new();
@@ -79,7 +109,8 @@ pub async fn run(spawner: Spawner) -> ! {
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
     // Configure display peripherals
-    let lcd_display = lcd::LcdDisplay::new(
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    let lcd_display = ui::Display::new(
         peripherals.SPI3.into(),
         peripherals.GPIO22.into(),
         peripherals.GPIO23.into(),
@@ -88,39 +119,74 @@ pub async fn run(spawner: Spawner) -> ! {
     );
 
     // Configure door switch input
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     let lid_sw = lid_switch::LidSwitch::new(peripherals.GPIO25.into());
 
     // Configure fan controller, and publish it to the panic handler
     static FAN_CTRL_CELL: StaticCell<fan::FanController<'static>> = StaticCell::new();
-    let fan_ctrl = FAN_CTRL_CELL.init(fan::FanController::new(
-        peripherals.MCPWM0,
-        peripherals.GPIO17.into(),
-    ));
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    let fan_pin = peripherals.GPIO17;
+    #[cfg(model = "gravity_xt")]
+    let fan_pin = peripherals.GPIO13;
+    let fan_ctrl = FAN_CTRL_CELL.init(fan::FanController::new(peripherals.MCPWM0, fan_pin.into()));
     FAN_CTRL.store(fan_ctrl, Ordering::Release);
 
     // Configure encoder knob
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     let encoder = encoder::Encoder::new(
         peripherals.PCNT,
         peripherals.GPIO18.into(),
         peripherals.GPIO5.into(),
     );
 
+    #[cfg(model = "gravity_xt")]
+    let encoder = encoder::Encoder::new(
+        peripherals.PCNT,
+        peripherals.GPIO34.into(),
+        peripherals.GPIO39.into(),
+    );
+
     // Configure thermocouple peripheral
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     let thermo = thermocouple::Thermocouple::new(
         peripherals.SPI2.into(),
         peripherals.GPIO27.into(),
         peripherals.GPIO4.into(),
     );
 
+    #[cfg(model = "gravity_xt")]
+    let thermo = thermocouple::Thermocouple::new(
+        peripherals.SPI2.into(),
+        peripherals.GPIO23.into(),
+        peripherals.GPIO14.into(),
+    );
+
     // Spawn tasks and enable interrupts
     encoder.enable_interrupt();
+
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
+    #[cfg(model = "gravity_xt")]
+    spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO35.into()).unwrap());
+
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
+    #[cfg(model = "gravity_xt")]
+    spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO15.into()).unwrap());
+
     spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
-    spawner.spawn(lcd::lcd_display_task(lcd_display).unwrap());
+
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    spawner.spawn(ui::display_task(lcd_display).unwrap());
+
+    #[cfg(model = "gravity_xt")]
+    spawner.spawn(ui::display_task(tft_display).unwrap());
+
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
+
     spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
-    spawner.spawn(ui_state::ui_task().unwrap());
+    spawner.spawn(ui::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
     spawner.spawn(network::network_task(wifi_controller, interfaces, seed).unwrap());

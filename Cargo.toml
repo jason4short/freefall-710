@@ -10,6 +10,7 @@ path = "./src/bin/main.rs"
 
 [build-dependencies]
 embundler = { version = "0.1", git = "https://gitlab.com/prbs23/embundler.git" }
+png = "0.18.1"
 
 [dependencies]
 esp32 = { version = "0.40.2" }
@@ -74,6 +75,8 @@ ryu = { version = "1.0.23", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless = "0.9.3"
 nb = "1.1"
+embedded-graphics = "0.8.2"
+u8g2-fonts = "0.8.0"
 edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
 simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
 

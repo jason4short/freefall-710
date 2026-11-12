@@ -1,18 +1,18 @@
 //! Model of the Gravity 800 controller's 4 segment LCD panel.
-//! The character mappings are defined in src/lcd/lcd_segments.json, and the
+//! The character mappings are defined in src/ui/gravity_800/display/lcd_segments.json, and the
 //! model reuses the generated character lookup table.
 
 use crate::ht1621::{Ht1621, RAM_SIZE};
 
 mod lcd_segments {
-    include!("../../../../src/lcd/lcd_segments.rs");
+    include!("../../../../src/ui/gravity_800/display/lcd_segments.rs");
 }
 
 use lcd_segments::{CHARACTER_TABLE, Character as Row, SEGMENT_TABLE};
 
 /// The firmware writes a segment vector at bytes 17 to 26 of an HT1621
-/// write frame that starts at RAM address 0 (see `update_display` in
-/// `src/lcd.rs`). The frame's first 9 bits are the mode and the address.
+/// write frame that starts at RAM address 0 (see `Display::update` in
+/// `src/ui/gravity_800/display.rs`). The frame's first 9 bits are the mode and the address.
 const VECTOR_FRAME_BYTE: usize = 17;
 
 /// The RAM address, and bit within its 4-bit word, that bit `bit` of byte

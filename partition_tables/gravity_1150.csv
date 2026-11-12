@@ -1,5 +1,3 @@
-# Partition layout matching the factory Gravity 800 firmware (8 MB flash).
-# Extracted from firmware_dump2.bin (partition table @ 0x8000).
 # Name,   Type, SubType,  Offset,    Size
 nvs,      data, nvs,      0x9000,    0x4000
 otadata,  data, ota,      0xD000,    0x2000

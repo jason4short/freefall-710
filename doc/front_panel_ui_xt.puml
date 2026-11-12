@@ -1,0 +1,58 @@
+@startuml
+title FreeFall XT - Front Panel UI
+
+[*] --> OFF
+ON -left> OFF : Power hold (3s)
+
+state ON {
+    OFF --> IDLE_TEMP : Power
+
+    IDLE_TEMP ---> IDLE_TIMER : knob_down
+    IDLE_TEMP -r-> SET_TEMP : Temp push
+    SET_TEMP -l-> IDLE_TEMP : Temp push\n(apply)
+    SET_TEMP -l-> IDLE_TEMP : Temp hold\n(cancel)
+    IDLE_TEMP ---> SET_TIMER : Time push
+    IDLE_TEMP -d--> IDLE_PROBE1_TEMP : 10s | knob up | Disp push
+
+    IDLE_PROBE1_TEMP -u--> IDLE_TEMP : knob_down
+    IDLE_PROBE1_TEMP -r-> SET_PROBE1_TEMP : Temp push
+    SET_PROBE1_TEMP -l-> IDLE_PROBE1_TEMP : Temp push\n(apply)
+    SET_PROBE1_TEMP -l-> IDLE_PROBE1_TEMP : Temp hold\n(cancel)
+    SET_PROBE1_TEMP --> IDLE_PROBE2_TEMP : Disp push
+    IDLE_PROBE1_TEMP -d--> IDLE_PROBE2_TEMP : 10s | !en | knob up | Disp push
+
+    IDLE_PROBE2_TEMP -u--> IDLE_PROBE1_TEMP : knob_down
+    IDLE_PROBE2_TEMP -r-> SET_PROBE2_TEMP : Temp push
+    SET_PROBE2_TEMP -l-> IDLE_PROBE2_TEMP : Temp push\n(apply)
+    SET_PROBE2_TEMP -l-> IDLE_PROBE2_TEMP : Temp hold\n(cancel)
+    SET_PROBE2_TEMP --> IDLE_PROBE3_TEMP : Disp push
+    IDLE_PROBE2_TEMP -d--> IDLE_PROBE3_TEMP : 10s | !en | knob up | Disp push
+
+    IDLE_PROBE3_TEMP -u--> IDLE_PROBE2_TEMP : knob_down
+    IDLE_PROBE3_TEMP -r-> SET_PROBE3_TEMP : Temp push
+    SET_PROBE3_TEMP -l-> IDLE_PROBE3_TEMP : Temp push\n(apply)
+    SET_PROBE3_TEMP -l-> IDLE_PROBE3_TEMP : Temp hold\n(cancel)
+    SET_PROBE3_TEMP --> IDLE_PROBE4_TEMP : Disp push
+    IDLE_PROBE3_TEMP -d--> IDLE_PROBE4_TEMP : 10s | !en | knob up | Disp push
+
+    IDLE_PROBE4_TEMP -u--> IDLE_PROBE3_TEMP : knob_down
+    IDLE_PROBE4_TEMP -r-> SET_PROBE4_TEMP : Temp push
+    SET_PROBE4_TEMP -l-> IDLE_PROBE4_TEMP : Temp push\n(apply)
+    SET_PROBE4_TEMP -l-> IDLE_PROBE4_TEMP : Temp hold\n(cancel)
+    SET_PROBE4_TEMP --> IDLE_TIMER : Disp push
+    IDLE_PROBE4_TEMP -d--> IDLE_TIMER : 10s | !en | knob up | Disp push
+
+    IDLE_TIMER -u--> IDLE_PROBE4_TEMP : knob_down
+    IDLE_TIMER -r-> SET_TIMER : Time push
+    SET_TIMER -l-> IDLE_TIMER : Time push\n(apply)
+    SET_TIMER -l-> IDLE_TIMER : Time hold\n(cancel)
+    IDLE_TIMER ---> SET_TEMP: Temp push
+    IDLE_PROBE1_TEMP ---> SET_TIMER : Time push
+    IDLE_PROBE2_TEMP ---> SET_TIMER : Time push
+    IDLE_PROBE3_TEMP ---> SET_TIMER : Time push
+    IDLE_PROBE4_TEMP ---> SET_TIMER : Time push
+
+    IDLE_TIMER ---> IDLE_TEMP : 10s | !en | knob up | Disp push
+}
+
+@enduml

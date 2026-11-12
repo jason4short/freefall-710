@@ -1,6 +1,8 @@
 @startuml
 title: FreeFall 800 - Tasks
 
+!pragma layout smetana
+
 package "adc.rs" {
     interface BUTTON_CHANNEL
     interface BOARD_TEMP
@@ -44,16 +46,13 @@ package "device_state.rs" {
 }
 
 
-package "lcd.rs" {
-    interface DISPLAY_STATE
-    DISPLAY_STATE --> [LCD Task]
-}
-
-package "ui_state.rs" {
+package "ui.rs" {
     interface UI_DEVICE_STATE_UPDATE
-    [UI Task] --> DISPLAY_STATE
+    interface UI_STATE
+    [UI Task] --> UI_STATE
     [UI Task] --> UI_DEVICE_STATE_UPDATE
     [UI Task] --> BUZZ_CMD
+    UI_STATE --> [Display Task]
 }
 
 package "device_config.rs" {
@@ -86,10 +85,10 @@ package "network.rs" {
     UI_DEVICE_STATE_UPDATE --> [Device State Task]
     SERVER_DEVICE_STATE_UPDATE --> [Device State Task]
     DEVICE_CONFIG_UPDATE --> [Device Config Task]
-    DEVICE_CONFIG ----> [Network Task]
-    DEVICE_CONFIG ---> [mdns]
-    DEVICE_CONFIG --> [Fan Task]
-    DEVICE_CONFIG --> [UI Task]
+    DEVICE_CONFIG -----> [Network Task]
+    DEVICE_CONFIG ----> [mdns]
+    DEVICE_CONFIG ---> [Fan Task]
+    DEVICE_CONFIG ---> [UI Task]
     DEVICE_STATE_CHANGE --> http
     HISTORY --> http
     DEVICE_STATE_CHANGE --> [UI Task]

@@ -39,6 +39,12 @@ impl Duration {
     pub const fn as_hours(&self) -> u64 {
         self.0 / 3_600_000_000
     }
+    pub const fn saturating_add(self, rhs: Self) -> Self {
+        Self(self.0.saturating_add(rhs.0))
+    }
+    pub const fn saturating_sub(self, rhs: Self) -> Self {
+        Self(self.0.saturating_sub(rhs.0))
+    }
 }
 
 // As in the real crate (via fugit), these panic on overflow in every build

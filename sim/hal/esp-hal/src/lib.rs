@@ -8,11 +8,13 @@
 pub mod clock;
 pub mod efuse;
 pub mod gpio;
+pub mod i2s;
 pub mod interrupt;
 pub mod ledc;
 pub mod mcpwm;
 pub mod pcnt;
 pub mod peripherals;
+pub mod psram;
 pub mod rng;
 pub mod sha;
 pub mod sim;

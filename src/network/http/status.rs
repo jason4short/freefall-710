@@ -10,9 +10,9 @@ use serde::Serialize;
 use log::info;
 
 use crate::{
+    DoorState,
     device_config::{self, TemperatureUnit},
     device_state::{self, DeviceState},
-    lid_switch::LidState,
 };
 
 use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
@@ -28,6 +28,7 @@ pub struct ApiStatusResponse {
     pub probe_set_temp_c: [Option<f32>; 4],
     pub probe_name: [Option<String>; 4],
     pub fan_speed_pct: u8,
+    pub fan_pause: bool,
     pub power_on: bool,
     pub lid_open: bool,
     pub temp_unit_f: bool,
@@ -48,6 +49,7 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
             current_temp_c: state.current_temp,
             set_temp_c: state.set_temp,
             fan_speed_pct: state.fan_speed,
+            fan_pause: state.fan_pause,
             timer_remaining_s: timer_remaining,
             timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             thermocouple_temp_c: state.thermocouple_temp,
@@ -55,7 +57,11 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
             probe_set_temp_c: state.probe_set_temp,
             probe_name: state.probe_names.map(|n| n.map(String::from)),
             power_on: state.power_on,
-            lid_open: state.lid_state == LidState::Open,
+            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            lid_open: state.lid_state == DoorState::Open,
+            #[cfg(model = "gravity_xt")]
+            lid_open: (state.hopper_lid_state == DoorState::Open)
+                || (state.ash_door_state == DoorState::Open),
             temp_unit_f,
         }
     }
