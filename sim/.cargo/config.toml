@@ -1,0 +1,30 @@
+# The testbench is built for the host, not the ESP32. Cargo merges this file
+# with the firmware's ../.cargo/config.toml, so every xtensa setting there has
+# to be overridden here:
+#  * build.target        - replaced by the host triple
+#  * build.rustflags     - superseded by the target-specific rustflags below
+#                          (otherwise `-nostartfiles` reaches the host linker)
+#  * unstable.build-std  - arrays are merged, not replaced, so the firmware's
+#                          ["alloc", "core"] cannot be removed; adding "std"
+#                          makes the merged list a complete host sysroot
+[build]
+target = "x86_64-unknown-linux-gnu"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["--cfg", "freefall_sim"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+# The firmware reads developer defaults at compile time with option_env!,
+# typically set in a personal ~/.cargo/config.toml. Tests must see the stock
+# firmware defaults on every machine. Cargo cannot unset an inherited [env]
+# entry, but the firmware treats an empty value as unset.
+#
+# These are plain strings because cargo refuses to merge a `{ value, force }`
+# table with a plain string of the same name in another config file. Without
+# `force`, a variable exported in the shell still wins over these.
+[env]
+DEFAULT_SSID               = ""
+DEFAULT_PASSWORD           = ""
+FREEFALL_CORS_ALLOW_ORIGIN = ""

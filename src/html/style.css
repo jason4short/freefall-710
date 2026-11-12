@@ -267,10 +267,32 @@ section#sectionConfig {
 .toggle-switch {
   position: relative;
   display: inline-block;
+  flex-shrink: 0;
   width: 1.765lh;
   height: 1lh;
 }
 .toggle-switch input { opacity: 0; width: 0; height: 0; }
+
+/* Small toggle that sits in a card's label row, right-aligned */
+.card-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.mini-toggle {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+.mini-toggle .toggle-label {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.mini-toggle .toggle-label.alarm { color: var(--red); }
+.mini-toggle .toggle-switch { font-size: 1rem; }
 .toggle-slider {
   position: absolute;
   cursor: pointer;

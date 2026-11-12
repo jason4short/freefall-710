@@ -1,0 +1,205 @@
+//! Testbench side of the radio: which networks are in range, and the frames
+//! going to and from the firmware's interfaces.
+
+use core::task::{Context, Poll, Waker};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use crate::wifi::{Config, sta::StationConfig};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Iface {
+    Station = 0,
+    AccessPoint = 1,
+}
+
+/// What the radio is currently doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RadioState {
+    /// No configuration applied yet.
+    Idle,
+    Station {
+        ssid: String,
+        connected: bool,
+    },
+    AccessPoint {
+        ssid: String,
+        password: String,
+    },
+}
+
+pub(crate) struct Link {
+    pub up: bool,
+    pub to_firmware: VecDeque<Vec<u8>>,
+    pub from_firmware: VecDeque<Vec<u8>>,
+    pub driver_waker: Option<Waker>,
+    pub testbench_wakers: Vec<Waker>,
+}
+
+impl Link {
+    fn wait(&mut self, waker: &Waker) {
+        if !self.testbench_wakers.iter().any(|w| w.will_wake(waker)) {
+            self.testbench_wakers.push(waker.clone());
+        }
+    }
+
+    const fn new() -> Self {
+        Self {
+            up: false,
+            to_firmware: VecDeque::new(),
+            from_firmware: VecDeque::new(),
+            driver_waker: None,
+            testbench_wakers: Vec::new(),
+        }
+    }
+}
+
+pub(crate) struct Radio {
+    pub config: Option<Config>,
+    links: [Link; 2],
+    networks: Vec<(String, String)>,
+    pub controller_wakers: Vec<Waker>,
+}
+
+impl Radio {
+    pub fn link(&self, iface: Iface) -> &Link {
+        &self.links[iface as usize]
+    }
+
+    pub fn link_mut(&mut self, iface: Iface) -> &mut Link {
+        &mut self.links[iface as usize]
+    }
+
+    pub fn can_join(&self, sta: &StationConfig) -> bool {
+        self.networks
+            .iter()
+            .any(|(ssid, password)| ssid == sta.ssid.as_str() && *password == sta.password)
+    }
+
+    /// Changes a link's state. Frames queued in either direction belong to the
+    /// old association and are dropped.
+    pub fn set_link(&mut self, iface: Iface, up: bool) {
+        let link = &mut self.links[iface as usize];
+        if link.up == up {
+            return;
+        }
+        link.up = up;
+        link.to_firmware.clear();
+        link.from_firmware.clear();
+        let wakers = link.driver_waker.take().into_iter();
+        for waker in wakers
+            .chain(link.testbench_wakers.drain(..))
+            .chain(self.controller_wakers.drain(..))
+        {
+            waker.wake();
+        }
+    }
+
+    pub fn transmit(&mut self, iface: Iface, frame: Vec<u8>) {
+        let link = &mut self.links[iface as usize];
+        if !link.up {
+            return;
+        }
+        link.from_firmware.push_back(frame);
+        for waker in link.testbench_wakers.drain(..) {
+            waker.wake();
+        }
+    }
+}
+
+pub(crate) static RADIO: Mutex<Radio> = Mutex::new(Radio {
+    config: None,
+    links: [Link::new(), Link::new()],
+    networks: Vec::new(),
+    controller_wakers: Vec::new(),
+});
+
+/// MAC address of an interface: the station uses the factory address, the
+/// access point the next one, as on the ESP32.
+pub fn mac_address(iface: Iface) -> [u8; 6] {
+    let mut mac = esp_hal::efuse::base_mac_address().as_bytes();
+    mac[5] = mac[5].wrapping_add(iface as u8);
+    mac
+}
+
+/// Puts a WPA2 network in range of the station.
+pub fn add_network(ssid: &str, password: &str) {
+    let mut radio = RADIO.lock().unwrap();
+    radio.networks.retain(|(s, _)| s != ssid);
+    radio.networks.push((ssid.into(), password.into()));
+}
+
+/// Takes a network out of range. A station connected to it is disconnected.
+pub fn remove_network(ssid: &str) {
+    let mut radio = RADIO.lock().unwrap();
+    radio.networks.retain(|(s, _)| s != ssid);
+    let joined = matches!(&radio.config, Some(Config::Station(sta)) if sta.ssid.as_str() == ssid);
+    if joined {
+        radio.set_link(Iface::Station, false);
+    }
+}
+
+pub fn state() -> RadioState {
+    let radio = RADIO.lock().unwrap();
+    match &radio.config {
+        None => RadioState::Idle,
+        Some(Config::Station(sta)) => RadioState::Station {
+            ssid: sta.ssid.as_str().into(),
+            connected: radio.link(Iface::Station).up,
+        },
+        Some(Config::AccessPoint(ap)) => {
+            RadioState::AccessPoint { ssid: ap.ssid.as_str().into(), password: ap.password.clone() }
+        }
+    }
+}
+
+/// Whether an interface can currently carry frames.
+pub fn link_up(iface: Iface) -> bool {
+    RADIO.lock().unwrap().link(iface).up
+}
+
+/// Delivers an Ethernet frame to the firmware. Dropped if the link is down.
+pub fn send(iface: Iface, frame: Vec<u8>) {
+    let mut radio = RADIO.lock().unwrap();
+    let link = radio.link_mut(iface);
+    if !link.up {
+        return;
+    }
+    link.to_firmware.push_back(frame);
+    if let Some(waker) = link.driver_waker.take() {
+        waker.wake();
+    }
+}
+
+/// The next Ethernet frame the firmware transmitted, if one is waiting.
+pub fn try_recv(iface: Iface) -> Option<Vec<u8>> {
+    RADIO
+        .lock()
+        .unwrap()
+        .link_mut(iface)
+        .from_firmware
+        .pop_front()
+}
+
+/// Polls for the next frame the firmware transmitted. When there is none,
+/// the context's waker is woken on the next frame or link change.
+pub fn poll_recv(iface: Iface, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
+    let mut radio = RADIO.lock().unwrap();
+    let link = radio.link_mut(iface);
+    match link.from_firmware.pop_front() {
+        Some(frame) => Poll::Ready(frame),
+        None => {
+            link.wait(cx.waker());
+            Poll::Pending
+        }
+    }
+}
+
+/// Like [`link_up`], and wakes the context's waker when the link changes or
+/// the firmware transmits.
+pub fn poll_link_up(iface: Iface, cx: &mut Context<'_>) -> bool {
+    let mut radio = RADIO.lock().unwrap();
+    let link = radio.link_mut(iface);
+    link.wait(cx.waker());
+    link.up
+}

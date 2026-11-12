@@ -8,14 +8,17 @@ use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 use log::info;
 
 use crate::{
-    adc,
+    DoorState, adc,
     device_config::{self, FixedStr},
-    fan, history_store, lid_switch,
+    fan, history_store,
     network::http::control,
-    thermocouple, ui_state,
+    thermocouple, ui,
 };
 
-pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 3> = Watch::new();
+#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+use crate::lid_switch;
+
+pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
 
 // Combine the readings from selected temperature sensors to compute current
 // temperature. Returns `None` only when none of the enabled sources have a valid reading.
@@ -29,12 +32,16 @@ fn resolve_current_temp(
 
     if cfg.thermocouple
         && let Some(t) = thermocouple_temp
+        && t.is_finite()
     {
         samples[n] = t;
         n += 1;
     }
     for (selected, temp) in cfg.probe.iter().zip(probe_temp.iter()) {
-        if *selected && let Some(t) = temp {
+        if *selected
+            && let Some(t) = temp
+            && t.is_finite()
+        {
             samples[n] = *t;
             n += 1;
         }
@@ -69,7 +76,13 @@ pub struct DeviceState {
     pub timer: Option<(HalDuration, HalInstant)>,
     pub probe_set_temp: [Option<f32>; 4],
     pub probe_names: [Option<FixedStr<128>>; 4],
-    pub lid_state: lid_switch::LidState,
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    pub lid_state: DoorState,
+    #[cfg(model = "gravity_xt")]
+    pub hopper_lid_state: DoorState,
+    #[cfg(model = "gravity_xt")]
+    pub ash_door_state: DoorState,
+    pub fan_pause: bool,
 
     pub current_temp: Option<f32>,
     pub thermocouple_temp: Option<f32>,
@@ -85,7 +98,13 @@ impl DeviceState {
             timer: None,
             probe_set_temp: [None; 4],
             probe_names: [None; 4],
-            lid_state: lid_switch::LidState::Closed,
+            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            lid_state: DoorState::Closed,
+            #[cfg(model = "gravity_xt")]
+            hopper_lid_state: DoorState::Closed,
+            #[cfg(model = "gravity_xt")]
+            ash_door_state: DoorState::Closed,
+            fan_pause: false,
             current_temp: None,
             thermocouple_temp: None,
             probe_temp: [None; 4],
@@ -97,7 +116,7 @@ impl DeviceState {
 #[embassy_executor::task]
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
-    let ui_state_update = ui_state::UI_DEVICE_STATE_UPDATE.receiver();
+    let ui_state_update = ui::UI_DEVICE_STATE_UPDATE.receiver();
     let server_state_update = control::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
     let mut last_sample_time = Instant::now();
@@ -115,7 +134,10 @@ pub async fn device_state_task() {
         let event = select6(
             thermocouple::THERMOCOUPLE_VALUE.wait(),
             adc::PROBE_TEMPS.wait(),
+            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
             lid_switch::LID_STATE_SIGNAL.wait(),
+            #[cfg(model = "gravity_xt")]
+            adc::DOOR_STATE_SIGNAL.wait(),
             fan::FAN_DUT_STATE_UPDATE.wait(),
             ui_state_update.receive(),
             server_state_update.receive(),
@@ -148,14 +170,20 @@ pub async fn device_state_task() {
                     &state.probe_temp,
                 );
             }
+            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
             Either6::Third(lid_state) => {
                 state.lid_state = lid_state;
+            }
+            #[cfg(model = "gravity_xt")]
+            Either6::Third((hopper_lid_state, ash_door_state)) => {
+                state.hopper_lid_state = hopper_lid_state;
+                state.ash_door_state = ash_door_state;
             }
             Either6::Fourth(fan_speed) => {
                 state.fan_speed = fan_speed;
             }
             Either6::Fifth(update) => match update {
-                ui_state::UIDeviceStateUpdate::Power(on) => {
+                ui::UIDeviceStateUpdate::Power(on) => {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
                         record_now = true;
@@ -169,16 +197,19 @@ pub async fn device_state_task() {
                         state.timer = None;
                         state.probe_set_temp = [None; 4];
                         state.set_temp = None;
+                        state.fan_pause = false;
                     }
                     state.power_on = on;
                 }
-                ui_state::UIDeviceStateUpdate::SetTemp(temp) => {
-                    state.set_temp = temp;
-                    record_now = true;
+                ui::UIDeviceStateUpdate::SetTemp(temp) => {
+                    if temp.is_none() || state.power_on {
+                        state.set_temp = temp;
+                        record_now = true;
+                    }
                 }
-                ui_state::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
+                ui::UIDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.is_none_or(|(_, s)| instant > s) {
+                        if state.power_on && state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }
@@ -190,9 +221,14 @@ pub async fn device_state_task() {
                         }
                     }
                 },
-                ui_state::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp;
-                    record_now = true;
+                ui::UIDeviceStateUpdate::SetProbeTemp(probe, temp) => {
+                    if temp.is_none() || state.power_on {
+                        state.probe_set_temp[probe as usize] = temp;
+                        record_now = true;
+                    }
+                }
+                ui::UIDeviceStateUpdate::TogglePause => {
+                    state.fan_pause = !state.fan_pause;
                 }
             },
             Either6::Sixth(update) => match update {
@@ -210,16 +246,19 @@ pub async fn device_state_task() {
                         state.timer = None;
                         state.probe_set_temp = [None; 4];
                         state.set_temp = None;
+                        state.fan_pause = false;
                     }
                     state.power_on = on;
                 }
                 control::ServerDeviceStateUpdate::SetTemp(temp) => {
-                    state.set_temp = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.set_temp = temp;
+                        record_now = true;
+                    }
                 }
                 control::ServerDeviceStateUpdate::SetTime(dur, instant) => match dur {
                     Some(d) => {
-                        if state.timer.is_none_or(|(_, s)| instant > s) {
+                        if state.power_on && state.timer.is_none_or(|(_, s)| instant > s) {
                             state.timer = Some((d, instant));
                         }
                     }
@@ -232,11 +271,16 @@ pub async fn device_state_task() {
                     }
                 },
                 control::ServerDeviceStateUpdate::SetProbeTemp(probe, temp) => {
-                    state.probe_set_temp[probe as usize] = temp;
-                    record_now = true;
+                    if temp.is_none() || state.power_on {
+                        state.probe_set_temp[probe as usize] = temp;
+                        record_now = true;
+                    }
                 }
                 control::ServerDeviceStateUpdate::SetProbeName(probe, name) => {
                     state.probe_names[probe as usize] = name;
+                }
+                control::ServerDeviceStateUpdate::FanPause(pause) => {
+                    state.fan_pause = pause;
                 }
             },
         }

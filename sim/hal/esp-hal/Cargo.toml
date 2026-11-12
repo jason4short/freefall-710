@@ -1,0 +1,13 @@
+[package]
+name    = "esp-hal"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+# The real crate provides the critical-section implementation; so does this one.
+critical-section = { workspace = true, features = ["std"] }
+embassy-time.workspace = true
+esp-sim-macros = { path = "../esp-sim-macros" }
+esp32.workspace = true
+nb.workspace = true
+sha2 = "0.10"

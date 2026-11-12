@@ -20,7 +20,7 @@ variables:
 .models:
   parallel:
     matrix:
-      - FREEFALL_MODEL: [gravity_800, gravity_1150]
+      - FREEFALL_MODEL: [gravity_800, gravity_1150, gravity_xt]
 
 default:
   image: espressif/idf-rust:esp32_1.95.0.0
@@ -74,12 +74,33 @@ build:
       - target/xtensa-esp32-none-elf/release/freefall_fw_${FREEFALL_MODEL}.ota.bin
     expire_in: 1 week
 
+# Host simulation tests. Same stage as build, so they run alongside the
+# firmware compiles rather than after them.
+sim-test:
+  stage: build
+  extends: .models
+  cache:
+    # The sim is its own workspace with its own lock file and target dir, so
+    # it gets a cache of its own rather than fighting the firmware builds
+    # over target/.
+    key:
+      prefix: sim
+      files:
+        - sim/Cargo.lock
+    paths:
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+      - .cargo-home/git/db/
+      - sim/target/
+  script:
+    - cargo sim-test -- --test-threads=4
+
 publish:
   stage: publish
   # Disable cache for publish job. It's purpose is to speed up compiles, and the publish
   # job does not compile anything. By having the cache persisted into this job non-artifact
   # files could be uploaded as packages accidentally. Only artifacts from build job, that we
-  # want to release are in the workspace 
+  # want to release are in the workspace
   cache: []
   needs:
     - build

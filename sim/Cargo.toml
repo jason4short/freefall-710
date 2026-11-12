@@ -1,0 +1,116 @@
+# Host simulation infrastructure for FreeFall firmware.
+#
+# Components:
+# - freefall_800_sim:    Simulation workspace
+#   - freefall_800_fw:   Firmware source, compiled as a library to link into the simulation
+#   - hal/*:             Mocks for esp-rs abstraction APIs
+#   - kernel:            Simulation kernel the firmware and testbench run on
+#   - tb:                Testbench: hardware models of controller and grill
+#   - test, test/macros: Rust test infrastructure
+[package]
+name    = "freefall_800_fw"
+edition.workspace = true
+version.workspace = true
+build   = "../build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+name = "freefall_800_fw"
+path = "../src/lib.rs"
+doctest = false
+
+[build-dependencies]
+embundler = { version = "0.1", git = "https://gitlab.com/prbs23/embundler.git" }
+png = "0.18.1"
+
+[dependencies]
+esp32.workspace = true
+esp-hal.workspace = true
+esp-storage.workspace = true
+esp-nvs.workspace = true
+esp-rtos.workspace = true
+esp-bootloader-esp-idf.workspace = true
+esp-alloc.workspace = true
+esp-println.workspace = true
+esp-radio.workspace = true
+
+log.workspace = true
+embassy-net.workspace = true
+embedded-io = "0.7.1"
+embedded-io-async = "0.7.0"
+embedded-storage.workspace = true
+embassy-executor.workspace = true
+embassy-time.workspace = true
+embassy-sync.workspace = true
+embassy-futures.workspace = true
+# Selects the number of timer queue. Must stay identical to the number of
+# queues specified in ../Cargo.toml dependency.
+embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-32"] }
+smoltcp = { version = "0.13.0", default-features = false, features = ["log", "proto-dhcpv4", "proto-ipv4", "socket-tcp"] }
+critical-section.workspace = true
+static_cell.workspace = true
+libm = "0.2.16"
+picoserve = { git = "https://github.com/sammhicks/picoserve", branch = "development", features = ["json", "embassy"] }
+ryu = { version = "1.0.23", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+heapless.workspace = true
+nb.workspace = true
+edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
+simple-dns = { version = "0.11.3", default-features = false, features = ["alloc"] }
+embedded-graphics = "0.8.2"
+u8g2-fonts = "0.8.0"
+
+[dev-dependencies]
+freefall_sim_kernel = { path = "kernel" }
+freefall_test       = { path = "test" }
+# Holds a board model per controller; the tests pick the one matching
+# FREEFALL_MODEL (see ../src/tests/mod.rs).
+freefall_tb         = { path = "tb" }
+serde_json          = "1"
+
+[workspace]
+members         = ["hal/*", "interactive", "kernel", "tb", "test", "test/macros"]
+default-members = ["."]
+resolver        = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.2.0"
+
+[workspace.dependencies]
+# Versions shared with the firmware. Keep equal to ../Cargo.toml.
+critical-section   = "1.2.0"
+embassy-executor   = { version = "0.10.0", features = ["log"] }
+embassy-futures    = "0.1.1"
+embassy-net        = { version = "0.9.1", features = ["dhcpv4", "log", "multicast", "tcp", "udp"] }
+embassy-net-driver = "0.2.0"
+embassy-sync       = { version = "0.8.0", features = ["log"] }
+embassy-time       = { version = "0.5.0", features = ["log"] }
+embedded-storage   = "0.3.1"
+esp32              = "0.40.2"
+heapless           = "0.9.3"
+log                = "0.4.29"
+nb                 = "1.1"
+static_cell        = "2.1.1"
+
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["esp32", "std"] }
+esp-nvs                = "0.4.0"
+
+# Stand-ins for the hardware crates.
+esp-alloc   = { path = "hal/esp-alloc" }
+esp-hal     = { path = "hal/esp-hal" }
+esp-println = { path = "hal/esp-println" }
+esp-radio   = { path = "hal/esp-radio" }
+esp-rtos    = { path = "hal/esp-rtos" }
+esp-storage = { path = "hal/esp-storage" }
+
+
+[profile.dev]
+opt-level = 1
+
+# As in ../Cargo.toml.
+[profile.dev.package.picoserve]
+overflow-checks = false

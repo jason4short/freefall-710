@@ -12,12 +12,25 @@ use esp_hal::time::Rate as HalRate;
 #[allow(unused_imports)]
 use log::info;
 
-use crate::lid_switch::LidState;
+use crate::DoorState;
 use crate::{device_config, device_state};
+
+/// Helper trait to provide fallback on NaN of +/-inf float values
+trait FiniteOr {
+    fn finite_or(self, default: Self) -> Self;
+}
+
+impl FiniteOr for f32 {
+    #[inline]
+    fn finite_or(self, default: Self) -> Self {
+        if self.is_finite() { self } else { default }
+    }
+}
 
 pub static FAN_DUT_STATE_UPDATE: Signal<CriticalSectionRawMutex, u8> = Signal::new();
 
 pub struct FanController<'a> {
+    locked_out: bool,
     fan_pwm_pin: PwmPin<'a, MCPWM0<'a>, 0, true>,
 }
 
@@ -36,21 +49,27 @@ impl<'a> FanController<'a> {
         );
         fan.set_timestamp(0); // Initialize fan to disabled
 
-        Self { fan_pwm_pin: fan }
+        Self { locked_out: false, fan_pwm_pin: fan }
+    }
+
+    pub fn set_fan_percent(&mut self, pct: u8) {
+        self.fan_pwm_pin
+            .set_timestamp(if self.locked_out { 0 } else { pct as u16 });
+    }
+
+    pub fn force_stop(&mut self) {
+        self.locked_out = true;
+        self.fan_pwm_pin.set_timestamp(0);
     }
 }
 
 #[embassy_executor::task]
-pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
+pub async fn fan_control_task(fan_controller: &'static mut FanController<'static>) {
     const PERIOD: Duration = Duration::from_millis(1000);
 
-    let mut device_state_receiver = device_state::DEVICE_STATE_CHANGE.receiver().unwrap();
-    let mut device_state = device_state_receiver.get().await;
-    while device_state.set_temp.is_none() {
-        device_state = device_state_receiver.changed().await;
-    }
-    let mut prev_temp = device_state.current_temp.unwrap();
+    let mut prev_temp_state: Option<f32> = None;
     let mut error_accum = 0.0;
+    let mut prev_fan_speed = 0u8;
 
     let mut prev_iter_start = Instant::now();
     let mut iter_start = Instant::now() + PERIOD;
@@ -59,45 +78,55 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
         // Wait for next iteration
         Timer::at(iter_start).await;
 
-        if let Some(new_device_state) = device_state_receiver.try_changed() {
-            if (new_device_state.set_temp.is_none() && device_state.set_temp.is_some())
-                || (new_device_state.current_temp.is_none() && device_state.current_temp.is_some())
-                || (new_device_state.lid_state == LidState::Open
-                    && device_state.lid_state == LidState::Closed)
-            {
-                // Shut off fan if was previously on
-                fan_controller.fan_pwm_pin.set_timestamp(0);
-                FAN_DUT_STATE_UPDATE.signal(0);
-            }
-            device_state = new_device_state;
-        }
+        // Get current configuration and state
+        let (lid_switch_enable, pid_config) = device_config::DEVICE_CONFIG
+            .anon_receiver()
+            .try_get()
+            .map(|c| (c.lid_switch_enable, c.pid_config))
+            .unwrap();
 
-        if let (Some(set_temp), Some(current_temp)) =
-            (device_state.set_temp, device_state.current_temp)
-            && ((device_state.lid_state == LidState::Closed)
-                || (!device_config::DEVICE_CONFIG
-                    .anon_receiver()
-                    .try_get()
-                    .unwrap()
-                    .lid_switch_enable))
-        {
-            let pid_config = device_config::DEVICE_CONFIG
+        let (power_on, doors_closed, fan_pause, set_temp, current_temp) =
+            device_state::DEVICE_STATE_CHANGE
                 .anon_receiver()
                 .try_get()
-                .unwrap()
-                .pid_config;
+                .map_or((false, true, false, None, None), |s| {
+                    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+                    let doors_closed = s.lid_state == DoorState::Closed;
+                    #[cfg(model = "gravity_xt")]
+                    let doors_closed = (s.hopper_lid_state == DoorState::Closed)
+                        && (s.ash_door_state == DoorState::Closed);
+                    (
+                        s.power_on,
+                        doors_closed,
+                        s.fan_pause,
+                        s.set_temp,
+                        s.current_temp,
+                    )
+                });
+
+        // Update desired fan speed
+        let fan_speed = if power_on
+            && (!lid_switch_enable || doors_closed)
+            && !fan_pause
+            && let (Some(set_temp), Some(current_temp), Some(prev_temp)) =
+                (set_temp, current_temp, prev_temp_state)
+        {
             let error = set_temp - current_temp;
             let prev_error = set_temp - prev_temp;
 
             let dt_s = (iter_start - prev_iter_start).as_millis() as f32 / 1000.0;
-            let p_term = pid_config.gain_p * error;
-            let d_term = pid_config.gain_d * (error - prev_error) / dt_s;
-            let ff_term = pid_config.ff_gain * set_temp + pid_config.ff_offset;
+            let p_term = pid_config.gain_p.finite_or(0.0) * error;
+            let d_term = pid_config.gain_d.finite_or(0.0) * (error - prev_error) / dt_s;
+            let ff_term =
+                pid_config.ff_gain.finite_or(0.0) * set_temp + pid_config.ff_offset.finite_or(0.0);
 
             // Tentatively integrate
-            let tentative_accum = (error_accum + error * dt_s)
-                .clamp(-pid_config.integral_limit, pid_config.integral_limit);
-            let tentative_output = p_term + pid_config.gain_i * tentative_accum + d_term + ff_term;
+            let tentative_accum = (error_accum + error * dt_s).clamp(
+                -pid_config.integral_limit.max(0.0),
+                pid_config.integral_limit.max(0.0),
+            );
+            let tentative_output =
+                p_term + pid_config.gain_i.finite_or(0.0) * tentative_accum + d_term + ff_term;
 
             // Only commit the integration if it's not pushing further into saturation
             let saturated_high = tentative_output > 100.0 && error > 0.0;
@@ -106,15 +135,25 @@ pub async fn fan_control_task(mut fan_controller: FanController<'static>) {
                 error_accum = tentative_accum;
             }
 
-            let pid_result = p_term + pid_config.gain_i * error_accum + d_term + ff_term;
-            let fan_speed = pid_result.clamp(0.0, 100.0) as u8;
+            let pid_result =
+                p_term + pid_config.gain_i.finite_or(0.0) * error_accum + d_term + ff_term;
 
-            fan_controller.fan_pwm_pin.set_timestamp(fan_speed as u16);
+            pid_result.clamp(0.0, 100.0) as u8
+        } else {
+            error_accum = 0.0;
+            0u8
+        };
+
+        // Always set new fan speed
+        fan_controller.set_fan_percent(fan_speed);
+
+        // Publish fan speed if it has changed
+        if fan_speed != prev_fan_speed {
             FAN_DUT_STATE_UPDATE.signal(fan_speed);
-
-            prev_temp = current_temp;
         }
 
+        prev_temp_state = current_temp;
+        prev_fan_speed = fan_speed;
         prev_iter_start = iter_start;
         iter_start += PERIOD;
     }

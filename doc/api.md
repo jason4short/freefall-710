@@ -29,7 +29,7 @@ By default no CORS headers are returned, so API access from browsers is limiited
 
 ## GET /api/status
 
-Live, read-only device status. Returns the current measured grill and probe temperatures, as well as the remaining timer duration, fan speed, and lid state.
+Live, read-only device status. Returns the current measured grill and probe temperatures, as well as the remaining timer duration, fan speed, fan pause state, and lid state.
 
 ### Response `200 OK`
 
@@ -43,6 +43,7 @@ Live, read-only device status. Returns the current measured grill and probe temp
   "probe_set_temp_c": [71.0, null, null, null], // probe set temperatures, null if not set
   "probe_name": ["Chicken Thigh", null, null, null], // configured probe names, null if unnamed
   "fan_speed_pct": 62,
+  "fan_pause": false,           // true while the blower fan is paused
   "power_on": true,
   "lid_open": false,
   "temp_unit_f": true,
@@ -53,7 +54,7 @@ Live, read-only device status. Returns the current measured grill and probe temp
 
 ## GET /api/control
 
-Returns current control setpoints for grill temperature, probe alarm temperatures, and timer duration. A null value indicates that control has not been set.
+Returns current control setpoints for grill temperature, probe alarm temperatures, timer duration, and fan pause state. A null value indicates that control has not been set.
 
 ### Response `200 OK`
 
@@ -62,7 +63,8 @@ Returns current control setpoints for grill temperature, probe alarm temperature
   "set_temp_c": 135.0,             // null if no setpoint
   "timer_duration_s": 5400,        // null if no timer is set
   "probe_set_temp_c": [71.0, null, null, null],
-  "probe_name": ["Chicken Thigh", null, null, null] // configured probe names, null if unnamed
+  "probe_name": ["Chicken Thigh", null, null, null], // configured probe names, null if unnamed
+  "fan_pause": false               // true while the blower fan is paused
 }
 ```
 
@@ -74,13 +76,14 @@ Update control setpoints. Only the fields present in the POST request are modifi
 - **Field `null`** — cleared/reset (see per-field behavior below).
 - **Field set to a value** — applied.
 
-| Field               | Type                            | On explicit `null`                                |
-|---------------------|----------------------------------|----------------------------------------------------|
-| `power_on`          | `bool`                           | Treated as `false` (device is powered off)          |
-| `set_temp_c`        | `f32`                            | Clears the setpoint                                 |
-| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active         |
-| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                        |
-| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name             |
+| Field               | Type                             | On explicit `null`                                                |
+|---------------------|----------------------------------|-------------------------------------------------------------------|
+| `power_on`          | `bool`                           | Treated as `false` (device is powered off)                        |
+| `set_temp_c`        | `f32`                            | Clears the setpoint                                               |
+| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active. Max 99h:59m = 359940 |
+| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                                      |
+| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name                          |
+| `fan_pause`         | `bool`                           | Treated as `false` (fan is resumed)                               |
 
 >>> [!note] Note:
 `probe_set_temp_c` and `probe_name` are **objects keyed by probe index as a
@@ -88,6 +91,11 @@ string** (`"0"`–`"3"`) for PUT requests, unlike the 4-element arrays returned
 by GET endpoints. This allows any subset of the probes to be modified without
 modifying all four. `probe_name` is independent of `probe_set_temp_c`
 clearing a probe's setpoint does not clear its name.
+
+`fan_pause` sets the pause state rather than toggling it, so repeating a request
+is harmless. While paused the blower fan is held off regardless of the set
+temperature; the set temperature, timer, and probe alarms are unaffected. This is
+the same pause state as the controller's front-panel pause button.
 
 ### Request example
 
@@ -103,7 +111,8 @@ clearing a probe's setpoint does not clear its name.
   "probe_name": {
     "0": "Chicken Thigh",
     "1": null
-  }
+  },
+  "fan_pause": false
 }
 ```
 

@@ -1,0 +1,11 @@
+[package]
+name    = "freefall_test_macros"
+edition.workspace = true
+version.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+quote = "1"
+syn   = { version = "2", features = ["full"] }
