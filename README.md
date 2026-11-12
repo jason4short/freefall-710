@@ -20,7 +20,13 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
 Building **FreeFall 800** required reverse engineering the control board hardware. The fully control board design details are not included in this repository, but there is a full design walk through of the controller on the [prbs23 blog](https://www.prbs23.com/blog/) here: [Reverse Engineering the Gravity 800 Smoker Controller](https://www.prbs23.com/blog/posts/reverse-engineering-gravity-800/). You can also find a full reverse engineered KiCad schematic of the controller board in this repository: [prbs23/gravity-800-reverse-engineering](https://gitlab.com/prbs23/gravity-800-reverse-engineering)
 
 >>> [!note] Compatibility
-This has been built and tested against a Gravity 800 controller board with hardware version `ZH-PCB-331802-C-V09` running factory firmware version `3.0.01`.
+This firmware was originally developed for the Gravity 800 controller with hardware version `ZH-PCB-331802-C-V09` originally with factory firmware version `3.0.01`. It has since been tested on the following models and controller hardware versions:
+- Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V09`.
+- Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V08`.
+- Gravity 1150 with controller board hardware version `ZH-PCB-331802-C-V09`.
+
+Preliminary work has been done to enable the following hardware, but has not been released:
+- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. The `gravity_xt_support` branch includes first pass to enable this hardware, but full support is not yet available.
 
 If you have a different board revision or firmware version it is possible there will be compatability issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
 >>>
