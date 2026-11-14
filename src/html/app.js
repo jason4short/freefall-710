@@ -211,6 +211,18 @@
 
       // Create time cart
       this.plot = new TimeChart(chart, {
+        temperatureUnit: () => this.tempUnit,
+        onViewChange: range => {
+          const start = document.getElementById("chartZoomStart"), end = document.getElementById("chartZoomEnd");
+          const span = range ? range.max - range.min : 0;
+          start.disabled = end.disabled = span <= 0;
+          start.value = span > 0 ? Math.round((range.start - range.min) / span * 1000) : 0;
+          end.value = span > 0 ? Math.round((range.end - range.min) / span * 1000) : 1000;
+          this.updateChartRangeTrack(start, end);
+          document.getElementById("chartZoomRange").textContent = range
+            ? `${new Date(range.start).toLocaleString()} – ${new Date(range.end).toLocaleString()}`
+            : "Scroll to zoom · drag time handles to select a window";
+        },
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
         yRight: { min: -5, max: 105 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
@@ -244,6 +256,29 @@
            "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
         }
       });
+      const inspectSelect = document.getElementById("chartInspect");
+      const zoomStart = document.getElementById("chartZoomStart"), zoomEnd = document.getElementById("chartZoomEnd");
+      const changeZoom = event => {
+        const range = this.plot.getTimeWindow();
+        if (!range) return;
+        const span = range.max - range.min;
+        if (Number(zoomStart.value) >= Number(zoomEnd.value)) {
+          if (event.target === zoomStart) zoomStart.value = Math.max(0, Number(zoomEnd.value) - 1);
+          else zoomEnd.value = Math.min(1000, Number(zoomStart.value) + 1);
+        }
+        this.plot.setTimeWindow(range.min + span * Number(zoomStart.value) / 1000,
+          range.min + span * Number(zoomEnd.value) / 1000);
+      };
+      zoomStart.addEventListener("input", changeZoom);
+      zoomEnd.addEventListener("input", changeZoom);
+      document.getElementById("chartZoomReset").addEventListener("click", () => this.plot.resetZoom());
+      this.updateChartRangeTrack(zoomStart, zoomEnd);
+      for (const name of this.plot.getSeriesNames()) {
+        const option = document.createElement("option");
+        option.value = name; option.textContent = name;
+        inspectSelect.appendChild(option);
+      }
+      inspectSelect.addEventListener("change", () => this.plot.setInspectSeries(inspectSelect.value));
       this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
       // Set up handlers for scroll/shrinking of the UI
@@ -660,6 +695,14 @@
     updateLidStatus(control, state) {
       control.statusValue.textContent = state ? "Open" : "Closed";
       control.statusValue.classList.toggle("alarm", state);
+    }
+
+    updateChartRangeTrack(start, end) {
+      const track = document.getElementById("chartTimeTrack");
+      track.style.setProperty("--range-start", `${Number(start.value) / 10}%`);
+      track.style.setProperty("--range-end", `${Number(end.value) / 10}%`);
+      // Keep the start thumb reachable when the two handles overlap at the end.
+      start.style.zIndex = Number(start.value) > 980 ? '2' : '0';
     }
 
     updateConfigToggleLabel(control, labelFalse, labelTrue) {

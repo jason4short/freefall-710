@@ -111,7 +111,21 @@
   <section id="stickyTop" class="sticky-top">
     <div class="card chart-card">
       <canvas id="chart" class="chart"></canvas>
-      <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download Data</a>
+      <div class="chart-toolbar">
+      <label class="chart-inspect" for="chartInspect">Inspect:
+        <select id="chartInspect"><option value="">Auto · nearest trace</option></select>
+      </label>
+      <div class="chart-zoom" role="group" aria-label="Visible time window">
+        <span>Time</span>
+        <div class="chart-time-track" id="chartTimeTrack">
+          <input id="chartZoomStart" type="range" min="0" max="1000" value="0" aria-label="Visible time range start">
+          <input id="chartZoomEnd" type="range" min="0" max="1000" value="1000" aria-label="Visible time range end">
+        </div>
+        <button id="chartZoomReset" type="button" title="Show all retained history">Reset</button>
+      </div>
+      <a href="#" class="chart-download" id="chartDownload">Download CSV</a>
+      </div>
+      <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
     </div>
     <nav id="tabBar" class="tab-bar">
       <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
