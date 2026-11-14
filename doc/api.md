@@ -267,3 +267,14 @@ Reboots the device unconditionally. Does not require any payload, an empty POST 
 ### Response
 
 `200 OK`, `"Rebooting"`. The device resets ~500ms after the response is sent.
+
+
+## Optional XT automatic display cycling
+
+`GET /api/config` includes boolean `display_auto_cycle` (default true).
+`POST /api/config` accepts that field; omission or null preserves the current
+setting for compatibility with older clients. False disables only timed XT
+front-panel screen cycling. Manual selection and alarm switching remain active.
+The value is persisted as optional revision-1 NVS key `disp_cycle`; absent or
+invalid values default on. No NVS revision or existing flag-bit changes.
+The shared configuration field currently affects only the XT UI.

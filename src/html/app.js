@@ -174,6 +174,12 @@
           label: first(lidSwitchToggle, "toggle-label"),
         };
         let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        let displayAutoCycleToggle = try_get(this.configControls, "displayAutoCycle");
+        this.configControls.displayAutoCycle = {
+          input: first(displayAutoCycleToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(displayAutoCycleToggle, "toggle-label"),
+        };
+
         this.configControls.tempUnit = {
           input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(tempUnitToggle, "toggle-label"),
@@ -313,6 +319,7 @@
 
       // Register config button handlers
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.displayAutoCycle.input.addEventListener('change', () => this.updateDisplayAutoCycleToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
@@ -659,6 +666,7 @@
       control.label.textContent = control.input.checked ? labelTrue : labelFalse;
     }
     updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateDisplayAutoCycleToggleLabel() { this.updateConfigToggleLabel(this.configControls.displayAutoCycle, "Off", "On"); }
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
@@ -675,6 +683,8 @@
         try {
           this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
           this.updateLidSwitchToggleLabel();
+          this.configControls.displayAutoCycle.input.checked = configData.display_auto_cycle ?? true;
+          this.updateDisplayAutoCycleToggleLabel();
           this.configControls.tempUnit.input.checked = configData.temp_unit_f;
           this.updateTempUnitToggleLabel();
           this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
@@ -751,6 +761,7 @@
 
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        display_auto_cycle: this.configControls.displayAutoCycle.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
         feedback_thermocouple: feedbackThermocouple,
         feedback_probe: feedbackProbe,

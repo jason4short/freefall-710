@@ -358,6 +358,7 @@ pub struct DeviceConfig {
     pub thermocouple_cal: ThermocoupleCalibration,
     pub feedback_source: FeedbackSourceConfig,
     pub lid_switch_enable: bool,
+    pub display_auto_cycle: bool,
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
     pub mdns_hostname: FixedStr<63>,
@@ -394,6 +395,7 @@ impl Default for DeviceConfig {
             feedback_source: FeedbackSourceConfig::default(),
 
             lid_switch_enable: true,
+            display_auto_cycle: true,
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
                 (Some(ssid), Some(password)) if !ssid.is_empty() && !password.is_empty() => {

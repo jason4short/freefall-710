@@ -38,6 +38,7 @@
         },
         configElements: {
           lidSwitch: document.getElementById("configLidSwitchToggle"),
+          displayAutoCycle: document.getElementById("configDisplayAutoCycleToggle"),
           tempUnit: document.getElementById("configTemperatureUnitToggle"),
           wifi: {
             mode: document.getElementById("configWiFiModeToggle"),
@@ -332,6 +333,15 @@
           <span class="toggle-label">OFF</span>
         </div>
       </div>
+
+      <div class="card-sub">Auto-cycle Display</div>
+      <div class="card-value-row">
+        <div id="configDisplayAutoCycleToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="displayAutoCycleInput"><label class="toggle-slider" for="displayAutoCycleInput"></label></div>
+          <span class="toggle-label">On</span>
+        </div>
+      </div>
+      <p>Automatically rotate through temperature, connected probes, and timer every 10 seconds (XT). When off, use DISP or the knob. Alarms can still change the screen.</p>
 
       <div class="card-sub">Temperature Unit</div>
       <div class="card-value-row">
