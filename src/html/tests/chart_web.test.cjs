@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const TimeChart = require('../src/html/timechart.js');
+const TimeChart = require('../timechart.js');
 
 test('shared time track reflects selection and keeps overlapping start thumb reachable', () => {
-  const FreeFallApp = require('../src/html/app.js');
+  const FreeFallApp = require('../app.js');
   const properties = {};
   global.document = { getElementById: () => ({ style: { setProperty: (key, value) => { properties[key] = value; } } }) };
   try {

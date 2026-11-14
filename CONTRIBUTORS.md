@@ -3,3 +3,4 @@
 - @prbs23
 - @freedevbr
 - @skyhi1969
+- @techdregs (on GitHub)

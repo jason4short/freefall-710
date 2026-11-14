@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const FreeFallApp = require('../src/html/app.js');
+const FreeFallApp = require('../app.js');
 
 function fixture() {
   const input = () => ({ value: '1', checked: true });

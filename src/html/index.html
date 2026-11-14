@@ -112,8 +112,8 @@
     <div class="card chart-card">
       <canvas id="chart" class="chart"></canvas>
       <div class="chart-toolbar">
-      <label class="chart-inspect" for="chartInspect">Inspect:
-        <select id="chartInspect"><option value="">Auto · nearest trace</option></select>
+      <label class="chart-inspect" for="chartInspect">Cursor:
+        <select id="chartInspect"><option value="">Nearest Trace</option></select>
       </label>
       <div class="chart-zoom" role="group" aria-label="Visible time window">
         <span>Time</span>
@@ -123,9 +123,11 @@
         </div>
         <button id="chartZoomReset" type="button" title="Show all retained history">Reset</button>
       </div>
-      <a href="#" class="chart-download" id="chartDownload">Download CSV</a>
       </div>
-      <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
+      <div class="chart-footer">
+        <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
+        <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download CSV</a>
+      </div>
     </div>
     <nav id="tabBar" class="tab-bar">
       <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
