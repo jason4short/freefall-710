@@ -424,7 +424,14 @@ async fn ui_on_state_idle<'a>(mut state: UIStateMachine<'a>) -> UIStateMachine<'
                 }
             }
             Either4::Fourth(()) => {
-                if !(state.ui.probe_alarm_active.iter().any(|&a| a) || state.ui.timer_alarm_active)
+                let auto_cycle = device_config::DEVICE_CONFIG
+                    .anon_receiver()
+                    .try_get()
+                    .unwrap()
+                    .display_auto_cycle;
+                if auto_cycle
+                    && !(state.ui.probe_alarm_active.iter().any(|&a| a)
+                        || state.ui.timer_alarm_active)
                 {
                     state.ui.idle_state = state
                         .ui

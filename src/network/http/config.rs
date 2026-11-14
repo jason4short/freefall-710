@@ -60,7 +60,6 @@ pub struct ApiDeviceConfig {
     pub feedback_probe: [bool; 4],
     pub feedback_combine: String,
     pub lid_switch_enable: bool,
-    #[serde(default)]
     pub display_auto_cycle: Option<bool>,
     pub temp_unit_f: bool,
     pub wifi_config: ApiWifiConfig,

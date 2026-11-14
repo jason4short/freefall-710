@@ -111,10 +111,9 @@ impl DeviceConfig {
         );
 
         flags = flags.set(NvsFlagBit::LidSwitch, self.lid_switch_enable);
-        write_u8(
-            nvs,
-            R1_KEY_DISPLAY_AUTO_CYCLE,
-            u8::from(self.display_auto_cycle),
+        flags = flags.set(
+            NvsFlagBit::AutoCycleDisplayDisable,
+            !self.display_auto_cycle,
         );
         flags = flags.set(
             NvsFlagBit::TempUnit,
@@ -365,11 +364,7 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration::r1_read(nvs, defaults.thermocouple_cal),
             feedback_source,
             lid_switch_enable: flags.get(NvsFlagBit::LidSwitch),
-            display_auto_cycle: nvs
-                .get::<u8>(NAMESPACE, R1_KEY_DISPLAY_AUTO_CYCLE)
-                .ok()
-                .filter(|v| *v <= 1)
-                .map_or(defaults.display_auto_cycle, |v| v != 0),
+            display_auto_cycle: !flags.get(NvsFlagBit::AutoCycleDisplayDisable),
             temp_unit: if flags.get(NvsFlagBit::TempUnit) {
                 TemperatureUnit::Fahrenheit
             } else {
@@ -488,6 +483,7 @@ enum NvsFlagBit {
     FeedbackP1En = 5,
     FeedbackP2En = 6,
     FeedbackP3En = 7,
+    AutoCycleDisplayDisable = 8,
 }
 
 // Namespace we will use to hold our configuration parameters
@@ -600,8 +596,6 @@ fn delete_entries_r0(nvs: &mut shared_flash::FlashNvs) {
 
 // Rev1 NVS keys
 const R1_KEY_FLAGS: &Key = &Key::from_str("flags");
-// Separate optional key: old installations default on without changing flag bits.
-const R1_KEY_DISPLAY_AUTO_CYCLE: &Key = &Key::from_str("disp_cycle");
 const R1_KEY_GAIN_P_I: &Key = &Key::from_str("gain_p_i");
 const R1_KEY_GAIN_D_INT_LIM: &Key = &Key::from_str("gain_d_int_lim");
 const R1_KEY_FF_GAIN_OFFSET: &Key = &Key::from_str("ff_gain_offset");

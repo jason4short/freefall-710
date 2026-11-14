@@ -244,7 +244,6 @@ fn mdns_answers_on_joined_network() {
     );
 }
 
-
 #[freefall_test::test]
 fn auto_cycle_api_preserves_value_for_old_clients() {
     let (mut sim, _tb) = setup_sim(Config::default(), None);

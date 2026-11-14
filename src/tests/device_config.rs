@@ -17,7 +17,6 @@ fn default_config_saved_on_blank_flash() {
     );
 }
 
-
 #[freefall_test::test]
 fn display_auto_cycle_defaults_on_and_persists_false() {
     let default = DeviceConfig::default();

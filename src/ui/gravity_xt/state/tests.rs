@@ -822,7 +822,6 @@ fn inputs_without_a_transition_change_nothing() {
     }
 }
 
-
 #[freefall_test::test]
 fn disabled_auto_cycle_keeps_manual_selection_working() {
     let mut panel = Panel::on_with_everything();

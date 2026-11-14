@@ -136,6 +136,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
 
 `thermocouple_cal` two part thermocouple calibration values: `thermocouple_cal.scale` (in ADC codes/°C) converts ADC reading to relative degrees celcius. `thermocouple_cal.offset` apples static offset in °C. `thermocouple_cal.cal_curve` controls an (up to) 16 point piecewise linear correction curve applied to thermocouple. All correction curve points must be in strictly increasing temperature order, unordered updateds will be rejected. An empty `thermocouple_cal.cal_curve` list will apply no correction.
 
+`display_auto_cycle` option controls if the display idle screen automatically cycles through temperature measurements and timer. Defaults to `true`, when `false` the knob (or display button on XT controller) can be used to cycle through measurements. This field is optional in a `POST` to the `/api/config` endpoint, when omitted or `null` the configured value is left at it's current state.
+
 ### Response `200 OK`
 
 ```jsonc
@@ -168,6 +170,7 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "feedback_combine": "average",
   "lid_switch_enable": true,
   "temp_unit_f": true,
+  "display_auto_cycle": true, // Optional
   "wifi_config": {
     "station_mode": false,
     "ssid": "freefall_800_A1B2C3"
@@ -267,14 +270,3 @@ Reboots the device unconditionally. Does not require any payload, an empty POST 
 ### Response
 
 `200 OK`, `"Rebooting"`. The device resets ~500ms after the response is sent.
-
-
-## Optional XT automatic display cycling
-
-`GET /api/config` includes boolean `display_auto_cycle` (default true).
-`POST /api/config` accepts that field; omission or null preserves the current
-setting for compatibility with older clients. False disables only timed XT
-front-panel screen cycling. Manual selection and alarm switching remain active.
-The value is persisted as optional revision-1 NVS key `disp_cycle`; absent or
-invalid values default on. No NVS revision or existing flag-bit changes.
-The shared configuration field currently affects only the XT UI.
