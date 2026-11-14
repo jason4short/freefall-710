@@ -174,6 +174,12 @@
           label: first(lidSwitchToggle, "toggle-label"),
         };
         let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        let displayAutoCycleToggle = try_get(this.configControls, "displayAutoCycle");
+        this.configControls.displayAutoCycle = {
+          input: first(displayAutoCycleToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(displayAutoCycleToggle, "toggle-label"),
+        };
+
         this.configControls.tempUnit = {
           input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(tempUnitToggle, "toggle-label"),
@@ -205,6 +211,18 @@
 
       // Create time cart
       this.plot = new TimeChart(chart, {
+        temperatureUnit: () => this.tempUnit,
+        onViewChange: range => {
+          const start = document.getElementById("chartZoomStart"), end = document.getElementById("chartZoomEnd");
+          const span = range ? range.max - range.min : 0;
+          start.disabled = end.disabled = span <= 0;
+          start.value = span > 0 ? Math.round((range.start - range.min) / span * 1000) : 0;
+          end.value = span > 0 ? Math.round((range.end - range.min) / span * 1000) : 1000;
+          this.updateChartRangeTrack(start, end);
+          document.getElementById("chartZoomRange").textContent = range
+            ? `${new Date(range.start).toLocaleString()} – ${new Date(range.end).toLocaleString()}`
+            : "Scroll to zoom · drag time handles to select a window";
+        },
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
         yRight: { min: -5, max: 105 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
@@ -238,6 +256,29 @@
            "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
         }
       });
+      const inspectSelect = document.getElementById("chartInspect");
+      const zoomStart = document.getElementById("chartZoomStart"), zoomEnd = document.getElementById("chartZoomEnd");
+      const changeZoom = event => {
+        const range = this.plot.getTimeWindow();
+        if (!range) return;
+        const span = range.max - range.min;
+        if (Number(zoomStart.value) >= Number(zoomEnd.value)) {
+          if (event.target === zoomStart) zoomStart.value = Math.max(0, Number(zoomEnd.value) - 1);
+          else zoomEnd.value = Math.min(1000, Number(zoomStart.value) + 1);
+        }
+        this.plot.setTimeWindow(range.min + span * Number(zoomStart.value) / 1000,
+          range.min + span * Number(zoomEnd.value) / 1000);
+      };
+      zoomStart.addEventListener("input", changeZoom);
+      zoomEnd.addEventListener("input", changeZoom);
+      document.getElementById("chartZoomReset").addEventListener("click", () => this.plot.resetZoom());
+      this.updateChartRangeTrack(zoomStart, zoomEnd);
+      for (const name of this.plot.getSeriesNames()) {
+        const option = document.createElement("option");
+        option.value = name; option.textContent = name;
+        inspectSelect.appendChild(option);
+      }
+      inspectSelect.addEventListener("change", () => this.plot.setInspectSeries(inspectSelect.value));
       this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
       // Set up handlers for scroll/shrinking of the UI
@@ -313,6 +354,7 @@
 
       // Register config button handlers
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.displayAutoCycle.input.addEventListener('change', () => this.updateDisplayAutoCycleToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
@@ -655,10 +697,19 @@
       control.statusValue.classList.toggle("alarm", state);
     }
 
+    updateChartRangeTrack(start, end) {
+      const track = document.getElementById("chartTimeTrack");
+      track.style.setProperty("--range-start", `${Number(start.value) / 10}%`);
+      track.style.setProperty("--range-end", `${Number(end.value) / 10}%`);
+      // Keep the start thumb reachable when the two handles overlap at the end.
+      start.style.zIndex = Number(start.value) > 980 ? '2' : '0';
+    }
+
     updateConfigToggleLabel(control, labelFalse, labelTrue) {
       control.label.textContent = control.input.checked ? labelTrue : labelFalse;
     }
     updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateDisplayAutoCycleToggleLabel() { this.updateConfigToggleLabel(this.configControls.displayAutoCycle, "Off", "On"); }
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
@@ -675,6 +726,8 @@
         try {
           this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
           this.updateLidSwitchToggleLabel();
+          this.configControls.displayAutoCycle.input.checked = configData.display_auto_cycle ?? true;
+          this.updateDisplayAutoCycleToggleLabel();
           this.configControls.tempUnit.input.checked = configData.temp_unit_f;
           this.updateTempUnitToggleLabel();
           this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
@@ -751,6 +804,7 @@
 
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        display_auto_cycle: this.configControls.displayAutoCycle.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
         feedback_thermocouple: feedbackThermocouple,
         feedback_probe: feedbackProbe,

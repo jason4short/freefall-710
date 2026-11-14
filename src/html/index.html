@@ -38,6 +38,7 @@
         },
         configElements: {
           lidSwitch: document.getElementById("configLidSwitchToggle"),
+          displayAutoCycle: document.getElementById("configDisplayAutoCycleToggle"),
           tempUnit: document.getElementById("configTemperatureUnitToggle"),
           wifi: {
             mode: document.getElementById("configWiFiModeToggle"),
@@ -110,7 +111,23 @@
   <section id="stickyTop" class="sticky-top">
     <div class="card chart-card">
       <canvas id="chart" class="chart"></canvas>
-      <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download Data</a>
+      <div class="chart-toolbar">
+      <label class="chart-inspect" for="chartInspect">Cursor:
+        <select id="chartInspect"><option value="">Nearest Trace</option></select>
+      </label>
+      <div class="chart-zoom" role="group" aria-label="Visible time window">
+        <span>Time</span>
+        <div class="chart-time-track" id="chartTimeTrack">
+          <input id="chartZoomStart" type="range" min="0" max="1000" value="0" aria-label="Visible time range start">
+          <input id="chartZoomEnd" type="range" min="0" max="1000" value="1000" aria-label="Visible time range end">
+        </div>
+        <button id="chartZoomReset" type="button" title="Show all retained history">Reset</button>
+      </div>
+      </div>
+      <div class="chart-footer">
+        <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
+        <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download CSV</a>
+      </div>
     </div>
     <nav id="tabBar" class="tab-bar">
       <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
@@ -330,6 +347,14 @@
         <div id="configLidSwitchToggle" class="card-value-row alarm">
           <div class="toggle-switch"><input type="checkbox" id="lidSwitchInput"><label class="toggle-slider" for="lidSwitchInput"></label></div>
           <span class="toggle-label">OFF</span>
+        </div>
+      </div>
+
+      <div class="card-sub">Auto-cycle Display</div>
+      <div class="card-value-row">
+        <div id="configDisplayAutoCycleToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="displayAutoCycleInput"><label class="toggle-slider" for="displayAutoCycleInput"></label></div>
+          <span class="toggle-label">On</span>
         </div>
       </div>
 

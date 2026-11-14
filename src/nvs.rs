@@ -112,6 +112,10 @@ impl DeviceConfig {
 
         flags = flags.set(NvsFlagBit::LidSwitch, self.lid_switch_enable);
         flags = flags.set(
+            NvsFlagBit::AutoCycleDisplayDisable,
+            !self.display_auto_cycle,
+        );
+        flags = flags.set(
             NvsFlagBit::TempUnit,
             matches!(self.temp_unit, TemperatureUnit::Fahrenheit),
         );
@@ -239,6 +243,7 @@ impl DeviceConfig {
             thermocouple_cal,
             feedback_source,
             lid_switch_enable: read_bool(nvs, R0_KEY_LID_SW, defaults.lid_switch_enable),
+            display_auto_cycle: defaults.display_auto_cycle,
             temp_unit: if read_bool(
                 nvs,
                 R0_KEY_TEMP_UNIT,
@@ -359,6 +364,7 @@ impl DeviceConfig {
             thermocouple_cal: ThermocoupleCalibration::r1_read(nvs, defaults.thermocouple_cal),
             feedback_source,
             lid_switch_enable: flags.get(NvsFlagBit::LidSwitch),
+            display_auto_cycle: !flags.get(NvsFlagBit::AutoCycleDisplayDisable),
             temp_unit: if flags.get(NvsFlagBit::TempUnit) {
                 TemperatureUnit::Fahrenheit
             } else {
@@ -477,6 +483,7 @@ enum NvsFlagBit {
     FeedbackP1En = 5,
     FeedbackP2En = 6,
     FeedbackP3En = 7,
+    AutoCycleDisplayDisable = 8,
 }
 
 // Namespace we will use to hold our configuration parameters

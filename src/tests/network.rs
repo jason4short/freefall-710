@@ -243,3 +243,27 @@ fn mdns_answers_on_joined_network() {
         Some(device)
     );
 }
+
+#[freefall_test::test]
+fn auto_cycle_api_preserves_value_for_old_clients() {
+    let (mut sim, _tb) = setup_sim(Config::default(), None);
+    let wifi = WifiConfig::default();
+    let client = WifiClient::new(&mut sim, wifi.ssid.as_str(), wifi.password.as_str());
+    assert!(sim.run_until(Duration::from_secs(30), || client.http().is_some()));
+    let http = client.http().unwrap();
+    let mut config = http.get(&mut sim, "/api/config").json();
+    config["display_auto_cycle"] = json!(false);
+    assert_eq!(http.post_json(&mut sim, "/api/config", &config).status, 200);
+    sim.run_for(Duration::from_secs(1));
+    assert_eq!(
+        http.get(&mut sim, "/api/config").json()["display_auto_cycle"],
+        false
+    );
+    config.as_object_mut().unwrap().remove("display_auto_cycle");
+    assert_eq!(http.post_json(&mut sim, "/api/config", &config).status, 200);
+    sim.run_for(Duration::from_secs(1));
+    assert_eq!(
+        http.get(&mut sim, "/api/config").json()["display_auto_cycle"],
+        false
+    );
+}

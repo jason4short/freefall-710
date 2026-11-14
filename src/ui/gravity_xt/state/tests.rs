@@ -821,3 +821,17 @@ fn inputs_without_a_transition_change_nothing() {
         panel.push(apply);
     }
 }
+
+#[freefall_test::test]
+fn disabled_auto_cycle_keeps_manual_selection_working() {
+    let mut panel = Panel::on_with_everything();
+    let mut config = DEVICE_CONFIG.anon_receiver().try_get().unwrap();
+    config.display_auto_cycle = false;
+    DEVICE_CONFIG.sender().send(config);
+    panel.run(Duration::from_secs(25));
+    panel.expect(Screen::IdleTemp);
+    panel.push(Button::Disp);
+    panel.expect(Screen::IdleProbeTemp(0));
+    panel.run(Duration::from_secs(25));
+    panel.expect(Screen::IdleProbeTemp(0));
+}

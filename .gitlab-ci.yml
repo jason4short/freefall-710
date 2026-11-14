@@ -95,6 +95,16 @@ sim-test:
   script:
     - cargo sim-test -- --test-threads=4
 
+# Web UI tests (src/html/tests).
+js-test:
+  stage: build
+  image: node:24-alpine
+  cache: []
+  before_script:
+    - node --version
+  script:
+    - node --test 'src/html/tests/*.test.cjs'
+
 publish:
   stage: publish
   # Disable cache for publish job. It's purpose is to speed up compiles, and the publish

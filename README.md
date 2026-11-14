@@ -275,9 +275,25 @@ The implementation architecture of the FreeFall 800 firmware is documented in: [
 ### HTTP API
 FreeFall 800 exposes a JSON HTTP API on port 80. This is used by the web app and external integrations (such as for [Home Assistant](https://gitlab.com/prbs23/freefall_800_ha_integration)). The full API documentation is in: [doc/api.md](doc/api.md)
 
-### Tests and Simulator
+### FreeFall Simulator
 
 This repository includes a full simulation model for FreeFall 800 for both firmware and hardware. It provides both an interactive simulator for development, as well as a platform to write unit and integration tests against. The simulation environment is documented in: [sim/README.md](sim/README.md)
+
+### Testing Changes
+
+#### Interactive
+
+For interactive testing during development, run the interactive simulator with `cargo sim`. The simulation server exposes a virtual hardware interface on port `8800` by default, and the simulation tunneled web app on port `8080`.
+
+By default the simulator runs for the `gravity_800` model, but this can be controlled with the `FREEFALL_MODEL=` environment variable. To run the Gravity XT interactive simulation use: `FREEFALL_MODEL=gravity_xt cargo sim`
+
+#### Automated Testing
+
+FreeFall 800 has two sets of automated tests. Firmware tests, both integration and unit, can be run using the `cargo sim-test` alias. Some of the firmware tests are specific to the compiled hardware model, and so for full coverage sim `cargo sim-test` must be run with all values of `FREEFALL_MODEL`.
+
+In addition to the firmware unit tests, there are also a set of front end tests for the web app, run through node. These tests are run using `node --test 'src/html/tests/*.test.cjs'`
+
+On each push, CI will both run the node tests as well as simulation tests on all supported models, so make sure they all pass before making a merge request. Additionally `cargo fmt` and `cargo clippy` are run and must be clean for all firmware models.
 
 ## Reporting Issues
 Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).
