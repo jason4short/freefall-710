@@ -51,6 +51,46 @@ fn status_reports_the_sensors_and_state() {
 }
 
 #[freefall_test::test]
+fn raw_reports_unfiltered_adc_values() {
+    // ADC frame channel carrying each probe.
+    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    const PROBE_CHANNEL: [usize; 4] = [1, 2, 3, 4];
+    #[cfg(model = "gravity_xt")]
+    const PROBE_CHANNEL: [usize; 4] = [6, 4, 2, 1];
+
+    let (mut sim, mut tb) = setup_sim(Config::default(), None);
+    tb.set_thermocouple_c(Some(100.0));
+    tb.set_probe_c(1, Some(70.0));
+    let (_client, http) = join_access_point(&mut sim);
+    sim.run_for(Duration::from_secs(5));
+
+    let response = http.get(&mut sim, "/api/raw");
+    assert_eq!(response.status, 200);
+    let raw = response.json();
+    let channels = raw["adc_channels"].as_array().expect("adc_channels array");
+    assert_eq!(channels.len(), 7, "{raw}");
+    let channel = |i: usize| channels[i].as_u64().unwrap();
+    assert!(
+        channel(PROBE_CHANNEL[1]) < 0xff0,
+        "probe 2 plugged in: {raw}"
+    );
+    for probe in [0, 2, 3] {
+        assert!(
+            channel(PROBE_CHANNEL[probe]) >= 0xff0,
+            "probe {} unplugged: {raw}",
+            probe + 1
+        );
+    }
+    let cool = raw["thermocouple"].as_i64().expect("thermocouple value");
+
+    tb.set_thermocouple_c(Some(200.0));
+    sim.run_for(Duration::from_secs(2));
+    let raw = http.get(&mut sim, "/api/raw").json();
+    let hot = raw["thermocouple"].as_i64().expect("thermocouple value");
+    assert!(hot > cool, "raw thermocouple {cool} at 100C, {hot} at 200C");
+}
+
+#[freefall_test::test]
 fn control_starts_a_cook() {
     let (mut sim, tb) = setup_sim(Config::default(), None);
     let (_client, http) = join_access_point(&mut sim);

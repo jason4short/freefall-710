@@ -57,6 +57,8 @@ pub static DOOR_STATE_SIGNAL: Signal<CriticalSectionRawMutex, (DoorState, DoorSt
 pub static BOARD_TEMP: Mutex<CriticalSectionRawMutex, RefCell<f32>> =
     Mutex::new(RefCell::new(25.0));
 pub static PROBE_TEMPS: Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Signal::new();
+pub static RAW_CHANNELS: Mutex<CriticalSectionRawMutex, RefCell<Option<[u16; 7]>>> =
+    Mutex::new(RefCell::new(None));
 
 #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +110,7 @@ impl From<ButtonState> for Option<Button> {
 
 #[derive(Debug, Clone)]
 struct ADCData {
+    channel_values: [u16; 7],
     button_state: ButtonState,
     board_temp: u16,
     probe_temp: [Option<u16>; 4],
@@ -180,6 +183,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     ];
 
     Some(ADCData {
+        channel_values,
         button_state,
         #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
         board_temp: channel_values[5],
@@ -250,6 +254,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                     if buf_pos == adc_mesg_raw.len()
                         && let Some(parsed_data) = parse_adc_data(&adc_mesg_raw)
                     {
+                        RAW_CHANNELS.lock(|raw| raw.replace(Some(parsed_data.channel_values)));
+
                         // Generate button update events
                         let timeout = if !button_timeout
                             && ((Instant::now() - last_button_change) > Duration::from_secs(3))
