@@ -45,6 +45,7 @@
             ssid: document.getElementById("configWifiSSIDInput"),
             ssidList: document.getElementById("configWifiSSIDList"),
             scan: document.getElementById("configWifiScanButton"),
+            authMode: document.getElementById("configWiFiAuthToggle"),
             password: document.getElementById("configWifiPasswordInput"),
             passwordVisibility: document.getElementById("configPasswordVisibilityButton"),
             mdnsHostname: document.getElementById("configMdnsHostnameInput")
@@ -384,6 +385,14 @@
         <input id="configWifiSSIDInput" type="text" class="config-input " autocomplete="off">
         <button type="button" id="configWifiScanButton" title="Scan for networks">&#x1F50D;</button>
         <div id="configWifiSSIDList" class="ssid-list" hidden></div>
+      </div>
+
+      <div class="card-sub">Authentication Mode</div>
+      <div class="card-value-row">
+        <div id="configWiFiAuthToggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configWiFiAuthInput"><label class="toggle-slider" for="configWiFiAuthInput"></label></div>
+          <span class="toggle-label">WPA2</span>
+        </div>
       </div>
 
       <div class="card-sub">Network Password</div>

@@ -325,9 +325,9 @@ impl WifiConfig {
         }
         // A WPA2 passphrase.
         let password_checked = match FixedStr::<63>::try_from(password) {
-            Ok(p) if p.len() >= 8 => p,
+            Ok(p) if matches!(p.len(), 0 | 8..=63) => p,
             _ => {
-                return Err("Invalid password length, must be between 8 and 63 characters");
+                return Err("Invalid password length, must be 0 or between 8 and 63 characters");
             }
         };
 

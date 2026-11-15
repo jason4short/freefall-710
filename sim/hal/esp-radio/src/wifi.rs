@@ -90,19 +90,44 @@ pub enum AuthenticationMethod {
     Wpa2Wpa3Personal,
 }
 
+impl AuthenticationMethod {
+    /// Position in ESP-IDF's `wifi_auth_mode_t`, which orders methods from
+    /// weakest to strongest.
+    pub(crate) fn strength(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Wep => 1,
+            Self::Wpa => 2,
+            Self::Wpa2Personal => 3,
+            Self::WpaWpa2Personal => 4,
+            Self::Wpa2Enterprise => 5,
+            Self::Wpa3Personal => 6,
+            Self::Wpa2Wpa3Personal => 7,
+        }
+    }
+}
+
 pub mod sta {
-    use super::Ssid;
+    use super::{AuthenticationMethod, Ssid};
 
     #[derive(Debug, Clone, PartialEq, Eq, Default)]
     #[non_exhaustive]
     pub struct StationConfig {
         pub(crate) ssid: Ssid,
+        /// The weakest security the station will join: `None` allows open
+        /// networks, the default WPA2 does not.
+        pub(crate) auth_method: AuthenticationMethod,
         pub(crate) password: String,
     }
 
     impl StationConfig {
         pub fn with_ssid(mut self, ssid: impl Into<Ssid>) -> Self {
             self.ssid = ssid.into();
+            self
+        }
+
+        pub fn with_auth_method(mut self, auth_method: AuthenticationMethod) -> Self {
+            self.auth_method = auth_method;
             self
         }
 
@@ -303,9 +328,18 @@ impl WifiController<'_> {
         {
             return Err(WifiError::InvalidSsid);
         }
+        if let Some(sta) = conf.station()
+            && sta.auth_method == AuthenticationMethod::None
+            && !sta.password.is_empty()
+        {
+            return Err(WifiError::InvalidArguments);
+        }
         if let Some(ap) = conf.access_point() {
             if ap.ssid.is_empty() {
                 return Err(WifiError::InvalidSsid);
+            }
+            if ap.auth_method == AuthenticationMethod::None && !ap.password.is_empty() {
+                return Err(WifiError::InvalidArguments);
             }
             if ap.auth_method != AuthenticationMethod::None && ap.password.len() < 8 {
                 return Err(WifiError::InvalidPassword);
@@ -321,6 +355,17 @@ impl WifiController<'_> {
 
     pub fn is_connected(&self) -> bool {
         RADIO.lock().unwrap().link(Iface::Station).up
+    }
+
+    /// Leaves the station's network, failing like the driver when not on one.
+    pub async fn disconnect_async(&mut self) -> Result<DisconnectedStationInfo, WifiError> {
+        let mut radio = RADIO.lock().unwrap();
+        if !radio.link(Iface::Station).up {
+            return Err(WifiError::NotConnected);
+        }
+        let ssid = radio.station().map(|sta| sta.ssid).unwrap_or_default();
+        radio.set_link(Iface::Station, false);
+        Ok(DisconnectedStationInfo { ssid })
     }
 
     /// Joins the configured network, if the testbench made one with that
@@ -390,11 +435,7 @@ impl WifiController<'_> {
             .map(|network| ap::AccessPointInfo {
                 ssid: network.ssid.as_str().into(),
                 signal_strength: network.signal_strength,
-                auth_method: Some(if network.password.is_empty() {
-                    AuthenticationMethod::None
-                } else {
-                    AuthenticationMethod::Wpa2Personal
-                }),
+                auth_method: Some(network.auth_method()),
             })
             .collect())
     }

@@ -196,6 +196,11 @@
           input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(wifiModeToggle, "toggle-label"),
         };
+        let wifiAuthToggle = try_get(this.configControls.wifi, "authMode");
+        this.configControls.wifi.authMode = {
+          input: first(wifiAuthToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(wifiAuthToggle, "toggle-label"),
+        };
         let feedbackSourceToggles = try_get(this.configControls, "feedbackSource");
         this.configControls.feedbackSource = {
           thermocouple: {
@@ -364,6 +369,7 @@
       this.configControls.displayAutoCycle.input.addEventListener('change', () => this.updateDisplayAutoCycleToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.wifi.authMode.input.addEventListener('change', () => this.updateWifiAuthToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
       this.configControls.feedbackSource.probe.forEach(p => p.input.addEventListener('change', () => this.updateConfigToggleLabel(p, "Off", "On")));
       this.configControls.wifi.ssid.addEventListener('click', () => this.openWifiSSIDPicker());
@@ -735,6 +741,10 @@
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
     }
+    updateWifiAuthToggleLabel() {
+      this.updateConfigToggleLabel(this.configControls.wifi.authMode, "Open", "WPA2");
+      this.configControls.wifi.password.disabled = !this.configControls.wifi.authMode.input.checked;
+    }
 
     // Fill the SSID panel from a scan. Each row is a button so it is tappable and
     // focusable for free; the name and the indicators are separate spans so they land
@@ -758,7 +768,11 @@
           `${signalMeter(network.signal_strength)}${network.password_protected ? " 🔒" : ""}`;
         row.append(name, meta);
         row.addEventListener('click', () => {
+          wifi.mode.input.checked = true;
+          this.updateWifiModeToggleLabel();
           wifi.ssid.value = network.ssid;
+          wifi.authMode.input.checked = network.password_protected;
+          this.updateWifiAuthToggleLabel();
           this.closeWifiSSIDList();
         });
         wifi.ssidList.appendChild(row);
@@ -833,6 +847,8 @@
           this.updateTempUnitLabels();
           this.configControls.wifi.mode.input.checked = configData.wifi_config.station_mode;
           this.updateWifiModeToggleLabel();
+          this.configControls.wifi.authMode.input.checked = configData.wifi_config.password_set;
+          this.updateWifiAuthToggleLabel();
           this.configControls.feedbackSource.thermocouple.input.checked = configData.feedback_thermocouple;
           this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On");
           this.configControls.feedbackSource.probe.forEach((p, idx) => {
@@ -897,7 +913,10 @@
           station_mode: this.configControls.wifi.mode.input.checked,
           ssid: this.configControls.wifi.ssid.value,
       };
-      if (this.configControls.wifi.password.value != "") {
+      if (!this.configControls.wifi.authMode.input.checked) {
+        wifi_config.password = "";
+      }
+      else if (this.configControls.wifi.password.value != "") {
         wifi_config.password = this.configControls.wifi.password.value;
       }
 

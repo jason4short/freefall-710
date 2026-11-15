@@ -9,7 +9,7 @@ function fixture() {
   const app = Object.create(FreeFallApp.prototype);
   app.configControls = {
     lidSwitch: toggle(), displayAutoCycle: toggle(), tempUnit: toggle(),
-    wifi: { mode: toggle(), ssid: input(), password: input(), mdnsHostname: input() },
+    wifi: { mode: toggle(), authMode: toggle(), ssid: input(), password: input(), mdnsHostname: input() },
     feedbackSource: { thermocouple: toggle(), probe: Array.from({ length: 4 }, toggle), combine: input() },
     pid: Object.fromEntries(['proportional', 'integral', 'derivative', 'integralLimit', 'ffGain', 'ffOffset'].map(k => [k, input()])),
     tcCal: { scale: input(), offset: input() },

@@ -28,7 +28,10 @@ function fixture(savedSsid, networks) {
   ssid.value = savedSsid;
   const ssidList = element();
   ssidList.hidden = true;
-  app.configControls = { wifi: { ssid, ssidList, scan: element() } };
+  const toggle = () => ({ input: { checked: false }, label: { textContent: '' } });
+  app.configControls = {
+    wifi: { ssid, ssidList, scan: element(), mode: toggle(), authMode: toggle(), password: { value: '' } },
+  };
   app.api = { getWifiScan: async () => networks };
   app.showStatus = message => { app.message = message; };
   return app;
@@ -73,5 +76,9 @@ test('typing narrows the list, and a click on a row fills the field', async (t) 
   assert.deepEqual(names(wifi.ssidList), ['HomeNet', 'Cafe']);
   wifi.ssidList.children[1].listeners.click();
   assert.equal(wifi.ssid.value, 'Cafe');
+  // Picking a network switches to station mode and matches its security.
+  assert.equal(wifi.mode.input.checked, true);
+  assert.equal(wifi.authMode.input.checked, false);
+  assert.equal(wifi.password.disabled, true);
   assert.equal(wifi.ssidList.hidden, true);
 });

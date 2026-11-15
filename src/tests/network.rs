@@ -114,6 +114,15 @@ fn station_joins_network_and_rejoins_after_outage() {
 }
 
 #[freefall_test::test]
+fn station_joins_open_network() {
+    let config = station_config("CoffeeShop", "");
+    let (mut sim, _tb) = setup_sim(Config::default(), Some(&config));
+    let network = WifiNetwork::new(&mut sim, "CoffeeShop", "", Ipv4Addr::new(192, 168, 1, 1));
+    let http = wait_for_join(&mut sim, &network, Duration::from_secs(30));
+    assert_eq!(http.get(&mut sim, "/api/status").status, 200);
+}
+
+#[freefall_test::test]
 fn raw_tcp_exchange() {
     let (mut sim, _tb) = setup_sim(Config::default(), None);
     let (client, _http) = join_access_point(&mut sim);
@@ -411,7 +420,7 @@ fn wifi_scan(sim: &mut Sim, http: &freefall_tb::http::HttpClient) -> Vec<(String
 fn wifi_scan_from_the_access_point_reports_the_strongest_networks() {
     let (mut sim, _tb) = setup_sim(Config::default(), None);
     // Twelve networks, two more than the limit, from -40 dBm down to -84
-    for n in 0..12u8 {
+    for n in 0..13u8 {
         let password = if n == 3 { "" } else { "correct horse" };
         let network = WifiNetwork::new(
             &mut sim,

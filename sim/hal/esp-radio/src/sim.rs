@@ -5,7 +5,7 @@ use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use crate::wifi::{Config, ap::AccessPointConfig, sta::StationConfig};
+use crate::wifi::{AuthenticationMethod, Config, ap::AccessPointConfig, sta::StationConfig};
 
 /// Signal strength a network is seen with until the testbench sets another.
 pub const DEFAULT_SIGNAL_STRENGTH: i8 = -50;
@@ -66,6 +66,16 @@ pub(crate) struct Network {
     pub signal_strength: i8,
 }
 
+impl Network {
+    pub fn auth_method(&self) -> AuthenticationMethod {
+        if self.password.is_empty() {
+            AuthenticationMethod::None
+        } else {
+            AuthenticationMethod::Wpa2Personal
+        }
+    }
+}
+
 pub(crate) struct Radio {
     pub config: Option<Config>,
     links: [Link; 2],
@@ -93,10 +103,14 @@ impl Radio {
         self.config.as_ref()?.access_point()
     }
 
+    /// Whether a network in range matches the station's name and password,
+    /// and is at least as secure as its `auth_method` threshold demands.
     pub fn can_join(&self, sta: &StationConfig) -> bool {
-        self.networks
-            .iter()
-            .any(|n| n.ssid == sta.ssid.as_str() && n.password == sta.password)
+        self.networks.iter().any(|n| {
+            n.ssid == sta.ssid.as_str()
+                && n.password == sta.password
+                && n.auth_method().strength() >= sta.auth_method.strength()
+        })
     }
 
     /// Changes a link's state. Frames queued in either direction belong to the

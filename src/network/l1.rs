@@ -163,11 +163,23 @@ pub async fn init(
     interfaces: &Interfaces<'static>,
     wifi_config: &mut device_config::WifiConfig,
 ) -> Result<(Interface<'static>, NetConfig), ()> {
+    // Leave the current network before reconfiguring.
+    if controller.is_connected()
+        && let Err(e) = controller.disconnect_async().await
+    {
+        info!("[wifi] disconnect error: {:?}", e);
+    }
+
     match wifi_config.mode {
         device_config::WifiMode::Station => {
             let client_cfg = WifiConfig::Station(
                 StationConfig::default()
                     .with_ssid(wifi_config.ssid)
+                    .with_auth_method(if wifi_config.password.as_str().is_empty() {
+                        AuthenticationMethod::None
+                    } else {
+                        AuthenticationMethod::Wpa2Personal
+                    })
                     .with_password(wifi_config.password.into()),
             );
             if controller.set_config(&client_cfg).is_err() {
@@ -195,7 +207,11 @@ pub async fn init(
                 StationConfig::default(),
                 AccessPointConfig::default()
                     .with_ssid(wifi_config.ssid)
-                    .with_auth_method(AuthenticationMethod::Wpa2Personal)
+                    .with_auth_method(if wifi_config.password.as_str().is_empty() {
+                        AuthenticationMethod::None
+                    } else {
+                        AuthenticationMethod::Wpa2Personal
+                    })
                     .with_password(AllocString::from(wifi_config.password)),
             );
             if controller.set_config(&ap_cfg).is_err() {
