@@ -70,6 +70,12 @@
     return px * 0.5;
   }
 
+  // Four-step signal meter for the WiFi dropdown.
+  const signalMeter = (dbm) => {
+    const level = dbm >= -65 ? 4 : dbm >= -75 ? 3 : dbm >= -80 ? 2 : 1;
+    return "▰".repeat(level) + "▱".repeat(4 - level);
+  };
+
   function inputModifiedListener(control) {
     control.controlModifiedTime = Date.now();
     if (control.controlInput) control.controlInput.classList.toggle("modified", true);
@@ -88,6 +94,7 @@
       this.api = new FreeFallAPI(api_uri);
       this.update_period = update_period;
       this.tempUnit = 'F'; // Default to Fahrenheit, will be updated when config is fetched
+      this.wifiScanned = false; // Whether a scan has populated the SSID list this page load
       this.inputTimeout = 30000;
       this.historyThreshold = 60000; // 1 minute history reload threshold
 
@@ -359,6 +366,20 @@
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
       this.configControls.feedbackSource.probe.forEach(p => p.input.addEventListener('change', () => this.updateConfigToggleLabel(p, "Off", "On")));
+      this.configControls.wifi.ssid.addEventListener('click', () => this.openWifiSSIDPicker());
+      this.configControls.wifi.ssid.addEventListener('input', () =>
+        this.filterWifiSSIDList(this.configControls.wifi.ssid.value));
+      this.configControls.wifi.ssid.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') this.closeWifiSSIDList();
+      });
+      document.addEventListener('click', (e) => {
+        const wifi = this.configControls.wifi;
+        if (e.target !== wifi.ssid && !wifi.scan.contains(e.target)
+            && !wifi.ssidList.contains(e.target)) {
+          this.closeWifiSSIDList();
+        }
+      });
+      this.configControls.wifi.scan.addEventListener('click', () => this.scanWifiNetworks());
       this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
       this.configControls.reboot.addEventListener('click', () => {
         this.api.reboot().then(() => {
@@ -713,6 +734,84 @@
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
+    }
+
+    // Fill the SSID panel from a scan. Each row is a button so it is tappable and
+    // focusable for free; the name and the indicators are separate spans so they land
+    // in their own columns instead of depending on glyph widths to line up.
+    populateWifiSSIDOptions(networks) {
+      const wifi = this.configControls.wifi;
+      wifi.ssidList.textContent = "";
+      const seen = new Set();
+      // Strongest first, and only one entry per SSID: a mesh network shows up once per
+      // access point, and the scan itself comes back in no particular order.
+      for (const network of [...networks].sort((a, b) => b.signal_strength - a.signal_strength)) {
+        // A blank SSID is a hidden network, which can only be joined by typing its name.
+        if (!network.ssid || seen.has(network.ssid)) continue;
+        seen.add(network.ssid);
+        const row = document.createElement("button");
+        row.type = "button";
+        const name = document.createElement("span");
+        name.textContent = network.ssid;
+        const meta = document.createElement("span");
+        meta.textContent =
+          `${signalMeter(network.signal_strength)}${network.password_protected ? " 🔒" : ""}`;
+        row.append(name, meta);
+        row.addEventListener('click', () => {
+          wifi.ssid.value = network.ssid;
+          this.closeWifiSSIDList();
+        });
+        wifi.ssidList.appendChild(row);
+      }
+    }
+
+    // Show the panel, unless there is nothing to show.
+    openWifiSSIDList() {
+      const list = this.configControls.wifi.ssidList;
+      list.hidden = !Array.from(list.children).some(row => !row.hidden);
+    }
+
+    closeWifiSSIDList() {
+      this.configControls.wifi.ssidList.hidden = true;
+    }
+
+    filterWifiSSIDList(typed = "") {
+      const wifi = this.configControls.wifi;
+      const wanted = typed.trim().toLowerCase();
+      for (const row of wifi.ssidList.children) {
+        row.hidden = !row.firstChild.textContent.toLowerCase().includes(wanted);
+      }
+      this.openWifiSSIDList();
+    }
+
+    // The first tap on the SSID field runs a scan, so the list fills itself without the
+    // user having to find the scan button; later taps just reopen what that scan found.
+    // A failed scan leaves the flag clear, so the next tap tries again.
+    openWifiSSIDPicker() {
+      const wifi = this.configControls.wifi;
+      // `scan.disabled` marks a scan already in flight - it will open the list itself.
+      if (this.wifiScanned || wifi.scan.disabled) {
+        this.filterWifiSSIDList();
+        return;
+      }
+      this.scanWifiNetworks();
+    }
+
+    async scanWifiNetworks() {
+      const wifi = this.configControls.wifi;
+      wifi.scan.disabled = true;
+      this.showStatus("Scanning for WiFi networks…");
+      try {
+        const networks = await this.api.getWifiScan();
+        this.populateWifiSSIDOptions(networks);
+        this.wifiScanned = true;
+        this.showStatus(`Found ${networks.length} WiFi network${networks.length === 1 ? "" : "s"}`);
+        this.filterWifiSSIDList();
+      } catch (error) {
+        this.showStatus(`Error scanning for WiFi networks: ${error.message}`, "error");
+      } finally {
+        wifi.scan.disabled = false;
+      }
     }
 
     updateTempUnitLabels() {

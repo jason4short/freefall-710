@@ -43,6 +43,8 @@
           wifi: {
             mode: document.getElementById("configWiFiModeToggle"),
             ssid: document.getElementById("configWifiSSIDInput"),
+            ssidList: document.getElementById("configWifiSSIDList"),
+            scan: document.getElementById("configWifiScanButton"),
             password: document.getElementById("configWifiPasswordInput"),
             passwordVisibility: document.getElementById("configPasswordVisibilityButton"),
             mdnsHostname: document.getElementById("configMdnsHostnameInput")
@@ -379,7 +381,9 @@
 
       <div class="card-sub">Network SSID</div>
       <div class="card-value-row">
-        <input id="configWifiSSIDInput" type="text" class="config-input ">
+        <input id="configWifiSSIDInput" type="text" class="config-input " autocomplete="off">
+        <button type="button" id="configWifiScanButton" title="Scan for networks">&#x1F50D;</button>
+        <div id="configWifiSSIDList" class="ssid-list" hidden></div>
       </div>
 
       <div class="card-sub">Network Password</div>
