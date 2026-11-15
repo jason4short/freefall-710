@@ -324,3 +324,6 @@ fn average(a: &HistorySample, b: &HistorySample) -> HistorySample {
         fan_speed: ((a.fan_speed as u16 + b.fan_speed as u16) / 2) as u8,
     }
 }
+
+#[cfg(test)]
+mod tests;

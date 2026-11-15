@@ -883,3 +883,6 @@ fn cleanup_factory_fw_namespaces(nvs: &mut shared_flash::FlashNvs) {
         _ = nvs.delete(&ns, &key);
     }
 }
+
+#[cfg(test)]
+mod tests;

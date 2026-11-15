@@ -93,3 +93,118 @@ pub enum UIDeviceStateUpdate {
 }
 pub static UI_DEVICE_STATE_UPDATE: Channel<CriticalSectionRawMutex, UIDeviceStateUpdate, 4> =
     Channel::new();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thermistor::{SET_TEMP_RANGE_C, degrees_c_from_unit, degrees_f_to_c};
+
+    fn detent(event_type: EncoderEventType, interval_ms: u64) -> EncoderEvent {
+        EncoderEvent { event_type, interval: Duration::from_millis(interval_ms) }
+    }
+
+    #[freefall_test::test]
+    fn faster_turns_take_bigger_temperature_steps() {
+        use EncoderEventType::{Down, Up};
+        for (interval_ms, step) in [
+            (1000, 1),
+            (300, 1),
+            (299, 2),
+            (150, 2),
+            (149, 5),
+            (90, 5),
+            (89, 10),
+            (55, 10),
+            (54, 20),
+            (30, 20),
+            (29, 50),
+            (15, 50),
+            (14, 100),
+            (0, 100),
+        ] {
+            assert_eq!(
+                temp_increment(detent(Up, interval_ms)),
+                step,
+                "{interval_ms} ms up"
+            );
+            assert_eq!(
+                temp_increment(detent(Down, interval_ms)),
+                -step,
+                "{interval_ms} ms down"
+            );
+        }
+    }
+
+    #[freefall_test::test]
+    fn faster_turns_take_bigger_timer_steps() {
+        for (interval_ms, minutes) in [
+            (1000, 1),
+            (300, 1),
+            (299, 2),
+            (149, 5),
+            (89, 10),
+            (54, 20),
+            (29, 30),
+            (14, 60),
+            (0, 60),
+        ] {
+            assert_eq!(
+                timer_increment(Duration::from_millis(interval_ms)),
+                HalDuration::from_minutes(minutes),
+                "{interval_ms} ms"
+            );
+        }
+    }
+
+    #[freefall_test::test]
+    fn setpoints_shown_rounded_and_within_range_in_each_unit() {
+        use TemperatureUnit::{Celsius, Fahrenheit};
+        assert_eq!(set_temp_to_unit(degrees_f_to_c(250.0), Fahrenheit), 250);
+        assert_eq!(set_temp_to_unit(121.4, Celsius), 121);
+        assert_eq!(set_temp_to_unit(121.6, Celsius), 122);
+        // Outside the range, clamped to it.
+        assert_eq!(set_temp_to_unit(-10.0, Fahrenheit), 32);
+        assert_eq!(set_temp_to_unit(-10.0, Celsius), 0);
+        assert_eq!(set_temp_to_unit(1000.0, Fahrenheit), 800);
+        assert_eq!(set_temp_to_unit(1000.0, Celsius), 426);
+
+        // Each unit's range is the whole of SET_TEMP_RANGE_C.
+        for unit in [Celsius, Fahrenheit] {
+            let range = set_temp_range(unit);
+            let (low, high) = (*range.start() as f32, *range.end() as f32);
+            assert!(SET_TEMP_RANGE_C.contains(&degrees_c_from_unit(low, unit)));
+            assert!(SET_TEMP_RANGE_C.contains(&degrees_c_from_unit(high, unit)));
+        }
+    }
+
+    #[freefall_test::test]
+    fn setpoint_editor_stops_at_the_limits() {
+        use TemperatureUnit::{Celsius, Fahrenheit};
+        assert_eq!(step_set_temp(250, 10, Fahrenheit), 260);
+        assert_eq!(step_set_temp(250, -100, Fahrenheit), 150);
+        assert_eq!(step_set_temp(790, 100, Fahrenheit), 800);
+        assert_eq!(step_set_temp(40, -100, Fahrenheit), 32);
+        assert_eq!(step_set_temp(420, 100, Celsius), 426);
+        assert_eq!(step_set_temp(5, -100, Celsius), 0);
+    }
+
+    #[freefall_test::test]
+    fn probe_editor_starts_at_setpoint_then_reading_then_a_typical_target() {
+        use TemperatureUnit::{Celsius, Fahrenheit};
+        let mut state = DeviceState::idle();
+        assert_eq!(probe_editor_start(&state, 0, Fahrenheit), 100);
+        assert_eq!(probe_editor_start(&state, 0, Celsius), 40);
+
+        state.probe_temp[0] = Some(degrees_f_to_c(140.0));
+        assert_eq!(probe_editor_start(&state, 0, Fahrenheit), 140);
+        assert_eq!(
+            probe_editor_start(&state, 1, Fahrenheit),
+            100,
+            "other probe"
+        );
+
+        state.probe_set_temp[0] = Some(degrees_f_to_c(165.0));
+        assert_eq!(probe_editor_start(&state, 0, Fahrenheit), 165);
+        assert_eq!(probe_editor_start(&state, 0, Celsius), 74);
+    }
+}
