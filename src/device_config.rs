@@ -427,3 +427,6 @@ pub async fn device_config_task(
         DEVICE_CONFIG.sender().send(config);
     }
 }
+
+#[cfg(test)]
+mod tests;

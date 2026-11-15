@@ -180,6 +180,9 @@ impl WifiClient {
     /// user would after the firmware's network settings change.
     pub fn set_network(&mut self, ssid: &str, password: &str) {
         *self.network.lock().unwrap() = (ssid.into(), password.into());
+        // Whether the client is attached is its own closure, not radio
+        // state: its stack has to be told to look again.
+        radio::wake_testbench(Iface::AccessPoint);
     }
 
     /// Whether the client is associated with the firmware's access point.

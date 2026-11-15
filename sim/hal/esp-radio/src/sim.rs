@@ -195,6 +195,16 @@ pub fn poll_recv(iface: Iface, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
     }
 }
 
+/// Wakes the testbench tasks waiting on an interface (see
+/// [`poll_link_up`]), for a change on the testbench's side the radio cannot
+/// see, such as a client starting to look for a different network.
+pub fn wake_testbench(iface: Iface) {
+    let mut radio = RADIO.lock().unwrap();
+    for waker in radio.link_mut(iface).testbench_wakers.drain(..) {
+        waker.wake();
+    }
+}
+
 /// Like [`link_up`], and wakes the context's waker when the link changes or
 /// the firmware transmits.
 pub fn poll_link_up(iface: Iface, cx: &mut Context<'_>) -> bool {

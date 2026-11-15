@@ -70,6 +70,8 @@ freefall_test       = { path = "test" }
 # FREEFALL_MODEL (see ../src/tests/mod.rs).
 freefall_tb         = { path = "tb" }
 serde_json          = "1"
+# Builds firmware images with valid digests for the OTA tests.
+sha2                = "0.10"
 
 [workspace]
 members         = ["hal/*", "interactive", "kernel", "tb", "test", "test/macros"]
