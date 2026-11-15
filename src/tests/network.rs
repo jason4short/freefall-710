@@ -382,3 +382,82 @@ fn mdns_answers_a_hostname_changed_over_the_api() {
         "still answers the old name"
     );
 }
+
+/// The `/api/wifi_scan` results, as `(ssid, password_protected,
+/// signal_strength)` sorted by SSID: the endpoint promises no order.
+fn wifi_scan(sim: &mut Sim, http: &freefall_tb::http::HttpClient) -> Vec<(String, bool, i64)> {
+    let response = http.get(sim, "/api/wifi_scan");
+    assert_eq!(response.status, 200);
+    let mut results: Vec<_> = response
+        .json()
+        .as_array()
+        .expect("scan results are an array")
+        .iter()
+        .map(|ap| {
+            (
+                ap["ssid"].as_str().unwrap().to_string(),
+                ap["password_protected"].as_bool().unwrap(),
+                ap["signal_strength"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    results.sort();
+    results
+}
+
+/// From the access point, a scan reports only the strongest networks, up
+/// to the endpoint's limit, and which of them need a password.
+#[freefall_test::test]
+fn wifi_scan_from_the_access_point_reports_the_strongest_networks() {
+    let (mut sim, _tb) = setup_sim(Config::default(), None);
+    // Twelve networks, two more than the limit, from -40 dBm down to -84
+    for n in 0..12u8 {
+        let password = if n == 3 { "" } else { "correct horse" };
+        let network = WifiNetwork::new(
+            &mut sim,
+            &format!("Net{n:02}"),
+            password,
+            Ipv4Addr::new(192, 168, 10 + n, 1),
+        );
+        network
+            .lock()
+            .unwrap()
+            .set_signal_strength(-40 - 4 * n as i8);
+    }
+    let (_client, http) = join_access_point(&mut sim);
+
+    let expected: Vec<_> = (0..10u8)
+        .map(|n| (format!("Net{n:02}"), n != 3, -40 - 4 * i64::from(n)))
+        .collect();
+    assert_eq!(wifi_scan(&mut sim, &http), expected);
+
+    // The access point keeps serving through the scan.
+    assert_eq!(http.get(&mut sim, "/api/status").status, 200);
+}
+
+/// Joined to a network, a scan reports it and its neighbors without
+/// dropping the connection.
+#[freefall_test::test]
+fn wifi_scan_while_joined_keeps_the_connection() {
+    let config = station_config("HomeNet", "correct horse");
+    let (mut sim, _tb) = setup_sim(Config::default(), Some(&config));
+    let network = WifiNetwork::new(
+        &mut sim,
+        "HomeNet",
+        "correct horse",
+        Ipv4Addr::new(192, 168, 1, 1),
+    );
+    let neighbour = WifiNetwork::new(&mut sim, "Neighbour", "", Ipv4Addr::new(192, 168, 2, 1));
+    neighbour.lock().unwrap().set_signal_strength(-80);
+    let http = wait_for_join(&mut sim, &network, Duration::from_secs(30));
+
+    assert_eq!(
+        wifi_scan(&mut sim, &http),
+        vec![
+            ("HomeNet".to_string(), true, -50),
+            ("Neighbour".to_string(), false, -80),
+        ]
+    );
+    assert!(network.lock().unwrap().device_joined());
+    assert_eq!(http.get(&mut sim, "/api/status").status, 200);
+}

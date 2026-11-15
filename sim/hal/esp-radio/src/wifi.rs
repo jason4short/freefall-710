@@ -12,6 +12,8 @@ use crate::sim::{Iface, RADIO};
 const CONNECT_TIME: Duration = Duration::from_millis(1500);
 /// How long the radio searches before giving up on a network it cannot see.
 const CONNECT_FAIL_TIME: Duration = Duration::from_millis(3000);
+/// Channels a scan visits, as in the ESP32's default (world safe) country.
+const SCAN_CHANNELS: u32 = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Ssid {
@@ -114,6 +116,16 @@ pub mod sta {
 pub mod ap {
     use super::{AuthenticationMethod, Ssid};
 
+    /// A network found by [`super::WifiController::scan_async`].
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub struct AccessPointInfo {
+        pub ssid: Ssid,
+        /// RSSI in dBm.
+        pub signal_strength: i8,
+        pub auth_method: Option<AuthenticationMethod>,
+    }
+
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct AccessPointConfig {
@@ -150,11 +162,76 @@ pub mod ap {
     }
 }
 
+pub mod scan {
+    use esp_hal::time::Duration;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[non_exhaustive]
+    pub enum ScanTypeConfig {
+        /// Probes each channel, listening for between `min` and `max`.
+        Active { min: Duration, max: Duration },
+        /// Listens on each channel for the given time.
+        Passive(Duration),
+    }
+
+    impl Default for ScanTypeConfig {
+        fn default() -> Self {
+            Self::Active { min: Duration::from_millis(10), max: Duration::from_millis(20) }
+        }
+    }
+
+    impl ScanTypeConfig {
+        /// The longest the radio stays on one channel.
+        pub(crate) fn dwell(&self) -> Duration {
+            match *self {
+                Self::Active { max, .. } => max,
+                Self::Passive(time) => time,
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[non_exhaustive]
+    pub struct ScanConfig {
+        pub(crate) scan_type: ScanTypeConfig,
+        pub(crate) max: Option<usize>,
+    }
+
+    impl ScanConfig {
+        pub fn with_scan_type(mut self, scan_type: ScanTypeConfig) -> Self {
+            self.scan_type = scan_type;
+            self
+        }
+
+        pub fn with_max(mut self, max: usize) -> Self {
+            self.max = Some(max);
+            self
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Config {
     Station(sta::StationConfig),
     AccessPoint(ap::AccessPointConfig),
+    AccessPointStation(sta::StationConfig, ap::AccessPointConfig),
+}
+
+impl Config {
+    pub(crate) fn station(&self) -> Option<&sta::StationConfig> {
+        match self {
+            Config::Station(sta) | Config::AccessPointStation(sta, _) => Some(sta),
+            Config::AccessPoint(_) => None,
+        }
+    }
+
+    pub(crate) fn access_point(&self) -> Option<&ap::AccessPointConfig> {
+        match self {
+            Config::AccessPoint(ap) | Config::AccessPointStation(_, ap) => Some(ap),
+            Config::Station(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -186,6 +263,13 @@ pub enum WifiError {
     NotConnected,
 }
 
+// The real crate derives `Display` to print the variant name.
+impl fmt::Display for WifiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Debug::fmt(self, f)
+    }
+}
+
 pub struct Interfaces<'d> {
     pub station: Interface<'d>,
     pub access_point: Interface<'d>,
@@ -212,19 +296,24 @@ impl WifiController<'_> {
     /// Applies a configuration. An access point is up as soon as this
     /// returns; a station still has to connect.
     pub fn set_config(&mut self, conf: &Config) -> Result<(), WifiError> {
-        match conf {
-            Config::Station(sta) if sta.ssid.is_empty() => return Err(WifiError::InvalidSsid),
-            Config::AccessPoint(ap) if ap.ssid.is_empty() => return Err(WifiError::InvalidSsid),
-            Config::AccessPoint(ap)
-                if ap.auth_method != AuthenticationMethod::None && ap.password.len() < 8 =>
-            {
+        // Alongside an access point, the station may have no network yet:
+        // it can still scan.
+        if let Config::Station(sta) = conf
+            && sta.ssid.is_empty()
+        {
+            return Err(WifiError::InvalidSsid);
+        }
+        if let Some(ap) = conf.access_point() {
+            if ap.ssid.is_empty() {
+                return Err(WifiError::InvalidSsid);
+            }
+            if ap.auth_method != AuthenticationMethod::None && ap.password.len() < 8 {
                 return Err(WifiError::InvalidPassword);
             }
-            _ => {}
         }
         let mut radio = RADIO.lock().unwrap();
         radio.config = Some(conf.clone());
-        let ap_up = matches!(conf, Config::AccessPoint(_));
+        let ap_up = conf.access_point().is_some();
         radio.set_link(Iface::Station, false);
         radio.set_link(Iface::AccessPoint, ap_up);
         Ok(())
@@ -239,7 +328,7 @@ impl WifiController<'_> {
     pub async fn connect_async(&mut self) -> Result<ConnectedStationInfo, WifiError> {
         let (ssid, visible) = {
             let radio = RADIO.lock().unwrap();
-            let Some(Config::Station(sta)) = &radio.config else {
+            let Some(sta) = radio.station() else {
                 return Err(WifiError::Unsupported);
             };
             (sta.ssid, radio.can_join(sta))
@@ -251,7 +340,9 @@ impl WifiController<'_> {
         Timer::after(CONNECT_TIME).await;
         let mut radio = RADIO.lock().unwrap();
         // The network may have gone away while associating.
-        let still_visible = matches!(&radio.config, Some(Config::Station(sta)) if sta.ssid == ssid && radio.can_join(sta));
+        let still_visible = radio
+            .station()
+            .is_some_and(|sta| sta.ssid == ssid && radio.can_join(sta));
         if !still_visible {
             return Err(WifiError::Disconnected(DisconnectedStationInfo { ssid }));
         }
@@ -270,13 +361,42 @@ impl WifiController<'_> {
                 radio.controller_wakers.push(cx.waker().clone());
                 return core::task::Poll::Pending;
             }
-            let ssid = match &radio.config {
-                Some(Config::Station(sta)) => sta.ssid,
-                _ => Ssid::default(),
-            };
+            let ssid = radio.station().map(|sta| sta.ssid).unwrap_or_default();
             core::task::Poll::Ready(Ok(DisconnectedStationInfo { ssid }))
         })
         .await
+    }
+
+    /// Lists the networks the testbench put in range, after the time the
+    /// radio takes to visit every channel. Needs the station enabled, as on
+    /// the ESP32: an access point alone cannot scan.
+    pub async fn scan_async(
+        &mut self,
+        config: &scan::ScanConfig,
+    ) -> Result<Vec<ap::AccessPointInfo>, WifiError> {
+        if RADIO.lock().unwrap().station().is_none() {
+            return Err(WifiError::Unsupported);
+        }
+        let dwell = config.scan_type.dwell().as_micros() * u64::from(SCAN_CHANNELS);
+        Timer::after(Duration::from_micros(dwell)).await;
+
+        let radio = RADIO.lock().unwrap();
+        // Networks heard on any channel count, even if they came into range
+        // partway through.
+        Ok(radio
+            .networks
+            .iter()
+            .take(config.max.unwrap_or(usize::MAX))
+            .map(|network| ap::AccessPointInfo {
+                ssid: network.ssid.as_str().into(),
+                signal_strength: network.signal_strength,
+                auth_method: Some(if network.password.is_empty() {
+                    AuthenticationMethod::None
+                } else {
+                    AuthenticationMethod::Wpa2Personal
+                }),
+            })
+            .collect())
     }
 }
 
