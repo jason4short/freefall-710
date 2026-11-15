@@ -1,3 +1,5 @@
+use core::cell::RefCell;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
@@ -20,6 +22,8 @@ use log::{error, info};
 use crate::adc;
 use crate::device_config::{self, DeviceConfig, ThermocoupleCalibration};
 pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
+pub static RAW_VALUE: Mutex<CriticalSectionRawMutex, RefCell<Option<i32>>> =
+    Mutex::new(RefCell::new(None));
 
 pub struct Thermocouple<'d> {
     spi: Spi<'d, Async>,
@@ -260,7 +264,9 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     // changes take effect without restarting the task.
     let mut config_rcvr = device_config::DEVICE_CONFIG.anon_receiver();
     loop {
-        match thermo.read_sample(is_first).await {
+        let sample = thermo.read_sample(is_first).await;
+        RAW_VALUE.lock(|raw| raw.replace(sample));
+        match sample {
             Some(sample) => {
                 _ = samples.push(sample);
                 last_sample_bad = false;

@@ -20,6 +20,7 @@ pub mod config;
 pub mod control;
 pub mod firmware;
 pub mod history;
+pub mod raw;
 pub mod status;
 
 // Serde field wrapper type to differentiate betwwen a JSON field being missing
@@ -151,6 +152,10 @@ async fn serve_connection(net_stack: Stack<'_>) {
         .route(
             "/api/history",
             get::<&RefCell<ConnectionState>, (), _, _>(history::handle_history),
+        )
+        .route(
+            "/api/raw",
+            get::<&RefCell<ConnectionState>, (), _, _>(raw::handle_raw),
         )
         .route(
             "/api/control",
