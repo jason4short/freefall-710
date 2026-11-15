@@ -1,0 +1,25 @@
+# The testbench: models of the hardware around the firmware, one module per
+# controller board, plus the component models they share (ESP32, flash). Built on the simulation
+# kernel (../kernel) and the peripheral stand-ins (../hal).
+[package]
+name    = "freefall_tb"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+freefall_sim_kernel = { path = "../kernel" }
+esp-hal.workspace = true
+esp-storage.workspace = true
+esp-radio.workspace = true
+
+embassy-futures.workspace = true
+embassy-net.workspace = true
+embassy-net-driver.workspace = true
+edge-dhcp = { version = "0.8.0", default-features = false, features = ["log"] }
+reqwless = { version = "0.14", default-features = false }
+serde_json = "1"
+simple-dns = "0.11.3"
+
+embassy-time.workspace = true
+md-5 = "0.10"
+rand = { version = "0.9", default-features = false, features = ["small_rng"] }

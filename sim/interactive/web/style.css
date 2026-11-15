@@ -1,0 +1,66 @@
+:root {
+  --bg: #1b1d21;
+  --panel: #26292f;
+  --raised: #30343b;
+  --line: #3d424a;
+  --text: #e6e8eb;
+  --muted: #9aa1ab;
+  --accent: #f2a03d;
+  --bad: #e5675c;
+  --good: #6cc48a;
+  /* A negative LCD: segments pass the blue-violet backlight, the rest is black. */
+  --lcd-glass: #06051a;
+  --seg-on: #a8a1ff;
+  --seg-glow: rgba(140, 128, 255, 0.85);
+  --seg-unlit-backlit: rgba(120, 110, 255, 0.045);
+  --seg-on-dark: rgba(168, 161, 255, 0.16);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; }
+header .meta { color: var(--muted); }
+#halted { flex-basis: 100%; }
+a { color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+section.wide, section.front { grid-column: 1 / -1; }
+.front { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: center; }
+.front [data-area="display"] { width: min(100%, 560px); }
+.controls { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.hint { color: var(--muted); font-size: 12px; }
+button, input, select {
+  font: inherit; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+}
+button { cursor: pointer; user-select: none; touch-action: none; }
+button:hover { border-color: var(--muted); }
+button.held, button:active { background: var(--accent); color: #1b1d21; }
+input:disabled { opacity: .4; }
+.row { display: grid; grid-template-columns: 130px auto 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
+/* One grid for all the sensors, so their columns line up; the numbers shrink
+   to fit, and on a narrow screen "plugged in" is just its checkbox. */
+.temperatures {
+  display: grid; grid-template-columns: minmax(5em, max-content) max-content max-content minmax(3.5em, 1fr);
+  gap: 8px; align-items: center; margin-bottom: 8px;
+}
+.temperatures .row { display: contents; }
+.temperatures .temp { width: 100%; min-width: 0; }
+@media (max-width: 480px) { .temperatures .check-text { display: none; } }
+label.check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.led { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--raised); vertical-align: middle; margin-right: 6px; }
+.led.on { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.bar { display: inline-block; width: 160px; height: 10px; background: var(--raised); border-radius: 5px; overflow: hidden; vertical-align: middle; margin-right: 8px; }
+.bar > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+table { border-collapse: collapse; margin: 10px 0; }
+td, th { padding: 4px 10px 4px 0; text-align: left; }
+th { color: var(--muted); font-weight: normal; }
+form { display: flex; gap: 8px; flex-wrap: wrap; }
+pre {
+  margin: 0; height: 260px; overflow: auto; background: #111316; border-radius: 6px; padding: 8px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9ced6; white-space: pre-wrap; word-break: break-word;
+}
+.ok { color: var(--good); }
+.warn { color: var(--bad); }

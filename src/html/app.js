@@ -13,6 +13,39 @@
     return obj[key];
   }
 
+  const CAL_CURVE_MAX_POINTS = 16;
+
+  const CAL_CURVE_PRESETS = {
+    "Gravity 800": [
+      { temp_c: 10.0, offset_c: 0.0 },
+      { temp_c: 107.0, offset_c: 16.667 },
+      { temp_c: 204.0, offset_c: 16.667 },
+      { temp_c: 316.0, offset_c: 22.778 }
+    ],
+    "Gravity 1150": [
+      { temp_c: 37.7778, offset_c: -3.8889 },
+      { temp_c: 54.4444, offset_c: -5.5556 },
+      { temp_c: 107.2222, offset_c: -13.8889 },
+      { temp_c: 135.0, offset_c: -19.4444 },
+      { temp_c: 162.7778, offset_c: -27.7778 },
+      { temp_c: 190.5556, offset_c: -33.3333 },
+      { temp_c: 329.4444, offset_c: -33.3333 },
+      { temp_c: 357.2222, offset_c: -41.6667 },
+      { temp_c: 371.1111, offset_c: -33.3333 }
+    ],
+    "Gravity XT": [
+      { temp_c: 37.7778, offset_c: -3.8889 },
+      { temp_c: 54.4444, offset_c: -5.5556 },
+      { temp_c: 107.2222, offset_c: -13.8889 },
+      { temp_c: 135.0, offset_c: -19.4444 },
+      { temp_c: 162.7778, offset_c: -27.7778 },
+      { temp_c: 190.5556, offset_c: -33.3333 },
+      { temp_c: 329.4444, offset_c: -33.3333 },
+      { temp_c: 357.2222, offset_c: -41.6667 },
+      { temp_c: 371.1111, offset_c: 33.3333 }
+    ]
+  };
+
   // First descendant with the given class (the ubiquitous element lookup here).
   const first = (el, cls) => el.getElementsByClassName(cls)[0];
 
@@ -70,6 +103,7 @@
         const pe = try_get(se, "probe");
 
         const powerToggle = try_get(se, "powerToggle");
+        const fanPauseToggle = try_get(se, "fanPauseToggle");
         const grillTempStatus = try_get(se, "grillTempStatus");
         const grillTempControl = try_get(se, "grillTempControl");
         const timerStatus = try_get(se, "timerStatus");
@@ -81,6 +115,10 @@
           power: {
             input: first(powerToggle, "toggle-switch").getElementsByTagName("input")[0],
             label: first(powerToggle, "toggle-label"),
+          },
+          fanPause: {
+            input: first(fanPauseToggle, "toggle-switch").getElementsByTagName("input")[0],
+            label: first(fanPauseToggle, "toggle-label"),
           },
           lid: {
             statusValue: first(try_get(se, "lidStatus"), "card-value"),
@@ -136,6 +174,12 @@
           label: first(lidSwitchToggle, "toggle-label"),
         };
         let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        let displayAutoCycleToggle = try_get(this.configControls, "displayAutoCycle");
+        this.configControls.displayAutoCycle = {
+          input: first(displayAutoCycleToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(displayAutoCycleToggle, "toggle-label"),
+        };
+
         this.configControls.tempUnit = {
           input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(tempUnitToggle, "toggle-label"),
@@ -167,6 +211,18 @@
 
       // Create time cart
       this.plot = new TimeChart(chart, {
+        temperatureUnit: () => this.tempUnit,
+        onViewChange: range => {
+          const start = document.getElementById("chartZoomStart"), end = document.getElementById("chartZoomEnd");
+          const span = range ? range.max - range.min : 0;
+          start.disabled = end.disabled = span <= 0;
+          start.value = span > 0 ? Math.round((range.start - range.min) / span * 1000) : 0;
+          end.value = span > 0 ? Math.round((range.end - range.min) / span * 1000) : 1000;
+          this.updateChartRangeTrack(start, end);
+          document.getElementById("chartZoomRange").textContent = range
+            ? `${new Date(range.start).toLocaleString()} – ${new Date(range.end).toLocaleString()}`
+            : "Scroll to zoom · drag time handles to select a window";
+        },
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
         yRight: { min: -5, max: 105 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
@@ -179,9 +235,15 @@
         gridColor:      "#30363d",
         axisColor:      "#8b949e",
         emptyMessage:   "Loading…",  // shown until the history endpoint responds
+        // `top: true` paints a series last. "Grill Temperature" and
+        // "Thermocouple Temperature" carry the *same number* whenever the thermocouple
+        // is the only feedback source - the normal case - so without this the grill
+        // line was completely hidden beneath the grey thermocouple line. Declaration
+        // order is left alone because it drives the legend and the CSV columns, where
+        // the grill temperature belongs first.
         series: {
-           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left'  },
-           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false },
+           "Grill Temperature":          { color: '#e74c3c', dash: [],     yAxis: 'left', top: true },
+           "Grill Set Temperature":       { color: '#e74c3c', dash: [6, 3], yAxis: 'left',  smooth: false, top: true },
            "Thermocouple Temperature":    { color: '#95a5a6', dash: [],     yAxis: 'left'  },
            "Fan Speed":                   { color: '#9b59b6', dash: [],     yAxis: 'right' },
            "Probe 1 Temperature":         { color: '#3498db', dash: [],     yAxis: 'left'  },
@@ -194,6 +256,29 @@
            "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
         }
       });
+      const inspectSelect = document.getElementById("chartInspect");
+      const zoomStart = document.getElementById("chartZoomStart"), zoomEnd = document.getElementById("chartZoomEnd");
+      const changeZoom = event => {
+        const range = this.plot.getTimeWindow();
+        if (!range) return;
+        const span = range.max - range.min;
+        if (Number(zoomStart.value) >= Number(zoomEnd.value)) {
+          if (event.target === zoomStart) zoomStart.value = Math.max(0, Number(zoomEnd.value) - 1);
+          else zoomEnd.value = Math.min(1000, Number(zoomStart.value) + 1);
+        }
+        this.plot.setTimeWindow(range.min + span * Number(zoomStart.value) / 1000,
+          range.min + span * Number(zoomEnd.value) / 1000);
+      };
+      zoomStart.addEventListener("input", changeZoom);
+      zoomEnd.addEventListener("input", changeZoom);
+      document.getElementById("chartZoomReset").addEventListener("click", () => this.plot.resetZoom());
+      this.updateChartRangeTrack(zoomStart, zoomEnd);
+      for (const name of this.plot.getSeriesNames()) {
+        const option = document.createElement("option");
+        option.value = name; option.textContent = name;
+        inspectSelect.appendChild(option);
+      }
+      inspectSelect.addEventListener("change", () => this.plot.setInspectSeries(inspectSelect.value));
       this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
       // Set up handlers for scroll/shrinking of the UI
@@ -252,6 +337,7 @@
 
       // Register control button handlers
       this.controlStatusControls.power.input.addEventListener('change', (e) => this.applyPowerState(e.target.checked));
+      this.controlStatusControls.fanPause.input.addEventListener('change', (e) => this.applyFanPauseState(e.target.checked));
       this.controlStatusControls.grillTemp.controlDisable.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, true));
       this.controlStatusControls.grillTemp.controlApply.addEventListener('click', () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
       addOnEnterListener(this.controlStatusControls.grillTemp.controlInput, () => this.applyGrillTempControl(this.controlStatusControls.grillTemp, false));
@@ -268,6 +354,7 @@
 
       // Register config button handlers
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.displayAutoCycle.input.addEventListener('change', () => this.updateDisplayAutoCycleToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
@@ -279,6 +366,17 @@
         }).catch(error => {
           this.showStatus(`Error sending reboot command: ${error.message}`, "error");
         });
+      });
+      const calCurve = this.configControls.tcCal.curve;
+      calCurve.addFirst.addEventListener('click', () => {
+        this.addCalCurveRow(null, calCurve.rows.firstElementChild).getElementsByTagName("input")[0].focus();
+      });
+      for (const name of Object.keys(CAL_CURVE_PRESETS)) {
+        calCurve.presets.add(new Option(name, name));
+      }
+      calCurve.presets.addEventListener('change', () => {
+        this.setCalCurve(CAL_CURVE_PRESETS[calCurve.presets.value]);
+        calCurve.presets.selectedIndex = 0;
       });
       this.configControls.firmwareUpload.addEventListener('click', () => this.uploadFirmware());
       this.configControls.save.addEventListener('click', () => this.saveConfig());
@@ -357,6 +455,7 @@
         try {
           this.updateTempUnitLabels();
           this.setPowerState(statusData.power_on);
+          this.setFanPauseState(statusData.fan_pause);
           this.updateTempStatus(this.controlStatusControls.grillTemp, statusData.current_temp_c);
           this.updateTimerStatus(this.controlStatusControls.timer, statusData.timer_remaining_s);
           this.controlStatusControls.probes.forEach((probe, index) => this.updateTempStatus(probe, statusData.probe_temp_c[index]));
@@ -413,6 +512,21 @@
         this.showStatus(`Power state set`);
       }).catch(error => {
         this.showStatus(`Error setting power state: ${error.message}`, "error");
+      });
+    }
+
+    setFanPauseState(paused) {
+      this.controlStatusControls.fanPause.input.checked = paused;
+      this.controlStatusControls.fanPause.label.textContent = paused ? "Paused" : "Pause";
+      this.controlStatusControls.fanPause.label.classList.toggle("alarm", paused);
+    }
+
+    applyFanPauseState(paused) {
+      this.setFanPauseState(paused);
+      this.api.setControl({'fan_pause': paused}).then(() => {
+        this.showStatus(paused ? `Fan paused` : `Fan resumed`);
+      }).catch(error => {
+        this.showStatus(`Error setting fan pause: ${error.message}`, "error");
       });
     }
 
@@ -583,10 +697,19 @@
       control.statusValue.classList.toggle("alarm", state);
     }
 
+    updateChartRangeTrack(start, end) {
+      const track = document.getElementById("chartTimeTrack");
+      track.style.setProperty("--range-start", `${Number(start.value) / 10}%`);
+      track.style.setProperty("--range-end", `${Number(end.value) / 10}%`);
+      // Keep the start thumb reachable when the two handles overlap at the end.
+      start.style.zIndex = Number(start.value) > 980 ? '2' : '0';
+    }
+
     updateConfigToggleLabel(control, labelFalse, labelTrue) {
       control.label.textContent = control.input.checked ? labelTrue : labelFalse;
     }
     updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateDisplayAutoCycleToggleLabel() { this.updateConfigToggleLabel(this.configControls.displayAutoCycle, "Off", "On"); }
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
@@ -603,6 +726,8 @@
         try {
           this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
           this.updateLidSwitchToggleLabel();
+          this.configControls.displayAutoCycle.input.checked = configData.display_auto_cycle ?? true;
+          this.updateDisplayAutoCycleToggleLabel();
           this.configControls.tempUnit.input.checked = configData.temp_unit_f;
           this.updateTempUnitToggleLabel();
           this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
@@ -617,19 +742,23 @@
           });
           this.configControls.feedbackSource.combine.value = configData.feedback_combine;
           this.configControls.wifi.ssid.value = configData.wifi_config.ssid;
-          this.configControls.wifi.password.value = configData.wifi_config.password;
+          this.configControls.wifi.password.value = null;
           this.configControls.wifi.mdnsHostname.value = configData.mdns_hostname;
+          this.configControls.build.hw_model.textContent = configData.hw_model;
           this.configControls.build.version.textContent = configData.version;
           this.configControls.build.commit.textContent = configData.build_sha;
           this.configControls.build.branch.textContent = configData.build_branch;
           this.configControls.build.time.textContent = configData.build_time;
           this.configControls.build.mac.textContent = configData.mac_address;
-          this.configControls.pid.proportional.value = configData.gain_p.toFixed(1);
-          this.configControls.pid.integral.value = configData.gain_i.toFixed(1);
-          this.configControls.pid.derivative.value = configData.gain_d.toFixed(1);
-          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(1);
+          this.configControls.pid.proportional.value = configData.gain_p.toFixed(4);
+          this.configControls.pid.integral.value = configData.gain_i.toFixed(4);
+          this.configControls.pid.derivative.value = configData.gain_d.toFixed(4);
+          this.configControls.pid.integralLimit.value = configData.integral_limit.toFixed(4);
+          this.configControls.pid.ffGain.value = configData.ff_gain.toFixed(4);
+          this.configControls.pid.ffOffset.value = configData.ff_offset.toFixed(4);
           this.configControls.tcCal.scale.value = configData.thermocouple_cal.scale;
           this.configControls.tcCal.offset.value = configData.thermocouple_cal.offset;
+          this.setCalCurve(configData.thermocouple_cal.cal_curve);
           this.configControls.ntcCal.board.t0.value = configData.board_ntc_cal.t0_c;
           this.configControls.ntcCal.board.r0.value = configData.board_ntc_cal.r0_ohm;
           this.configControls.ntcCal.board.beta.value = configData.board_ntc_cal.beta;
@@ -655,25 +784,43 @@
         return;
       }
 
+      let calCurve;
+      try {
+        calCurve = this.readCalCurve();
+      } catch (error) {
+        this.showStatus(error.message, "error");
+        return;
+      }
+      // Show the points as they are sent, with empty rows dropped
+      this.setCalCurve(calCurve);
+
+      let wifi_config = {
+          station_mode: this.configControls.wifi.mode.input.checked,
+          ssid: this.configControls.wifi.ssid.value,
+      };
+      if (this.configControls.wifi.password.value != "") {
+        wifi_config.password = this.configControls.wifi.password.value;
+      }
+
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        display_auto_cycle: this.configControls.displayAutoCycle.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
         feedback_thermocouple: feedbackThermocouple,
         feedback_probe: feedbackProbe,
         feedback_combine: this.configControls.feedbackSource.combine.value,
-        wifi_config: {
-          station_mode: this.configControls.wifi.mode.input.checked,
-          ssid: this.configControls.wifi.ssid.value,
-          password: this.configControls.wifi.password.value
-        },
+        wifi_config: wifi_config,
         mdns_hostname: this.configControls.wifi.mdnsHostname.value,
         gain_p: Number(this.configControls.pid.proportional.value),
         gain_i: Number(this.configControls.pid.integral.value),
         gain_d: Number(this.configControls.pid.derivative.value),
         integral_limit: Number(this.configControls.pid.integralLimit.value),
+        ff_gain: Number(this.configControls.pid.ffGain.value),
+        ff_offset: Number(this.configControls.pid.ffOffset.value),
         thermocouple_cal: {
           scale: Number(this.configControls.tcCal.scale.value),
-          offset: Number(this.configControls.tcCal.offset.value)
+          offset: Number(this.configControls.tcCal.offset.value),
+          cal_curve: calCurve
         },
         board_ntc_cal: {
           t0_c: Number(this.configControls.ntcCal.board.t0.value),
@@ -696,6 +843,74 @@
       });
     }
 
+
+    // Add a thermocouple calibration curve row, optionally filled from a {temp_c, offset_c} point.
+    addCalCurveRow(point = null, before = null) {
+      const curve = this.configControls.tcCal.curve;
+      const row = curve.rowTemplate.content.firstElementChild.cloneNode(true);
+      const [temp, offset] = row.getElementsByTagName("input");
+      if (point) {
+        temp.value = Number(point.temp_c);
+        offset.value = Number(point.offset_c);
+      }
+      const [remove, add] = row.getElementsByTagName("button");
+      add.addEventListener('click', () => {
+        this.addCalCurveRow(null, row.nextElementSibling).getElementsByTagName("input")[0].focus();
+      });
+      remove.addEventListener('click', () => {
+        row.remove();
+        this.updateCalCurveState();
+      });
+      temp.addEventListener('input', () => this.updateCalCurveState());
+      curve.rows.insertBefore(row, before);
+      this.updateCalCurveState();
+      return row;
+    }
+
+    setCalCurve(points) {
+      this.configControls.tcCal.curve.rows.replaceChildren();
+      points.forEach(point => this.addCalCurveRow(point));
+      this.updateCalCurveState();
+    }
+
+    // Disable the add buttons when the curve is full and flag rows whose temperature
+    // is not above the previous filled row's
+    updateCalCurveState() {
+      const curve = this.configControls.tcCal.curve;
+      const full = curve.rows.children.length >= CAL_CURVE_MAX_POINTS;
+      curve.addFirst.disabled = full;
+      let prevTemp = null;
+      for (const row of curve.rows.children) {
+        row.querySelector(".cal-curve-add").disabled = full;
+        const tempValue = row.getElementsByTagName("input")[0].value;
+        const temp = tempValue === "" ? null : Number(tempValue);
+        row.classList.toggle("out-of-order", temp !== null && prevTemp !== null && temp <= prevTemp);
+        if (temp !== null) prevTemp = temp;
+      }
+    }
+
+    // Read the curve rows as points, skipping empty rows. Throws on half-filled rows or
+    // temperatures that are not strictly increasing, rather than silently reordering them.
+    readCalCurve() {
+      const points = [];
+      for (const row of this.configControls.tcCal.curve.rows.children) {
+        const [temp, offset] = row.getElementsByTagName("input");
+        if (temp.value === "" && offset.value === "") continue;
+        if (temp.value === "" || offset.value === "") {
+          throw new Error("Each correction curve point needs both a temperature and a correction");
+        }
+        points.push({ temp_c: Number(temp.value), offset_c: Number(offset.value) });
+      }
+      for (let i = 1; i < points.length; i++) {
+        if (points[i].temp_c === points[i - 1].temp_c) {
+          throw new Error(`Correction curve has more than one point at ${points[i].temp_c} °C`);
+        }
+        if (points[i].temp_c < points[i - 1].temp_c) {
+          throw new Error("Correction curve points must be in order of increasing temperature");
+        }
+      }
+      return points;
+    }
 
     async uploadFirmware() {
       const file = this.configControls.firmwareFile.files && this.configControls.firmwareFile.files[0];
@@ -771,7 +986,7 @@
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `freefall800-${stamp}.csv`;
+      a.download = `freefall-${stamp}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

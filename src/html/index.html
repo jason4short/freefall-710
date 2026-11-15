@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Freefall 800</title>
+  <title>{{HW_MODEL_NAME}}</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" type="text/css" href="style.css"/>
   <script src="timechart.js"></script>
@@ -21,6 +21,7 @@
         chartDownload: document.getElementById("chartDownload"),
         controlStatusElements: {
           powerToggle: document.getElementById("PowerToggle"),
+          fanPauseToggle: document.getElementById("FanPauseToggle"),
           lidStatus: document.getElementById("lidStatus"),
           grillTempStatus: document.getElementById("grillTempStatus"),
           grillTempControl: document.getElementById("grillTempControl"),
@@ -37,6 +38,7 @@
         },
         configElements: {
           lidSwitch: document.getElementById("configLidSwitchToggle"),
+          displayAutoCycle: document.getElementById("configDisplayAutoCycleToggle"),
           tempUnit: document.getElementById("configTemperatureUnitToggle"),
           wifi: {
             mode: document.getElementById("configWiFiModeToggle"),
@@ -46,6 +48,7 @@
             mdnsHostname: document.getElementById("configMdnsHostnameInput")
           },
           build: {
+            hw_model: document.getElementById("configBuildHWModelValue"),
             version: document.getElementById("configBuildVersionValue"),
             branch: document.getElementById("configBuildBranchValue"),
             commit: document.getElementById("configBuildCommitValue"),
@@ -59,7 +62,9 @@
             proportional: document.getElementById("configProportionalGainInput"),
             integral: document.getElementById("configIntegralGainInput"),
             derivative: document.getElementById("configDerivativeGainInput"),
-            integralLimit: document.getElementById("configIntegralLimitInput")
+            integralLimit: document.getElementById("configIntegralLimitInput"),
+            ffGain: document.getElementById("configFeedforwardGainInput"),
+            ffOffset: document.getElementById("configFeedforwardOffsetInput")
           },
           feedbackSource: {
             thermocouple: document.getElementById("configFeedbackThermocoupleToggle"),
@@ -73,7 +78,13 @@
           },
           tcCal: {
             scale: document.getElementById("configTcScaleInput"),
-            offset: document.getElementById("configTcOffsetInput")
+            offset: document.getElementById("configTcOffsetInput"),
+            curve: {
+              rows: document.getElementById("configTcCurveRows"),
+              rowTemplate: document.getElementById("configTcCurveRowTemplate"),
+              addFirst: document.getElementById("configTcCurveAddFirstButton"),
+              presets: document.getElementById("configTcCurvePresetSelect")
+            }
           },
           ntcCal: Array("Board", "Probe0", "Probe1", "Probe2", "Probe3").reduce((obj, prefix) => {
             obj[prefix.toLowerCase()] = {
@@ -94,13 +105,29 @@
  </head>
 <body>
   <header>
-    <h1>&#x1FAD5; Freefall 800 &#x1FAD5;</h1>
+    <h1>&#x1FAD5; {{HW_MODEL_NAME}} &#x1FAD5;</h1>
   </header>
 
   <section id="stickyTop" class="sticky-top">
     <div class="card chart-card">
       <canvas id="chart" class="chart"></canvas>
-      <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download Data</a>
+      <div class="chart-toolbar">
+      <label class="chart-inspect" for="chartInspect">Cursor:
+        <select id="chartInspect"><option value="">Nearest Trace</option></select>
+      </label>
+      <div class="chart-zoom" role="group" aria-label="Visible time window">
+        <span>Time</span>
+        <div class="chart-time-track" id="chartTimeTrack">
+          <input id="chartZoomStart" type="range" min="0" max="1000" value="0" aria-label="Visible time range start">
+          <input id="chartZoomEnd" type="range" min="0" max="1000" value="1000" aria-label="Visible time range end">
+        </div>
+        <button id="chartZoomReset" type="button" title="Show all retained history">Reset</button>
+      </div>
+      </div>
+      <div class="chart-footer">
+        <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
+        <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download CSV</a>
+      </div>
     </div>
     <nav id="tabBar" class="tab-bar">
       <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
@@ -170,7 +197,13 @@
     </div>
 
     <div class="card">
-      <div class="card-label">&#x2668;&#xFE0F; Fan</div>
+      <div class="card-label card-label-row">
+        <span>&#x2668;&#xFE0F; Fan</span>
+        <span id="FanPauseToggle" class="mini-toggle">
+          <label class="toggle-label" for="fanPauseInput">Pause</label>
+          <div class="toggle-switch"><input type="checkbox" id="fanPauseInput"><label class="toggle-slider" for="fanPauseInput"></label></div>
+        </span>
+      </div>
       <div id="fanStatus" class="card-value-row"><span class="card-value">0</span><span class="card-unit">%</span></div>
       <div class="card-sub">Blower fan speed</div>
     </div>
@@ -317,6 +350,14 @@
         </div>
       </div>
 
+      <div class="card-sub">Auto-cycle Display</div>
+      <div class="card-value-row">
+        <div id="configDisplayAutoCycleToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="displayAutoCycleInput"><label class="toggle-slider" for="displayAutoCycleInput"></label></div>
+          <span class="toggle-label">On</span>
+        </div>
+      </div>
+
       <div class="card-sub">Temperature Unit</div>
       <div class="card-value-row">
         <div id="configTemperatureUnitToggle" class="card-value-row alarm">
@@ -343,7 +384,7 @@
 
       <div class="card-sub">Network Password</div>
       <div class="card-value-row">
-        <input id="configWifiPasswordInput" type="password" class="config-input ">
+        <input id="configWifiPasswordInput" type="password" class="config-input" placeholder="unchanged">
         <button type="button" id="configPasswordVisibilityButton">&#x1F441;</button>
       </div>
 
@@ -356,6 +397,11 @@
 
     <div class="card">
       <div class="card-label">&#x1F4BE; Firmware</div>
+      <div class="card-sub">HW Model</div>
+      <div class="card-value-row">
+        <span class="card-unit"><code id="configBuildHWModelValue">--</code></span>
+      </div>
+
       <div class="card-sub">Version</div>
       <div class="card-value-row">
         <span class="card-unit"><code id="configBuildVersionValue">--</code></span>
@@ -426,7 +472,7 @@
             <button type="button" data-target="configDerivativeGainInput">−</button>
           </div>
         </div>
-      </div> 
+      </div>
 
       <div class="card-sub">Integral Limit</div>
       <div class="card-value-row">
@@ -435,6 +481,28 @@
           <div class="input-spinner">
             <button type="button" data-target="configIntegralLimitInput">+</button>
             <button type="button" data-target="configIntegralLimitInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Feedforward Gain (%/&deg;C)</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configFeedforwardGainInput" type="number" placeholder="--" class="card-value" step="0.01">
+          <div class="input-spinner">
+            <button type="button" data-target="configFeedforwardGainInput">+</button>
+            <button type="button" data-target="configFeedforwardGainInput">−</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-sub">Feedforward Offset (%)</div>
+      <div class="card-value-row">
+        <div class="input-wrapper">
+          <input id="configFeedforwardOffsetInput" type="number" placeholder="--" class="card-value" step="0.1">
+          <div class="input-spinner">
+            <button type="button" data-target="configFeedforwardOffsetInput">+</button>
+            <button type="button" data-target="configFeedforwardOffsetInput">−</button>
           </div>
         </div>
       </div>
@@ -505,6 +573,29 @@
         <input id="configTcOffsetInput" type="number" placeholder="--" step="any" class="config-input ">
         <span class="card-unit">&deg;C</span>
       </div>
+
+      <div class="card-sub">Correction Curve</div>
+      <div class="card-value-row">
+        <select id="configTcCurvePresetSelect" class="config-input" aria-label="Select default correction curve">
+          <option value="" selected disabled hidden>Select default curve&hellip;</option>
+        </select>
+      </div>
+      <div class="cal-curve">
+        <span class="cal-curve-head">Temperature (&deg;C)</span>
+        <span class="cal-curve-head">Correction (&deg;C)</span>
+        <span></span>
+        <button type="button" id="configTcCurveAddFirstButton" class="cal-curve-add" aria-label="Add point at start">+</button>
+        <div id="configTcCurveRows" class="cal-curve-rows"></div>
+        <div class="cal-curve-empty">No calibration curve points defined</div>
+      </div>
+      <template id="configTcCurveRowTemplate">
+        <div class="cal-curve-row">
+          <input type="number" placeholder="--" step="any" aria-label="Temperature (&deg;C)">
+          <input type="number" placeholder="--" step="any" aria-label="Correction (&deg;C)">
+          <button type="button" class="cal-curve-remove" aria-label="Remove point">&times;</button>
+          <button type="button" class="cal-curve-add" aria-label="Add point after">+</button>
+        </div>
+      </template>
     </div>
 
     <div class="card">

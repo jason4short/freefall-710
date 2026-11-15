@@ -1,11 +1,11 @@
 <h1>FreeFall 800</h1>
-Open source and stand alone firmware for MasterBuilt Gravity 800 charcoal smoker/grill.
+Open source and stand alone firmware for MasterBuilt Gravity 800 and XT charcoal smoker/grills.
 
 <p><img src="doc/web_app.png" alt="FreeFall 800 Web App" height="400" ></p>
 
 [[_TOC_]]
 
-This firmware replaces the factory firmware on the Gravity 800 smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
+This firmware replaces the factory firmware on the Gravity 800 or XT smoker controller. The goal is to provide all the same kind of control functionality, without dependence on closed-source software or cloud services.
 
 >>> [!caution] Caution - Alpha Firmware
 So far this project has mainly just been hacked together as a proof of concept. Expect that there will be bugs, you may need to touch the source code.
@@ -20,9 +20,13 @@ The MasterBuilt Gravity 800 controller uses an ESP32-WROOM-32UE as its primary M
 Building **FreeFall 800** required reverse engineering the control board hardware. The fully control board design details are not included in this repository, but there is a full design walk through of the controller on the [prbs23 blog](https://www.prbs23.com/blog/) here: [Reverse Engineering the Gravity 800 Smoker Controller](https://www.prbs23.com/blog/posts/reverse-engineering-gravity-800/). You can also find a full reverse engineered KiCad schematic of the controller board in this repository: [prbs23/gravity-800-reverse-engineering](https://gitlab.com/prbs23/gravity-800-reverse-engineering)
 
 >>> [!note] Compatibility
-This has been built and tested against a Gravity 800 controller board with hardware version `ZH-PCB-331802-C-V09` running factory firmware version `3.0.01`.
+This firmware was originally developed for the Gravity 800 controller with hardware version `ZH-PCB-331802-C-V09` originally with factory firmware version `3.0.01`. It has since been tested on the following models and controller hardware versions:
+- Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V09`.
+- Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V08`.
+- Gravity 1150 with controller board hardware version `ZH-PCB-331802-C-V09`.
+- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. 
 
-If you have a different board revision or firmware version it is possible there will be compatability issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
+If you have a different board revision or firmware version it is possible there will be compatibility issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
 >>>
 
 ## Features
@@ -83,6 +87,26 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    ```bash
    cargo build --release
    ```
+   This builds an image for the Gravity 800 by defailt. To build for another model, set the `FREEFALL_MODEL` environment variable to one of the following supported hardware models:
+   - `gravity_800` - Masterbuilt Gravity 800 (default)
+   - `gravity_1150` - Masterbuilt Gravity 1150
+   - `gravity_xt` - Masterbuilt Gravity XT
+
+   ```bash
+   FREEFALL_MODEL=gravity_1150 cargo build --release
+   ```
+
+   By default the HTTP API does not send any CORS headers, so browsers only allow the web app served by the device to access it. For development purposes it can help to serve the web app from another host, in that case set the `FREEFALL_CORS_ALLOW_ORIGIN` environment variable at build time to control the `Access-Control-Allow-Origin` CORS header.:
+   ```bash
+   FREEFALL_CORS_ALLOW_ORIGIN=http://localhost:8000 cargo build --release
+   ```
+
+   Development-only API endpoints are only compiled in when the `FREEFALL_DEV_API` environment variable is set to a non-empty value:
+   ```bash
+   FREEFALL_DEV_API=1 cargo build --release
+   ```
+   Development APIs:
+   - `/api/panic` - Forces firmware panic
 
 ## Flashing Firmware
 
@@ -103,7 +127,11 @@ Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT
 
 The commands below use `/dev/ttyUSB0`, the typical Linux device name. On macOS look for `/dev/cu.usbserial-*`; on Windows use the `COMx` port shown in Device Manager.
 
-<p><img src="doc/programming_setup.png" alt="Programming Setup" width="800" ></p>
+### Gravity 800/1150 Controller
+<p><img src="doc/programming_setup_800.png" alt="Programming Header for Gravity 800 controller" width="800" ></p>
+
+### Gravity XT Controller
+<p><img src="doc/programming_setup_xt.png" alt="Programming Header for Gravity XT controller" width="800" ></p>
 
 >>> [!warning] Warning - Always back Up Your Firmware
 This is alpha firmware. There are likely bugs, it very well may corrupt NVS storage used to hold calibration values, tuning paramters, and keys. If you don't save a flash dump, you will not be able to restore factory firmware in case of failure.
@@ -125,7 +153,7 @@ This is alpha firmware. There are likely bugs, it very well may corrupt NVS stor
      ```
    - If you downloaded a pre-built `Firmware Image` from the [release page](https://gitlab.com/prbs23/freefall_800/-/releases):
      ```bash
-     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_800_fw
+     espflash flash --erase-parts otadata --monitor --chip esp32 --port /dev/ttyUSB0 freefall_fw_<MODEL>
      ```
 5. Release the `boot` pin, and power controller off and back on. You should see the firmware booting in the console. You can now unplug programming header and device should run on its own.
 
@@ -137,12 +165,13 @@ In Access Point mode the firmware creates its own WiFi network that you can conn
 
 If no network has been configured — including nothing migrated from the factory firmware (see [NVS Migration](#non-volatile-storage-nvs-migration)) — the controller starts in Access Point mode with these defaults:
 
-|              |                                                                 |
-|--------------|-----------------------------------------------------------------|
-|**SSID**      |`freefall_800_XXXXXX` (where Xs are lower 3 bytes of MAC address)|
-|**Password**  |`Gravity800`                                                     |
-|**IP Address**|[`192.168.4.1`](http://192.168.4.1)                              |
-|**Hostname**  |[`freefall800.local`](http://freefall800.local)                  |
+| **Model Defaults** | **SSID**                   | **Password**  | **IP Address**                      | **Hostname**                                      |
+|--------------------|----------------------------|---------------|-------------------------------------|---------------------------------------------------|
+| **Gravity 800**    | `freefall_800_XXXXXX`[^1]  | `Gravity800`  | [`192.168.4.1`](http://192.168.4.1) | [`freefall800.local`](http://freefall800.local)   |
+| **Gravity 1150**   | `freefall_1150_XXXXXX`[^1] | `Gravity1150` | [`192.168.4.1`](http://192.168.4.1) | [`freefall1150.local`](http://freefall1150.local) |
+| **Gravity XT**     | `freefall_xt_XXXXXX`[^1]   | `GravityXT`   | [`192.168.4.1`](http://192.168.4.1) | [`freefallxt.local`](http://freefallxt.local)   |
+
+[^1] Last 6 hex characters of SSID is are the lower 3 bytes of WiFi MAC address.
 
 ### Station Mode
 When configured in Station mode, the device connects to a configured existing network. The IP address is assigned by the router over DHCP, but the controller still advertises an mDNS hostname: [`freefall800.local`](http://freefall800.local) by default, but this can be changed from the web app.
@@ -162,7 +191,7 @@ Once FreeFall 800 is flashed and on your network, you can update it again withou
 The firmware image used for OTA firmware updates is formatted slightly differently than the full ELF binary used with directly flahsing the controller. Use the `ota.sh` script to build the firmware and package the image using the `espflash save-image` utility:
 ```bash
 $ ./ota.sh
-Building release firmware...
+Building release firmware for gravity_800...
     Finished `release` profile [optimized + debuginfo] target(s) in 0.32s
 Creating OTA image...
 [2026-07-25T17:20:39Z INFO ] 🚀 A new version of espflash is available: v4.5.0
@@ -171,14 +200,16 @@ Merge:             false
 Skip padding:      false
 App/part. size:    970,720/2,097,152 bytes, 46.29%
 [2026-07-25T17:20:39Z INFO ] Image successfully saved!
-OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)./ota.sh
+OTA image: target/xtensa-esp32-none-elf/release/freefall_fw_gravity_800.ota.bin (970752 bytes, SHA-256 appended)./ota.sh
 ```
+
+To build for a different model, pass `--model=<model>` (or `-m <model>`), for example `./ota.sh --model=gravity_1150`, or set `FREEFALL_MODEL`.
 
 ### Updating from the Command Line
 Once the OTA image is built, you can also use the `ota.sh` script to directly update firmware from the command line. Run `ota.sh` with the device's IP address or hostname, like:
 ```bash
 $ ./ota.sh freefall800.local
-Building release firmware...
+Building release firmware for gravity_800...
    Compiling freefall_800_fw v0.1.0 (~/freefall_800)
     Finished `release` profile [optimized + debuginfo] target(s) in 23.26s
 Creating OTA image...
@@ -187,7 +218,7 @@ Merge:             false
 Skip padding:      false
 App/part. size:    970,720/2,097,152 bytes, 46.29%
 [2026-07-25T17:05:16Z INFO ] Image successfully saved!
-OTA image: target/xtensa-esp32-none-elf/release/freefall_800_fw.ota.bin (970752 bytes, SHA-256 appended)
+OTA image: target/xtensa-esp32-none-elf/release/freefall_fw_gravity_800.ota.bin (970752 bytes, SHA-256 appended)
 Uploading to http://freefall800.local/api/ota ...
 Firmware updated, rebooting
 Update accepted; the device is verifying and rebooting
@@ -235,24 +266,34 @@ It couldn't connect to the configured network within 60 seconds. Reconnect to th
 **OTA update rejected with "current firmware not yet confirmed"**
 The currently running firmware is still within its 30-second trial boot window (see [OTA Firmware Updates](#ota-over-the-air-firmware-updates)). Wait a few seconds and retry.
 
-## Architecture
+## Technical Notes
 
-### Tasks
-FreeFall 800 firmware makes heavy use of the embassy async tasks for separation of components. This diagram shows the overall structure of the project with the communication channels between them:
+### Architecture
 
-```plantuml
-::include{file=doc/tasks.puml}
-```
+The implementation architecture of the FreeFall 800 firmware is documented in: [doc/arch.md](doc/arch.md)
 
-### UI Interface State Machine
-The front panel UI roughly follows the state machine shown below. There are some implementation details that are not shown, just to make the diagram readable:
+### HTTP API
+FreeFall 800 exposes a JSON HTTP API on port 80. This is used by the web app and external integrations (such as for [Home Assistant](https://gitlab.com/prbs23/freefall_800_ha_integration)). The full API documentation is in: [doc/api.md](doc/api.md)
 
-```plantuml
-::include{file=doc/front_panel_ui.puml}
-```
+### FreeFall Simulator
 
-## HTTP API
-FreeFall 800 exposes a JSON HTTP API on port 80, used by the web app. See [doc/api.md](doc/api.md) for the full API reference.
+This repository includes a full simulation model for FreeFall 800 for both firmware and hardware. It provides both an interactive simulator for development, as well as a platform to write unit and integration tests against. The simulation environment is documented in: [sim/README.md](sim/README.md)
+
+### Testing Changes
+
+#### Interactive
+
+For interactive testing during development, run the interactive simulator with `cargo sim`. The simulation server exposes a virtual hardware interface on port `8800` by default, and the simulation tunneled web app on port `8080`.
+
+By default the simulator runs for the `gravity_800` model, but this can be controlled with the `FREEFALL_MODEL=` environment variable. To run the Gravity XT interactive simulation use: `FREEFALL_MODEL=gravity_xt cargo sim`
+
+#### Automated Testing
+
+FreeFall 800 has two sets of automated tests. Firmware tests, both integration and unit, can be run using the `cargo sim-test` alias. Some of the firmware tests are specific to the compiled hardware model, and so for full coverage sim `cargo sim-test` must be run with all values of `FREEFALL_MODEL`.
+
+In addition to the firmware unit tests, there are also a set of front end tests for the web app, run through node. These tests are run using `node --test 'src/html/tests/*.test.cjs'`
+
+On each push, CI will both run the node tests as well as simulation tests on all supported models, so make sure they all pass before making a merge request. Additionally `cargo fmt` and `cargo clippy` are run and must be clean for all firmware models.
 
 ## Reporting Issues
 Found a bug, or have hardware that behaves differently than described here? Please open an issue on the [GitLab issue tracker](https://gitlab.com/prbs23/freefall_800/-/work_items).

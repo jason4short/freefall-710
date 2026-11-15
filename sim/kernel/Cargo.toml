@@ -1,0 +1,14 @@
+# The simulation kernel: the executor and simulated clock the firmware and the
+# testbench run on. It knows nothing about the firmware, the testbench (../tb),
+# or Rust's test harness.
+[package]
+name    = "freefall_sim_kernel"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+esp-hal.workspace = true
+esp-rtos.workspace = true
+
+embassy-executor.workspace = true
+embassy-time.workspace = true

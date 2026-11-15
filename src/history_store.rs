@@ -261,12 +261,7 @@ pub async fn snapshot() -> Snapshot {
     let snapshot_time = Instant::now();
     let (len, snapshot_rotation) =
         HISTORY.lock(|h| (h.borrow().len(), ROTATION_COUNT.load(Ordering::Relaxed)));
-    Snapshot {
-        _gate_guard: gate_guard,
-        snapshot_time,
-        len,
-        snapshot_rotation,
-    }
+    Snapshot { _gate_guard: gate_guard, snapshot_time, len, snapshot_rotation }
 }
 
 // ----- Private helpers -----
@@ -329,3 +324,6 @@ fn average(a: &HistorySample, b: &HistorySample) -> HistorySample {
         fan_speed: ((a.fan_speed as u16 + b.fan_speed as u16) / 2) as u8,
     }
 }
+
+#[cfg(test)]
+mod tests;

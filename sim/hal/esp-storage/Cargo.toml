@@ -1,0 +1,9 @@
+[package]
+name    = "esp-storage"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+embedded-storage.workspace = true
+esp-hal.workspace = true
+esp-nvs.workspace = true

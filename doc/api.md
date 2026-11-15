@@ -1,6 +1,8 @@
 # HTTP API Reference
 
-FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication, and returns CORS headers to allow access from any host.
+FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoint does not implement any authentication.
+
+By default no CORS headers are returned, so API access from browsers is limiited only to the web app served by the device itself. Firmware built with the `FREEFALL_CORS_ALLOW_ORIGIN` environment variable set returns the given value in the `Access-Control-Allow-Origin` header and answers CORS preflight requests.
 
 ## Conventions
 
@@ -27,7 +29,7 @@ FreeFall 800 exposes a small JSON HTTP API on port 80. Currently the API endpoin
 
 ## GET /api/status
 
-Live, read-only device status. Returns the current measured grill and probe temperatures, as well as the remaining timer duration, fan speed, and lid state.
+Live, read-only device status. Returns the current measured grill and probe temperatures, as well as the remaining timer duration, fan speed, fan pause state, and lid state.
 
 ### Response `200 OK`
 
@@ -41,6 +43,7 @@ Live, read-only device status. Returns the current measured grill and probe temp
   "probe_set_temp_c": [71.0, null, null, null], // probe set temperatures, null if not set
   "probe_name": ["Chicken Thigh", null, null, null], // configured probe names, null if unnamed
   "fan_speed_pct": 62,
+  "fan_pause": false,           // true while the blower fan is paused
   "power_on": true,
   "lid_open": false,
   "temp_unit_f": true,
@@ -51,7 +54,7 @@ Live, read-only device status. Returns the current measured grill and probe temp
 
 ## GET /api/control
 
-Returns current control setpoints for grill temperature, probe alarm temperatures, and timer duration. A null value indicates that control has not been set.
+Returns current control setpoints for grill temperature, probe alarm temperatures, timer duration, and fan pause state. A null value indicates that control has not been set.
 
 ### Response `200 OK`
 
@@ -60,7 +63,8 @@ Returns current control setpoints for grill temperature, probe alarm temperature
   "set_temp_c": 135.0,             // null if no setpoint
   "timer_duration_s": 5400,        // null if no timer is set
   "probe_set_temp_c": [71.0, null, null, null],
-  "probe_name": ["Chicken Thigh", null, null, null] // configured probe names, null if unnamed
+  "probe_name": ["Chicken Thigh", null, null, null], // configured probe names, null if unnamed
+  "fan_pause": false               // true while the blower fan is paused
 }
 ```
 
@@ -72,13 +76,14 @@ Update control setpoints. Only the fields present in the POST request are modifi
 - **Field `null`** — cleared/reset (see per-field behavior below).
 - **Field set to a value** — applied.
 
-| Field               | Type                            | On explicit `null`                                |
-|---------------------|----------------------------------|----------------------------------------------------|
-| `power_on`          | `bool`                           | Treated as `false` (device is powered off)          |
-| `set_temp_c`        | `f32`                            | Clears the setpoint                                 |
-| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active         |
-| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                        |
-| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name             |
+| Field               | Type                             | On explicit `null`                                                |
+|---------------------|----------------------------------|-------------------------------------------------------------------|
+| `power_on`          | `bool`                           | Treated as `false` (device is powered off)                        |
+| `set_temp_c`        | `f32`                            | Clears the setpoint                                               |
+| `timer_duration_s`  | `u64`                            | Cancels the running timer, if one is active. Max 99h:59m = 359940 |
+| `probe_set_temp_c`  | object, keys `"0"`–`"3"`, `f32`  | Clears that probe's setpoint                                      |
+| `probe_name`        | object, keys `"0"`–`"3"`, `string` (≤ 128 bytes) | Clears that probe's name                          |
+| `fan_pause`         | `bool`                           | Treated as `false` (fan is resumed)                               |
 
 >>> [!note] Note:
 `probe_set_temp_c` and `probe_name` are **objects keyed by probe index as a
@@ -86,6 +91,11 @@ string** (`"0"`–`"3"`) for PUT requests, unlike the 4-element arrays returned
 by GET endpoints. This allows any subset of the probes to be modified without
 modifying all four. `probe_name` is independent of `probe_set_temp_c`
 clearing a probe's setpoint does not clear its name.
+
+`fan_pause` sets the pause state rather than toggling it, so repeating a request
+is harmless. While paused the blower fan is held off regardless of the set
+temperature; the set temperature, timer, and probe alarms are unaffected. This is
+the same pause state as the controller's front-panel pause button.
 
 ### Request example
 
@@ -101,7 +111,8 @@ clearing a probe's setpoint does not clear its name.
   "probe_name": {
     "0": "Chicken Thigh",
     "1": null
-  }
+  },
+  "fan_pause": false
 }
 ```
 
@@ -117,7 +128,15 @@ clearing a probe's setpoint does not clear its name.
 
 Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi configuration, mDNS hostname. In addition to configurable values, the `/api/config` endpoint also returns read-only device identity/build metadata.
 
+`wifi_config.password` is write-only: it is never included in the response. See [POST /api/config](#post-apiconfig) for how to change it.
+
+`ff_gain` and `ff_offset` add a feedforward term to the PID output, computed from the setpoint in °C.
+
 `feedback_thermocouple` and `feedback_probe` select which sensor(s) feed the PID control loop. When more than one source is selected, `feedback_combine` chooses how they're combined: `"average"`, `"median"`, or `"midrange"`).
+
+`thermocouple_cal` two part thermocouple calibration values: `thermocouple_cal.scale` (in ADC codes/°C) converts ADC reading to relative degrees celcius. `thermocouple_cal.offset` apples static offset in °C. `thermocouple_cal.cal_curve` controls an (up to) 16 point piecewise linear correction curve applied to thermocouple. All correction curve points must be in strictly increasing temperature order, unordered updateds will be rejected. An empty `thermocouple_cal.cal_curve` list will apply no correction.
+
+`display_auto_cycle` option controls if the display idle screen automatically cycles through temperature measurements and timer. Defaults to `true`, when `false` the knob (or display button on XT controller) can be used to cycle through measurements. This field is optional in a `POST` to the `/api/config` endpoint, when omitted or `null` the configured value is left at it's current state.
 
 ### Response `200 OK`
 
@@ -127,6 +146,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "gain_i": 0.5,
   "gain_d": 1.0,
   "integral_limit": 100.0,
+  "ff_gain": 0.0169,
+  "ff_offset": 2.4808,
   "board_ntc_cal": { "t0_c": 25.0, "r0_ohm": 10000.0, "beta": 4104.0 },
   "probe_cal": [
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
@@ -134,20 +155,31 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 },
     { "t0_c": 25.0, "r0_ohm": 230795.0, "beta": 4331.0 }
   ],
-  "thermocouple_cal": { "scale": 0.002169683, "offset": 0.0 },
+  "thermocouple_cal": {
+    "scale": 0.002169683,
+    "offset": 0.0,
+    "cal_curve": [
+      { "temp_c": 10.0, "offset_c": 0.0 },
+      { "temp_c": 107.0, "offset_c": 16.667 },
+      { "temp_c": 204.0, "offset_c": 16.667 },
+      { "temp_c": 316.0, "offset_c": 22.778 }
+    ]
+  },
   "feedback_thermocouple": true,
   "feedback_probe": [false, false, false, false],
   "feedback_combine": "average",
   "lid_switch_enable": true,
   "temp_unit_f": true,
+  "display_auto_cycle": true, // Optional
   "wifi_config": {
     "station_mode": false,
-    "ssid": "freefall_800_A1B2C3",
-    "password": "Gravity800"
+    "ssid": "freefall_800_A1B2C3"
+    // "password" is write-only and never returned.
   },
   "mdns_hostname": "freefall800",
 
   // Output-only: ignored if present in a POST body.
+  "hw_model": "gravity_800",
   "version": "x.x.x",
   "build_sha": "xxxxxxx",
   "build_branch": "main",
@@ -158,19 +190,19 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
 
 ### POST /api/config
 
-Update the entire configuration state (this does not support the PATCH behavior used by the `/api/control` endpoint). Output-only fields (`version`,
-`build_sha`, `build_branch`, `build_time`, `mac_address`) are ignored if
-present in the body.
+Update the device configuration. Unlike the `/api/control` endpoint almost all fields are required to be present. The only optional field is `wifi_config.password`, which can optionally be omitted to leave at it's current state. Output-only fields (`version`, `build_sha`, `build_branch`, `build_time`, `mac_address`) are ignored if present in the body.
 
 FreeFall 800 firmware validates the provided configuration. It will return `400 Bad Request` with a plain-text message on failure:
 
 | Field                                    | Constraint                                       |
 |------------------------------------------|--------------------------------------------------|
 | `wifi_config.ssid`                       | ≤ 32 bytes                                       |
-| `wifi_config.password`                   | 8–64 bytes                                       |
+| `wifi_config.password`                   | 8–64 bytes, when present                         |
 | `mdns_hostname`                          | non-empty, ≤ 63 bytes                            |
 | `feedback_thermocouple`/`feedback_probe` | at least one source must be selected             |
 | `feedback_combine`                       | must be `"average"`, `"median"`, or `"midrange"` |
+| `thermocouple_cal.cal_curve`             | ≤ 16 points                                      |
+| `thermocouple_cal.cal_curve[].temp_c`    | strictly increasing from one point to the next   |
 
 Applying WiFi/mDNS changes typically causes the device to re-associate and
 its IP/hostname to change; the client that issued the request may lose its

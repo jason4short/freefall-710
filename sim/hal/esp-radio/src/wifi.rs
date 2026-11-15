@@ -1,0 +1,362 @@
+use core::fmt::{self, Debug, Write as _};
+use core::marker::PhantomData;
+use core::task::Context;
+
+use embassy_net_driver::{Capabilities, Driver, HardwareAddress, LinkState};
+use embassy_time::{Duration, Timer};
+use esp_hal::peripherals::WIFI;
+
+use crate::sim::{Iface, RADIO};
+
+/// How long joining a visible network takes.
+const CONNECT_TIME: Duration = Duration::from_millis(1500);
+/// How long the radio searches before giving up on a network it cannot see.
+const CONNECT_FAIL_TIME: Duration = Duration::from_millis(3000);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Ssid {
+    ssid: [u8; 32],
+    len: u8,
+}
+
+impl Ssid {
+    fn new(ssid: &str) -> Self {
+        Self::from_raw(ssid.as_bytes(), ssid.len().min(32) as u8)
+    }
+
+    fn from_raw(ssid: &[u8], len: u8) -> Self {
+        let mut bytes = [0u8; 32];
+        let len = usize::min(32, len as usize);
+        bytes[..len].copy_from_slice(&ssid[..len]);
+        Self { ssid: bytes, len: len as u8 }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn as_str(&self) -> &str {
+        let part = &self.ssid[..self.len as usize];
+        match str::from_utf8(part) {
+            Ok(s) => s,
+            Err(e) => str::from_utf8(&part[..e.valid_up_to()]).unwrap(),
+        }
+    }
+}
+
+impl Debug for Ssid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char('"')?;
+        f.write_str(self.as_str())?;
+        f.write_char('"')
+    }
+}
+
+impl From<String> for Ssid {
+    fn from(ssid: String) -> Self {
+        Self::new(&ssid)
+    }
+}
+
+impl From<&str> for Ssid {
+    fn from(ssid: &str) -> Self {
+        Self::new(ssid)
+    }
+}
+
+impl From<&[u8]> for Ssid {
+    fn from(ssid: &[u8]) -> Self {
+        Self::from_raw(ssid, ssid.len() as u8)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum AuthenticationMethod {
+    None,
+    Wep,
+    Wpa,
+    #[default]
+    Wpa2Personal,
+    WpaWpa2Personal,
+    Wpa2Enterprise,
+    Wpa3Personal,
+    Wpa2Wpa3Personal,
+}
+
+pub mod sta {
+    use super::Ssid;
+
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    #[non_exhaustive]
+    pub struct StationConfig {
+        pub(crate) ssid: Ssid,
+        pub(crate) password: String,
+    }
+
+    impl StationConfig {
+        pub fn with_ssid(mut self, ssid: impl Into<Ssid>) -> Self {
+            self.ssid = ssid.into();
+            self
+        }
+
+        pub fn with_password(mut self, password: String) -> Self {
+            self.password = password;
+            self
+        }
+    }
+}
+
+pub mod ap {
+    use super::{AuthenticationMethod, Ssid};
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub struct AccessPointConfig {
+        pub(crate) ssid: Ssid,
+        pub(crate) auth_method: AuthenticationMethod,
+        pub(crate) password: String,
+    }
+
+    impl Default for AccessPointConfig {
+        fn default() -> Self {
+            Self {
+                ssid: "iot-device".into(),
+                auth_method: AuthenticationMethod::None,
+                password: String::new(),
+            }
+        }
+    }
+
+    impl AccessPointConfig {
+        pub fn with_ssid(mut self, ssid: impl Into<Ssid>) -> Self {
+            self.ssid = ssid.into();
+            self
+        }
+
+        pub fn with_auth_method(mut self, auth_method: AuthenticationMethod) -> Self {
+            self.auth_method = auth_method;
+            self
+        }
+
+        pub fn with_password(mut self, password: String) -> Self {
+            self.password = password;
+            self
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Config {
+    Station(sta::StationConfig),
+    AccessPoint(ap::AccessPointConfig),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct ControllerConfig {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ConnectedStationInfo {
+    pub ssid: Ssid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DisconnectedStationInfo {
+    pub ssid: Ssid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WifiError {
+    Disconnected(DisconnectedStationInfo),
+    Unsupported,
+    InvalidArguments,
+    Failed,
+    OutOfMemory,
+    InvalidSsid,
+    InvalidPassword,
+    NotConnected,
+}
+
+pub struct Interfaces<'d> {
+    pub station: Interface<'d>,
+    pub access_point: Interface<'d>,
+}
+
+pub fn new<'d>(
+    _device: WIFI<'d>,
+    _config: ControllerConfig,
+) -> Result<(WifiController<'d>, Interfaces<'d>), WifiError> {
+    Ok((
+        WifiController { _lifetime: PhantomData },
+        Interfaces {
+            station: Interface { iface: Iface::Station, _lifetime: PhantomData },
+            access_point: Interface { iface: Iface::AccessPoint, _lifetime: PhantomData },
+        },
+    ))
+}
+
+pub struct WifiController<'d> {
+    _lifetime: PhantomData<&'d mut ()>,
+}
+
+impl WifiController<'_> {
+    /// Applies a configuration. An access point is up as soon as this
+    /// returns; a station still has to connect.
+    pub fn set_config(&mut self, conf: &Config) -> Result<(), WifiError> {
+        match conf {
+            Config::Station(sta) if sta.ssid.is_empty() => return Err(WifiError::InvalidSsid),
+            Config::AccessPoint(ap) if ap.ssid.is_empty() => return Err(WifiError::InvalidSsid),
+            Config::AccessPoint(ap)
+                if ap.auth_method != AuthenticationMethod::None && ap.password.len() < 8 =>
+            {
+                return Err(WifiError::InvalidPassword);
+            }
+            _ => {}
+        }
+        let mut radio = RADIO.lock().unwrap();
+        radio.config = Some(conf.clone());
+        let ap_up = matches!(conf, Config::AccessPoint(_));
+        radio.set_link(Iface::Station, false);
+        radio.set_link(Iface::AccessPoint, ap_up);
+        Ok(())
+    }
+
+    pub fn is_connected(&self) -> bool {
+        RADIO.lock().unwrap().link(Iface::Station).up
+    }
+
+    /// Joins the configured network, if the testbench made one with that
+    /// name and password visible.
+    pub async fn connect_async(&mut self) -> Result<ConnectedStationInfo, WifiError> {
+        let (ssid, visible) = {
+            let radio = RADIO.lock().unwrap();
+            let Some(Config::Station(sta)) = &radio.config else {
+                return Err(WifiError::Unsupported);
+            };
+            (sta.ssid, radio.can_join(sta))
+        };
+        if !visible {
+            Timer::after(CONNECT_FAIL_TIME).await;
+            return Err(WifiError::Disconnected(DisconnectedStationInfo { ssid }));
+        }
+        Timer::after(CONNECT_TIME).await;
+        let mut radio = RADIO.lock().unwrap();
+        // The network may have gone away while associating.
+        let still_visible = matches!(&radio.config, Some(Config::Station(sta)) if sta.ssid == ssid && radio.can_join(sta));
+        if !still_visible {
+            return Err(WifiError::Disconnected(DisconnectedStationInfo { ssid }));
+        }
+        radio.set_link(Iface::Station, true);
+        Ok(ConnectedStationInfo { ssid })
+    }
+
+    /// Resolves when the station loses its network.
+    pub async fn wait_for_disconnect_async(&self) -> Result<DisconnectedStationInfo, WifiError> {
+        if !self.is_connected() {
+            return Err(WifiError::NotConnected);
+        }
+        core::future::poll_fn(|cx| {
+            let mut radio = RADIO.lock().unwrap();
+            if radio.link(Iface::Station).up {
+                radio.controller_wakers.push(cx.waker().clone());
+                return core::task::Poll::Pending;
+            }
+            let ssid = match &radio.config {
+                Some(Config::Station(sta)) => sta.ssid,
+                _ => Ssid::default(),
+            };
+            core::task::Poll::Ready(Ok(DisconnectedStationInfo { ssid }))
+        })
+        .await
+    }
+}
+
+/// One of the radio's network interfaces, as an `embassy-net` driver.
+#[derive(Debug, Clone, Copy)]
+pub struct Interface<'d> {
+    iface: Iface,
+    _lifetime: PhantomData<&'d mut ()>,
+}
+
+impl Interface<'_> {
+    pub fn mac_address(&self) -> [u8; 6] {
+        crate::sim::mac_address(self.iface)
+    }
+}
+
+pub struct RxToken(Vec<u8>);
+pub struct TxToken(Iface);
+
+impl embassy_net_driver::RxToken for RxToken {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(mut self, f: F) -> R {
+        f(&mut self.0)
+    }
+}
+
+impl embassy_net_driver::TxToken for TxToken {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        let mut frame = vec![0; len];
+        let result = f(&mut frame);
+        RADIO.lock().unwrap().transmit(self.0, frame);
+        result
+    }
+}
+
+impl Driver for Interface<'_> {
+    type RxToken<'a>
+        = RxToken
+    where
+        Self: 'a;
+    type TxToken<'a>
+        = TxToken
+    where
+        Self: 'a;
+
+    fn receive(&mut self, cx: &mut Context) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        let mut radio = RADIO.lock().unwrap();
+        let link = radio.link_mut(self.iface);
+        match link.to_firmware.pop_front() {
+            Some(frame) => Some((RxToken(frame), TxToken(self.iface))),
+            None => {
+                link.driver_waker = Some(cx.waker().clone());
+                None
+            }
+        }
+    }
+
+    fn transmit(&mut self, _cx: &mut Context) -> Option<Self::TxToken<'_>> {
+        // The queue to the testbench is unbounded, so there is always room.
+        Some(TxToken(self.iface))
+    }
+
+    fn link_state(&mut self, cx: &mut Context) -> LinkState {
+        let mut radio = RADIO.lock().unwrap();
+        let link = radio.link_mut(self.iface);
+        link.driver_waker = Some(cx.waker().clone());
+        if link.up {
+            LinkState::Up
+        } else {
+            LinkState::Down
+        }
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let mut caps = Capabilities::default();
+        caps.max_transmission_unit = 1514;
+        caps.max_burst_size = Some(1);
+        caps
+    }
+
+    fn hardware_address(&self) -> HardwareAddress {
+        HardwareAddress::Ethernet(self.mac_address())
+    }
+}

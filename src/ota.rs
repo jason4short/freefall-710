@@ -71,10 +71,7 @@ impl OtaContext {
         flash: &'static Mutex<CriticalSectionRawMutex, shared_flash::SharedFlash<'static>>,
         sha: SHA<'static>,
     ) -> Self {
-        Self {
-            flash,
-            sha: Sha::new(sha),
-        }
+        Self { flash, sha: Sha::new(sha) }
     }
 
     /// Stream a firmware image into the inactive slot, verify it, and switch the
@@ -188,8 +185,11 @@ impl OtaContext {
         let mut pos = 0usize;
         while pos < len {
             let want = core::cmp::min(SECTOR, len - pos);
+            // The flash reads whole words only. Past the image's end the
+            // read stays within the sector-sized partition; those bytes are
+            // left out below.
             region
-                .read(pos as u32, &mut buf[..want])
+                .read(pos as u32, &mut buf[..want.next_multiple_of(4)])
                 .map_err(|_| OtaError::Flash)?;
             if pos == 0 && buf[0] != IMAGE_MAGIC {
                 return Err(OtaError::BadMagic);

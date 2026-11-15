@@ -1,30 +1,26 @@
 use alloc::string::String;
-use alloc::vec::Vec;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, watch::Watch};
-use esp_nvs::Key;
 use esp_radio::wifi::Ssid;
-use libm::{expf, logf};
+use heapless::Vec as HVec;
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::{error, info};
 
 use crate::network::http::config as http_config;
-use crate::shared_flash;
 use crate::shared_flash::SharedFlash;
-use crate::thermistor;
 
 pub static DEVICE_CONFIG: Watch<CriticalSectionRawMutex, DeviceConfig, 1> = Watch::new();
 
 #[derive(Clone, Copy)]
 pub struct FixedStr<const N: usize> {
-    len: u16,
+    length: u16,
     buf: [u8; N],
 }
 
 impl<const N: usize> PartialEq for FixedStr<N> {
     fn eq(&self, other: &Self) -> bool {
-        self.buf[..self.len as usize] == other.buf[..other.len as usize]
+        self.buf[..self.length as usize] == other.buf[..other.length as usize]
     }
 }
 
@@ -32,8 +28,14 @@ impl<const N: usize> Eq for FixedStr<N> {}
 
 impl<const N: usize> From<FixedStr<N>> for String {
     fn from(s: FixedStr<N>) -> Self {
-        let valid = &s.buf[..s.len as usize];
+        let valid = &s.buf[..s.length as usize];
         String::from_utf8_lossy(valid).into_owned()
+    }
+}
+
+impl<const N: usize> FixedStr<N> {
+    fn len(&self) -> usize {
+        self.length as usize
     }
 }
 
@@ -50,7 +52,7 @@ impl<const N: usize> FixedStr<N> {
     pub fn as_str(&self) -> &str {
         // Safety/invariant: only ever constructed via `TryFrom<&str>`, which
         // copies bytes from a valid `&str`, so this slice is always valid UTF-8.
-        core::str::from_utf8(&self.buf[..self.len as usize]).unwrap()
+        core::str::from_utf8(&self.buf[..self.length as usize]).unwrap()
     }
 }
 
@@ -64,10 +66,7 @@ impl<const N: usize> TryFrom<&str> for FixedStr<N> {
         }
         let mut buf = [0u8; N];
         buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(Self {
-            len: bytes.len() as u16,
-            buf,
-        })
+        Ok(Self { length: bytes.len() as u16, buf })
     }
 }
 
@@ -81,17 +80,15 @@ pub enum WifiMode {
 pub struct WifiConfig {
     pub mode: WifiMode,
     pub ssid: Ssid,
-    pub password: FixedStr<64>,
+    pub password: FixedStr<63>,
 }
-
-const DEFAULT_WIFI_PASSWORD: &str = "Gravity800";
 
 impl Default for WifiConfig {
     fn default() -> Self {
         WifiConfig {
             mode: WifiMode::AccessPoint,
             ssid: default_ssid().as_str().into(),
-            password: DEFAULT_WIFI_PASSWORD.try_into().unwrap(),
+            password: MODEL_DEFAULTS.password.try_into().unwrap(),
         }
     }
 }
@@ -100,12 +97,70 @@ fn default_ssid() -> String {
     let mac = esp_hal::efuse::base_mac_address();
     let bytes = mac.as_bytes();
     alloc::format!(
-        "freefall_800_{:02X}{:02X}{:02X}",
+        "{}_{:02X}{:02X}{:02X}",
+        MODEL_DEFAULTS.ssid_prefix,
         bytes[3],
         bytes[4],
         bytes[5]
     )
 }
+
+/// Defaults that depend on which grill model the firmware was built for (see `FREEFALL_MODEL` in build.rs).
+struct ModelDefaults {
+    ssid_prefix: &'static str,
+    password: &'static str,
+    mdns_hostname: &'static str,
+    tc_cal_curve: &'static [ThermistorCalCurvePoint],
+}
+
+#[cfg(model = "gravity_800")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_800",
+    password: "Gravity800",
+    mdns_hostname: "freefall800",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
+        ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 204.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 316.0, offset_c: 22.778 },
+    ],
+};
+
+#[cfg(model = "gravity_1150")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_1150",
+    password: "Gravity1150",
+    mdns_hostname: "freefall1150",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 37.7778, offset_c: -3.8889 },
+        ThermistorCalCurvePoint { temp_c: 54.4444, offset_c: -5.5556 },
+        ThermistorCalCurvePoint { temp_c: 107.2222, offset_c: -13.8889 },
+        ThermistorCalCurvePoint { temp_c: 135.0, offset_c: -19.4444 },
+        ThermistorCalCurvePoint { temp_c: 162.7778, offset_c: -27.7778 },
+        ThermistorCalCurvePoint { temp_c: 190.5556, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 329.4444, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 357.2222, offset_c: -41.6667 },
+        ThermistorCalCurvePoint { temp_c: 371.1111, offset_c: -33.3333 },
+    ],
+};
+
+#[cfg(model = "gravity_xt")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_xt",
+    password: "GravityXT",
+    mdns_hostname: "freefallxt",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 37.7778, offset_c: -3.8889 },
+        ThermistorCalCurvePoint { temp_c: 54.4444, offset_c: -5.5556 },
+        ThermistorCalCurvePoint { temp_c: 107.2222, offset_c: -13.8889 },
+        ThermistorCalCurvePoint { temp_c: 135.0, offset_c: -19.4444 },
+        ThermistorCalCurvePoint { temp_c: 162.7778, offset_c: -27.7778 },
+        ThermistorCalCurvePoint { temp_c: 190.5556, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 329.4444, offset_c: -33.3333 },
+        ThermistorCalCurvePoint { temp_c: 357.2222, offset_c: -41.6667 },
+        ThermistorCalCurvePoint { temp_c: 371.1111, offset_c: 33.3333 },
+    ],
+};
 
 #[derive(Clone, Copy)]
 pub struct PIDConfig {
@@ -113,6 +168,8 @@ pub struct PIDConfig {
     pub gain_i: f32,
     pub gain_d: f32,
     pub integral_limit: f32,
+    pub ff_gain: f32,
+    pub ff_offset: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -123,9 +180,16 @@ pub struct ThermistorCalibration {
 }
 
 #[derive(Clone, Copy)]
+pub struct ThermistorCalCurvePoint {
+    pub temp_c: f32,
+    pub offset_c: f32,
+}
+
+#[derive(Clone)]
 pub struct ThermocoupleCalibration {
     pub scale: f32,
     pub offset: f32,
+    pub cal_curve: HVec<ThermistorCalCurvePoint, 16>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,7 +222,141 @@ impl Default for FeedbackSourceConfig {
     }
 }
 
-#[derive(Clone, Copy)]
+// Checked constructors
+//
+// Every part of a configuration that came from outside the firmware (an HTTP
+// request, or flash) is built through one of these. They take plain values,
+// so each source only has to decode its own format into those, and they
+// refuse anything the firmware cannot use as entered. The HTTP API reports
+// the error; loading from flash uses that part's default instead.
+pub type ConfigError = &'static str;
+
+fn all_finite(values: &[f32]) -> bool {
+    values.iter().all(|v| v.is_finite())
+}
+
+impl PIDConfig {
+    /// PID Gains are only checked against finite values to give user full flexibility.
+    /// Integral limit cannot be negative, as this fails a range check in the PID loop.
+    pub fn new(
+        gain_p: f32,
+        gain_i: f32,
+        gain_d: f32,
+        integral_limit: f32,
+        ff_gain: f32,
+        ff_offset: f32,
+    ) -> Result<Self, ConfigError> {
+        if !all_finite(&[gain_p, gain_i, gain_d, integral_limit, ff_gain, ff_offset]) {
+            return Err("PID and feed-forward values must be finite numbers");
+        }
+        if integral_limit < 0.0 {
+            return Err("integral_limit must not be negative");
+        }
+        Ok(Self { gain_p, gain_i, gain_d, integral_limit, ff_gain, ff_offset })
+    }
+}
+
+impl ThermistorCalibration {
+    /// The Beta model divides by `beta` and by the absolute temperature `t0`,
+    /// and takes the log of the resistance, so those cannot be zero to prevent
+    /// divide by zero.
+    /// A negative beta (a PTC thermistor) is allowed.
+    pub fn new(t0_c: f32, r0_ohm: f32, beta: f32) -> Result<Self, ConfigError> {
+        if !all_finite(&[t0_c, r0_ohm, beta]) {
+            return Err("Thermistor calibration values must be finite numbers");
+        }
+        if t0_c <= -273.15 {
+            return Err("Thermistor t0_c must be above absolute zero");
+        }
+        if r0_ohm <= 0.0 {
+            return Err("Thermistor r0_ohm must be greater than zero");
+        }
+        if beta == 0.0 {
+            return Err("Thermistor beta must not be zero");
+        }
+        Ok(Self { t0_c, r0_ohm, beta })
+    }
+}
+
+impl ThermocoupleCalibration {
+    pub fn new(
+        scale: f32,
+        offset: f32,
+        curve: &[ThermistorCalCurvePoint],
+    ) -> Result<Self, ConfigError> {
+        if !all_finite(&[scale, offset]) {
+            return Err("Thermocouple scale and offset must be finite numbers");
+        }
+        if !curve
+            .iter()
+            .all(|point| all_finite(&[point.temp_c, point.offset_c]))
+        {
+            return Err("Thermocouple calibration curve values must be finite numbers");
+        }
+        if !curve.windows(2).all(|pair| pair[0].temp_c < pair[1].temp_c) {
+            return Err(
+                "Thermocouple calibration curve points must be in strictly increasing order of temperature",
+            );
+        }
+        let cal_curve = HVec::from_slice(curve)
+            .map_err(|_| "Thermocouple calibration curve cannot have more than 16 points")?;
+        Ok(Self { scale, offset, cal_curve })
+    }
+}
+
+impl FeedbackSourceConfig {
+    pub fn new(
+        thermocouple: bool,
+        probe: [bool; 4],
+        combine: FeedbackCombine,
+    ) -> Result<Self, ConfigError> {
+        if !thermocouple && !probe.iter().any(|selected| *selected) {
+            return Err("At least one temperature feedback source must be selected");
+        }
+        Ok(Self { thermocouple, probe, combine })
+    }
+}
+
+impl WifiConfig {
+    pub fn new(mode: WifiMode, ssid: &str, password: &str) -> Result<Self, ConfigError> {
+        // Checked before converting: `Ssid` would silently truncate.
+        if !matches!(ssid.len(), 1..=32) {
+            return Err("Invalid SSID length, must be between 1 and 32 characters");
+        }
+        // A WPA2 passphrase.
+        let password_checked = match FixedStr::<63>::try_from(password) {
+            Ok(p) if p.len() >= 8 => p,
+            _ => {
+                return Err("Invalid password length, must be between 8 and 63 characters");
+            }
+        };
+
+        Ok(Self { mode, ssid: ssid.into(), password: password_checked })
+    }
+}
+
+/// The mDNS hostname becomes the single label `<hostname>.local`.
+pub fn mdns_hostname(name: &str) -> Result<FixedStr<63>, ConfigError> {
+    let hostname = match FixedStr::<63>::try_from(name) {
+        Ok(p) if !name.is_empty() => p,
+        _ => {
+            return Err("Invalid mDNS host name length, must be between 1 and 63 characters");
+        }
+    };
+    if !hostname
+        .as_str()
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || hostname.as_str().starts_with('-')
+    {
+        return Err(
+            "Invalid mDNS characters, only alphanumeric and '-' are allowed, and may not start with '-'",
+        );
+    }
+    Ok(hostname)
+}
+
+#[derive(Clone)]
 pub struct DeviceConfig {
     pub pid_config: PIDConfig,
     pub board_ntc_cal: ThermistorCalibration,
@@ -166,6 +364,7 @@ pub struct DeviceConfig {
     pub thermocouple_cal: ThermocoupleCalibration,
     pub feedback_source: FeedbackSourceConfig,
     pub lid_switch_enable: bool,
+    pub display_auto_cycle: bool,
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
     pub mdns_hostname: FixedStr<63>,
@@ -179,251 +378,41 @@ impl Default for DeviceConfig {
                 gain_i: 0.5,
                 gain_d: 1.0,
                 integral_limit: 100.0,
+                ff_gain: 0.01685,
+                ff_offset: 2.4908,
             },
 
             // Default board NTC calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            board_ntc_cal: ThermistorCalibration {
-                t0_c: 25.0,
-                r0_ohm: 10000.0,
-                beta: 4104.0,
-            },
+            board_ntc_cal: ThermistorCalibration { t0_c: 25.0, r0_ohm: 10000.0, beta: 4104.0 },
 
             // Default probe calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
-            probe_cal: [ThermistorCalibration {
-                t0_c: 25.0,
-                r0_ohm: 230795.0,
-                beta: 4331.0,
-            }; 4],
+            probe_cal: [ThermistorCalibration { t0_c: 25.0, r0_ohm: 230795.0, beta: 4331.0 }; 4],
 
             // Default scale calibration value of 0.00390543072717 (deg F/LSB) scaling comes from reverse engineered firmware.
             // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C
             thermocouple_cal: ThermocoupleCalibration {
                 scale: 0.003_905_430_7 * 5.0 / 9.0,
                 offset: 0.0,
+                cal_curve: HVec::from_slice(MODEL_DEFAULTS.tc_cal_curve).unwrap(),
             },
 
             feedback_source: FeedbackSourceConfig::default(),
 
             lid_switch_enable: true,
+            display_auto_cycle: true,
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
-                (Some(ssid), Some(password)) => WifiConfig {
-                    mode: WifiMode::Station,
-                    ssid: ssid.into(),
-                    password: password.try_into().unwrap(),
-                },
+                (Some(ssid), Some(password)) if !ssid.is_empty() && !password.is_empty() => {
+                    WifiConfig::new(WifiMode::Station, ssid, password).unwrap_or_else(|e| {
+                        error!("Build-time WiFi network is unusable ({e}), using the default");
+                        WifiConfig::default()
+                    })
+                }
                 _ => WifiConfig::default(),
             },
-            mdns_hostname: "freefall800".try_into().unwrap(),
-        }
-    }
-}
-
-impl DeviceConfig {
-    pub fn initialize(nvs: &mut shared_flash::FlashNvs) {
-        let config = if namespace_exists(nvs, NAMESPACE) {
-            Self::load_config(nvs)
-        } else {
-            // Our DeviceConfig namespace doesn't exist, try to load from factory firmware,
-            // if that's not available, then initialize from defaults.
-            let config = if namespace_exists(nvs, MIGRATION_NAMESPACE) {
-                Self::migrate_config(nvs)
-            } else {
-                Self::default()
-            };
-            config.save_config(nvs);
-            config
-        };
-        DEVICE_CONFIG.sender().send(config);
-    }
-
-    pub fn save_config(&self, nvs: &mut shared_flash::FlashNvs) {
-        write_f32(nvs, KEY_GAIN_P, self.pid_config.gain_p);
-        write_f32(nvs, KEY_GAIN_I, self.pid_config.gain_i);
-        write_f32(nvs, KEY_GAIN_D, self.pid_config.gain_d);
-        write_f32(nvs, KEY_INT_LIM, self.pid_config.integral_limit);
-
-        self.board_ntc_cal.save(nvs, &NTC_KEYS);
-        for (cal, keys) in self.probe_cal.iter().zip(PROBE_KEYS.iter()) {
-            cal.save(nvs, keys);
-        }
-
-        write_f32(nvs, KEY_TC_SCALE, self.thermocouple_cal.scale);
-        write_f32(nvs, KEY_TC_OFFSET, self.thermocouple_cal.offset);
-
-        write_bool(nvs, KEY_FB_TC, self.feedback_source.thermocouple);
-        for (selected, key) in self.feedback_source.probe.iter().zip(FB_PROBE_KEYS.iter()) {
-            write_bool(nvs, key, *selected);
-        }
-        write_u8(
-            nvs,
-            KEY_FB_COMBINE,
-            match self.feedback_source.combine {
-                FeedbackCombine::Average => 0,
-                FeedbackCombine::Median => 1,
-                FeedbackCombine::Midrange => 2,
-            },
-        );
-
-        write_bool(nvs, KEY_LID_SW, self.lid_switch_enable);
-        write_bool(
-            nvs,
-            KEY_TEMP_UNIT,
-            matches!(self.temp_unit, TemperatureUnit::Fahrenheit),
-        );
-
-        write_str(nvs, KEY_WIFI_SSID, self.wifi_config.ssid.as_str());
-        write_str(nvs, KEY_WIFI_PWD, self.wifi_config.password.as_str());
-        write_bool(
-            nvs,
-            KEY_WIFI_MODE,
-            matches!(self.wifi_config.mode, WifiMode::AccessPoint),
-        );
-
-        write_str(nvs, KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
-    }
-
-    fn load_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
-        let defaults = DeviceConfig::default();
-
-        let wifi_mode = try_read_bool(nvs, KEY_WIFI_MODE);
-        let wifi_ssid: Option<Ssid> = read_str(nvs, KEY_WIFI_SSID).map(|ssid| ssid.as_str().into());
-        let wifi_pwd: Option<FixedStr<64>> =
-            read_str(nvs, KEY_WIFI_PWD).and_then(|pwd| FixedStr::try_from(pwd.as_str()).ok());
-
-        let wifi_config =
-            if let (Some(mode), Some(ssid), Some(password)) = (wifi_mode, wifi_ssid, wifi_pwd) {
-                WifiConfig {
-                    mode: match mode {
-                        true => WifiMode::AccessPoint,
-                        false => WifiMode::Station,
-                    },
-                    ssid,
-                    password,
-                }
-            } else {
-                WifiConfig::default()
-            };
-
-        let mdns_hostname = read_str(nvs, KEY_MDNS_HOSTNAME)
-            .and_then(|s| FixedStr::try_from(s.as_str()).ok())
-            .unwrap_or(defaults.mdns_hostname);
-
-        let mut probe_cal = defaults.probe_cal;
-        for (cal, keys) in probe_cal.iter_mut().zip(PROBE_KEYS.iter()) {
-            *cal = ThermistorCalibration::load(nvs, keys, *cal);
-        }
-
-        DeviceConfig {
-            pid_config: PIDConfig {
-                gain_p: read_f32(nvs, KEY_GAIN_P, defaults.pid_config.gain_p),
-                gain_i: read_f32(nvs, KEY_GAIN_I, defaults.pid_config.gain_i),
-                gain_d: read_f32(nvs, KEY_GAIN_D, defaults.pid_config.gain_d),
-                integral_limit: read_f32(nvs, KEY_INT_LIM, defaults.pid_config.integral_limit),
-            },
-            board_ntc_cal: ThermistorCalibration::load(nvs, &NTC_KEYS, defaults.board_ntc_cal),
-            probe_cal,
-            thermocouple_cal: ThermocoupleCalibration {
-                scale: read_f32(nvs, KEY_TC_SCALE, defaults.thermocouple_cal.scale),
-                offset: read_f32(nvs, KEY_TC_OFFSET, defaults.thermocouple_cal.offset),
-            },
-            feedback_source: FeedbackSourceConfig {
-                thermocouple: read_bool(nvs, KEY_FB_TC, defaults.feedback_source.thermocouple),
-                probe: {
-                    let mut probe = defaults.feedback_source.probe;
-                    for (selected, key) in probe.iter_mut().zip(FB_PROBE_KEYS.iter()) {
-                        *selected = read_bool(nvs, key, *selected);
-                    }
-                    probe
-                },
-                combine: match read_u8(
-                    nvs,
-                    KEY_FB_COMBINE,
-                    match defaults.feedback_source.combine {
-                        FeedbackCombine::Average => 0,
-                        FeedbackCombine::Median => 1,
-                        FeedbackCombine::Midrange => 2,
-                    },
-                ) {
-                    1 => FeedbackCombine::Median,
-                    2 => FeedbackCombine::Midrange,
-                    _ => FeedbackCombine::Average,
-                },
-            },
-            lid_switch_enable: read_bool(nvs, KEY_LID_SW, defaults.lid_switch_enable),
-            temp_unit: if read_bool(
-                nvs,
-                KEY_TEMP_UNIT,
-                matches!(defaults.temp_unit, TemperatureUnit::Fahrenheit),
-            ) {
-                TemperatureUnit::Fahrenheit
-            } else {
-                TemperatureUnit::Celsius
-            },
-            wifi_config,
-            mdns_hostname,
-        }
-    }
-
-    /// Build a config by importing values from factory firmware
-    pub fn migrate_config(nvs: &mut shared_flash::FlashNvs) -> DeviceConfig {
-        let mut config = DeviceConfig::default();
-        let old_ns = Key::from_str(MIGRATION_NAMESPACE);
-
-        // Seset: thermocouple offset stored as a whole-degree-F offset.
-        if let Ok(seset) = nvs.get::<i16>(&old_ns, &Key::from_str("Seset")) {
-            config.thermocouple_cal.offset = thermistor::f_offset_to_c(seset as f32);
-        }
-
-        // ofet1..ofet4: per-probe offset in degrees F. The old firmware applied
-        // it as a flat temperature offset.
-        for (i, cal) in config.probe_cal.iter_mut().enumerate() {
-            if let Ok(ofet) =
-                nvs.get::<i16>(&old_ns, &Key::from_str(&alloc::format!("ofet{}", i + 1)))
-            {
-                let offset_c = thermistor::f_offset_to_c(ofet as f32);
-                *cal = apply_temp_offset_to_thermistor_cal(*cal, offset_c);
-            }
-        }
-
-        // xssid/xpwd: wifi credentials stored as blobs. Only adopt them if both
-        // are present and non-empty (and the password fits).
-        if let (Some(ssid), Some(pwd)) = (
-            read_old_blob_string(nvs, &old_ns, "xssid"),
-            read_old_blob_string(nvs, &old_ns, "xpwd"),
-        ) && !ssid.is_empty()
-            && !pwd.is_empty()
-            && let Ok(password) = FixedStr::try_from(pwd.as_str())
-        {
-            config.wifi_config = WifiConfig {
-                mode: WifiMode::Station,
-                ssid: ssid.as_str().into(),
-                password,
-            };
-        }
-
-        config
-    }
-}
-
-impl ThermistorCalibration {
-    fn save(&self, nvs: &mut shared_flash::FlashNvs, keys: &ThermistorKeys) {
-        write_f32(nvs, keys.t0, self.t0_c);
-        write_f32(nvs, keys.r0, self.r0_ohm);
-        write_f32(nvs, keys.beta, self.beta);
-    }
-
-    fn load(
-        nvs: &mut shared_flash::FlashNvs,
-        keys: &ThermistorKeys,
-        default: ThermistorCalibration,
-    ) -> Self {
-        ThermistorCalibration {
-            t0_c: read_f32(nvs, keys.t0, default.t0_c),
-            r0_ohm: read_f32(nvs, keys.r0, default.r0_ohm),
-            beta: read_f32(nvs, keys.beta, default.beta),
+            mdns_hostname: MODEL_DEFAULTS.mdns_hostname.try_into().unwrap(),
         }
     }
 }
@@ -445,178 +434,5 @@ pub async fn device_config_task(
     }
 }
 
-//---------------------------------
-// Private code for managing storage keys
-// --------------------------------
-
-// Namespace we will use to hold our configuration parameters
-const NAMESPACE: &str = "freefall";
-
-// Namespace used when migrating from factory firmware
-const MIGRATION_NAMESPACE: &str = "storage";
-
-// NVS keys are limited to 15 bytes.
-const KEY_GAIN_P: &str = "gain_p";
-const KEY_GAIN_I: &str = "gain_i";
-const KEY_GAIN_D: &str = "gain_d";
-const KEY_INT_LIM: &str = "int_lim";
-const KEY_TC_SCALE: &str = "tc_scale";
-const KEY_TC_OFFSET: &str = "tc_offset";
-const KEY_FB_TC: &str = "fb_tc";
-const KEY_FB_COMBINE: &str = "fb_comb";
-const FB_PROBE_KEYS: [&str; 4] = ["fb_p0", "fb_p1", "fb_p2", "fb_p3"];
-const KEY_LID_SW: &str = "lid_sw";
-const KEY_TEMP_UNIT: &str = "temp_unit";
-const KEY_WIFI_SSID: &str = "wifi_ssid";
-const KEY_WIFI_PWD: &str = "wifi_pwd";
-const KEY_WIFI_MODE: &str = "wifi_mode";
-const KEY_MDNS_HOSTNAME: &str = "mdns_host";
-
-// Key triplet for one ThermistorCalibration; the board NTC and each probe get
-// their own set so all five calibrations live under distinct keys.
-struct ThermistorKeys {
-    t0: &'static str,
-    r0: &'static str,
-    beta: &'static str,
-}
-
-const NTC_KEYS: ThermistorKeys = ThermistorKeys {
-    t0: "ntc_t0",
-    r0: "ntc_r0",
-    beta: "ntc_beta",
-};
-const PROBE_KEYS: [ThermistorKeys; 4] = [
-    ThermistorKeys {
-        t0: "p0_t0",
-        r0: "p0_r0",
-        beta: "p0_beta",
-    },
-    ThermistorKeys {
-        t0: "p1_t0",
-        r0: "p1_r0",
-        beta: "p1_beta",
-    },
-    ThermistorKeys {
-        t0: "p2_t0",
-        r0: "p2_r0",
-        beta: "p2_beta",
-    },
-    ThermistorKeys {
-        t0: "p3_t0",
-        r0: "p3_r0",
-        beta: "p3_beta",
-    },
-];
-
-fn namespace_exists(nvs: &shared_flash::FlashNvs, namespace: &str) -> bool {
-    nvs.namespaces().any(|ns| *ns == Key::from_str(namespace))
-}
-
-// NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
-fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &str, default: f32) -> f32 {
-    match nvs.get::<u32>(&Key::from_str(NAMESPACE), &Key::from_str(key)) {
-        Ok(bits) => f32::from_bits(bits),
-        Err(_) => default,
-    }
-}
-
-fn try_read_bool(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<bool> {
-    nvs.get::<bool>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .ok()
-}
-
-fn read_bool(nvs: &mut shared_flash::FlashNvs, key: &str, default: bool) -> bool {
-    try_read_bool(nvs, key).unwrap_or(default)
-}
-
-fn read_u8(nvs: &mut shared_flash::FlashNvs, key: &str, default: u8) -> u8 {
-    nvs.get::<u8>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .unwrap_or(default)
-}
-
-fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &str, value: u8) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
-    }
-}
-
-fn read_str(nvs: &mut shared_flash::FlashNvs, key: &str) -> Option<String> {
-    nvs.get::<String>(&Key::from_str(NAMESPACE), &Key::from_str(key))
-        .ok()
-}
-
-fn write_f32(nvs: &mut shared_flash::FlashNvs, key: &str, value: f32) {
-    if let Err(e) = nvs.set(
-        &Key::from_str(NAMESPACE),
-        &Key::from_str(key),
-        value.to_bits(),
-    ) {
-        error!("Failed to write {key} to NVS: {e:?}");
-    }
-}
-
-fn write_bool(nvs: &mut shared_flash::FlashNvs, key: &str, value: bool) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
-    }
-}
-
-fn write_str(nvs: &mut shared_flash::FlashNvs, key: &str, value: &str) {
-    if let Err(e) = nvs.set(&Key::from_str(NAMESPACE), &Key::from_str(key), value) {
-        error!("Failed to write {key} to NVS: {e:?}");
-    }
-}
-
-// Read a string the old firmware stored as a NUL-padded blob. Returns None if
-// the key is missing/unreadable or the bytes aren't valid UTF-8.
-fn read_old_blob_string(
-    nvs: &mut shared_flash::FlashNvs,
-    namespace: &Key,
-    key: &str,
-) -> Option<String> {
-    let bytes = nvs.get::<Vec<u8>>(namespace, &Key::from_str(key)).ok()?;
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    core::str::from_utf8(&bytes[..end]).ok().map(String::from)
-}
-
-// Fold a flat temperature offset into a thermistor's Beta-model parameters.
-//
-// A constant temperature offset can't be represented exactly by the Beta model
-// (R = R0*exp(beta*(1/T - 1/T0))), so we do a two-point recalibration: take two
-// points on the current calibration curve at 25C and 100C, shift both
-// by the offset, and solve the linearized model 1/T = A + B*ln(R) exactly
-// through them. beta = 1/B and T0 are recovered from the fit; R0 is held fixed
-// because the Beta model has only two independent degrees of freedom (R0 is
-// just the reference anchor).
-fn apply_temp_offset_to_thermistor_cal(
-    cal: ThermistorCalibration,
-    offset_c: f32,
-) -> ThermistorCalibration {
-    if offset_c == 0.0 {
-        return cal;
-    }
-
-    const KELVIN: f32 = 273.15;
-    const T1_C: f32 = 25.0;
-    const T2_C: f32 = 100.0;
-
-    let t0_k = cal.t0_c + KELVIN;
-    let r_at = |t_c: f32| cal.r0_ohm * expf(cal.beta * (1.0 / (t_c + KELVIN) - 1.0 / t0_k));
-    let (x1, x2) = (logf(r_at(T1_C)), logf(r_at(T2_C)));
-    let (y1, y2) = (
-        1.0 / (T1_C + KELVIN + offset_c),
-        1.0 / (T2_C + KELVIN + offset_c),
-    );
-
-    // y = A + B*x, where B = 1/beta and A = 1/T0 - B*ln(R0).
-    let b = (y1 - y2) / (x1 - x2);
-    let a = y1 - b * x1;
-
-    let t0_new_k = 1.0 / (a + b * logf(cal.r0_ohm));
-
-    ThermistorCalibration {
-        t0_c: t0_new_k - KELVIN,
-        r0_ohm: cal.r0_ohm,
-        beta: 1.0 / b,
-    }
-}
+#[cfg(test)]
+mod tests;

@@ -5,7 +5,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 use picoserve::extract::State;
 use picoserve::response::StatusCode;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
@@ -13,8 +13,13 @@ use log::info;
 
 use crate::device_config::FixedStr;
 use crate::device_state::{self, DeviceState};
+use crate::thermistor::SET_TEMP_RANGE_C;
 
-use super::{CORS_ORIGIN, ConnectionState, SerializeRef};
+use super::{CORS_ORIGIN, ConnectionState, OptionalField, SerializeRef};
+
+// Longest timer a request may set: 99h59m
+pub const MAX_TIMER_SECS: u64 =
+    HalDuration::from_hours(99).as_secs() + HalDuration::from_minutes(59).as_secs();
 
 pub enum ServerDeviceStateUpdate {
     Power(bool),
@@ -22,6 +27,7 @@ pub enum ServerDeviceStateUpdate {
     SetTime(Option<HalDuration>, HalInstant),
     SetProbeTemp(u8, Option<f32>),
     SetProbeName(u8, Option<FixedStr<128>>),
+    FanPause(bool),
 }
 pub static SERVER_DEVICE_STATE_UPDATE: Channel<
     CriticalSectionRawMutex,
@@ -35,6 +41,7 @@ pub struct ApiControlResponse {
     pub timer_duration_s: Option<u64>,
     pub probe_set_temp_c: [Option<f32>; 4],
     pub probe_name: [Option<String>; 4],
+    pub fan_pause: bool,
 }
 
 impl From<DeviceState> for ApiControlResponse {
@@ -44,6 +51,7 @@ impl From<DeviceState> for ApiControlResponse {
             timer_duration_s: state.timer.map(|(dur, _)| dur.as_secs()),
             probe_set_temp_c: state.probe_set_temp,
             probe_name: state.probe_names.map(|n| n.map(String::from)),
+            fan_pause: state.fan_pause,
         }
     }
 }
@@ -60,6 +68,8 @@ pub(crate) struct ApiControlRequest {
     probe_set_temp_c: Option<ApiControlProbeRequest>,
     #[serde(default)]
     probe_name: Option<ApiControlProbeNameRequest>,
+    #[serde(default)]
+    fan_pause: OptionalField<bool>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -86,35 +96,6 @@ struct ApiControlProbeNameRequest {
     probe_3: OptionalField<String>,
 }
 
-#[derive(Clone, Debug, Default)]
-enum OptionalField<T> {
-    #[default]
-    Missing,
-    Null,
-    Value(T),
-}
-
-impl<T> From<Option<T>> for OptionalField<T> {
-    fn from(opt: Option<T>) -> OptionalField<T> {
-        match opt {
-            Some(v) => OptionalField::Value(v),
-            None => OptionalField::Null,
-        }
-    }
-}
-
-impl<'de, T> Deserialize<'de> for OptionalField<T>
-where
-    T: Deserialize<'de>,
-{
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Option::deserialize(deserializer).map(Into::into)
-    }
-}
-
 pub(crate) async fn handle_control_get(
     State(scratch): State<&RefCell<ConnectionState>>,
 ) -> impl picoserve::response::IntoResponse {
@@ -137,6 +118,11 @@ pub(crate) async fn handle_control_get(
 pub(crate) async fn handle_control_post(
     picoserve::extract::Json(control): picoserve::extract::Json<ApiControlRequest>,
 ) -> impl picoserve::response::IntoResponse {
+    let state = device_state::DEVICE_STATE_CHANGE
+        .anon_receiver()
+        .try_get()
+        .unwrap_or_else(DeviceState::idle);
+
     // Check that probe names are legal before accepting update
     if let Some(probe_names) = &control.probe_name {
         let too_long = [
@@ -149,9 +135,66 @@ pub(crate) async fn handle_control_post(
         .any(|name| matches!(name, OptionalField::Value(name) if name.len() > 128));
 
         if too_long {
-            return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Name too long")
-                .with_headers(CORS_ORIGIN);
+            return picoserve::response::Response::new(
+                StatusCode::BAD_REQUEST,
+                "Probe Name too long",
+            )
+            .with_headers(CORS_ORIGIN);
         }
+    }
+
+    // Reject temperature set updates if power is off
+    let power_after = match control.power_on {
+        OptionalField::Value(on) => on,
+        OptionalField::Null => false,
+        OptionalField::Missing => state.power_on,
+    };
+
+    if !power_after
+        && (matches!(control.set_temp_c, OptionalField::Value(_))
+            || control.probe_set_temp_c.as_ref().is_some_and(|probe_set| {
+                matches!(probe_set.probe_0, OptionalField::Value(_))
+                    || matches!(probe_set.probe_1, OptionalField::Value(_))
+                    || matches!(probe_set.probe_2, OptionalField::Value(_))
+                    || matches!(probe_set.probe_3, OptionalField::Value(_))
+            })
+            || matches!(control.timer_duration_s, OptionalField::Value(_)))
+    {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Power is off, temperature and timer not set.",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
+    // Reject durations over MAX_TIME_SECs, this protects both the frontend display overflow
+    // as well as u64 overflow.
+    if let OptionalField::Value(duration_s) = control.timer_duration_s
+        && duration_s > MAX_TIMER_SECS
+    {
+        return picoserve::response::Response::new(StatusCode::BAD_REQUEST, "Timer too long")
+            .with_headers(CORS_ORIGIN);
+    }
+
+    // Reject set points outside SET_TEMP_RANGE_C. Like the checks above, this
+    // comes before any update is sent, so a refused request changes nothing.
+    let probe_set_temps = control.probe_set_temp_c.as_ref().map(|probe| {
+        [
+            &probe.probe_0,
+            &probe.probe_1,
+            &probe.probe_2,
+            &probe.probe_3,
+        ]
+    });
+    let out_of_range = core::iter::once(&control.set_temp_c)
+        .chain(probe_set_temps.into_iter().flatten())
+        .any(|temp| matches!(temp, OptionalField::Value(temp) if !SET_TEMP_RANGE_C.contains(temp)));
+    if out_of_range {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Set temperature out of range, must be between 0C and 800F",
+        )
+        .with_headers(CORS_ORIGIN);
     }
 
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
@@ -161,6 +204,12 @@ pub(crate) async fn handle_control_post(
             sender.send(ServerDeviceStateUpdate::Power(power_on)).await
         }
         OptionalField::Null => sender.send(ServerDeviceStateUpdate::Power(false)).await,
+        OptionalField::Missing => {}
+    };
+
+    match control.fan_pause {
+        OptionalField::Value(pause) => sender.send(ServerDeviceStateUpdate::FanPause(pause)).await,
+        OptionalField::Null => sender.send(ServerDeviceStateUpdate::FanPause(false)).await,
         OptionalField::Missing => {}
     };
 

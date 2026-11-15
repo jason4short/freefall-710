@@ -12,6 +12,8 @@ use picoserve::{
     routing::{get, get_service, post},
 };
 
+use serde::{Deserialize, Deserializer};
+
 use crate::network::l1;
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -25,6 +27,37 @@ pub mod history;
 pub mod status;
 pub mod wifi_scan;
 
+// Serde field wrapper type to differentiate betwwen a JSON field being missing
+// versus being null.
+#[derive(Clone, Debug, Default)]
+enum OptionalField<T> {
+    #[default]
+    Missing,
+    Null,
+    Value(T),
+}
+
+impl<T> From<Option<T>> for OptionalField<T> {
+    fn from(opt: Option<T>) -> OptionalField<T> {
+        match opt {
+            Some(v) => OptionalField::Value(v),
+            None => OptionalField::Null,
+        }
+    }
+}
+
+impl<'de, T> Deserialize<'de> for OptionalField<T>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::deserialize(deserializer).map(Into::into)
+    }
+}
+
 // Wrapper type around a reference to allow `picoserve::response::Json` to
 // serialize it. Functionally this just dereferences the value before
 // calling serialize. Used by the http endpoints.
@@ -36,13 +69,28 @@ impl<T: serde::Serialize> serde::Serialize for SerializeRef<'_, T> {
     }
 }
 
-const CORS_ORIGIN: (&str, &str) = ("Access-Control-Allow-Origin", "*");
-const CORS_PREFLIGHT: &[(&str, &str)] = &[
-    ("Access-Control-Allow-Origin", "*"),
-    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-    ("Access-Control-Allow-Headers", "content-type"),
-    ("Access-Control-Max-Age", "86400"),
-];
+// Cross-origin API access is disabled by default: no CORS headers are sent, so browsers only allow
+// the web app served by the device itself to use the API. Setting the FREEFALL_CORS_ALLOW_ORIGIN
+// environment variable at compile time additionally allows the origin it names. The value is sent
+// verbatim as `Access-Control-Allow-Origin`, so it is either a single origin (for example
+// `http://localhost:8000`), or `*` to allow any host.
+const CORS_ALLOW_ORIGIN: Option<&str> = match option_env!("FREEFALL_CORS_ALLOW_ORIGIN") {
+    Some(origin) if !origin.is_empty() => Some(origin),
+    _ => None,
+};
+const CORS_ORIGIN: Option<(&str, &str)> = match CORS_ALLOW_ORIGIN {
+    Some(origin) => Some(("Access-Control-Allow-Origin", origin)),
+    None => None,
+};
+const CORS_PREFLIGHT: Option<[(&str, &str); 4]> = match CORS_ALLOW_ORIGIN {
+    Some(origin) => Some([
+        ("Access-Control-Allow-Origin", origin),
+        ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+        ("Access-Control-Allow-Headers", "content-type"),
+        ("Access-Control-Max-Age", "86400"),
+    ]),
+    None => None,
+};
 
 // Number of concurrent HTTP connections supported, each one needs it's own "thread"
 pub const MAX_CONNECTIONS: usize = 6;
@@ -99,10 +147,7 @@ async fn serve_connection(net_stack: Stack<'_>) {
             get_service(picoserve::response::File::with_content_type_and_headers(
                 picoserve::response::File::MIME_HTML,
                 INDEX_HTML,
-                &[
-                    ("Content-Encoding", "gzip"),
-                    ("Access-Control-Allow-Origin", "*"),
-                ],
+                &[("Content-Encoding", "gzip")],
             )),
         )
         .route(
@@ -138,8 +183,13 @@ async fn serve_connection(net_stack: Stack<'_>) {
         .route(
             "/api/wifi_scan",
             get::<&RefCell<ConnectionState>, (), _, _>(wifi_scan::handle_wifi_scan_get),
-        )
-        .with_state(&conn_state);
+        );
+    #[cfg(dev_api)]
+    let app = app.route(
+        "/api/panic",
+        get::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_panic_get),
+    );
+    let app = app.with_state(&conn_state);
 
     // Connection buffers are heap allocated. This should be okay because they are a fixed size and
     // number of instances that are allocated when the network stack starts. So if this over-subscribes
