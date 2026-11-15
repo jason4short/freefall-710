@@ -332,7 +332,7 @@ impl WifiConfig {
 /// The mDNS hostname becomes the single label `<hostname>.local`.
 pub fn mdns_hostname(name: &str) -> Result<FixedStr<63>, ConfigError> {
     let hostname = match FixedStr::<63>::try_from(name) {
-        Ok(p) if p.len() > 1 => p,
+        Ok(p) if !name.is_empty() => p,
         _ => {
             return Err("Invalid mDNS host name length, must be between 1 and 63 characters");
         }
