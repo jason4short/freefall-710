@@ -92,8 +92,8 @@ struct Args {
     flash: Option<PathBuf>,
 
     /// Put a WiFi network in range of the device, with a router that hands
-    /// out addresses. Can be given more than once; more can be added from the
-    /// page.
+    /// out addresses. An empty password (`SSID:`) makes it an open network.
+    /// Can be given more than once; more can be added from the page.
     #[arg(long = "network", value_name = "SSID:PASSWORD", value_parser = parse_network)]
     networks: Vec<(String, String)>,
 }
@@ -109,6 +109,11 @@ fn parse_speed(value: &str) -> Result<f64, String> {
 
 fn parse_network(value: &str) -> Result<(String, String), String> {
     let (ssid, password) = value.split_once(':').ok_or("expected SSID:PASSWORD")?;
+    if !password.is_empty() && !(8..=63).contains(&password.len()) {
+        return Err(
+            "the password must be empty, for an open network, or 8 to 63 characters".into(),
+        );
+    }
     Ok((ssid.into(), password.into()))
 }
 
@@ -177,6 +182,7 @@ fn main() {
                     ssid: ssid.clone(),
                     password: password.clone(),
                     in_range: true,
+                    signal_strength: esp_radio::sim::DEFAULT_SIGNAL_STRENGTH,
                 })
                 .collect(),
             log: Vec::new(),

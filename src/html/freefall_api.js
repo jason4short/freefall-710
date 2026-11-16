@@ -47,6 +47,7 @@
         getHistory(seconds) { return this._get(seconds != null ? `/history?seconds=${seconds}` : '/history'); }
         getControl() { return this._get('/control'); }
         getConfig()  { return this._get('/config'); }
+        getWifiScan() { return this._get('/wifi_scan'); }
 
         setControl(controlData) { return this._post('/control', controlData); }
         setConfig(configData)   { return this._post('/config', configData); }

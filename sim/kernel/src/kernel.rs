@@ -36,7 +36,7 @@ use esp_rtos::sim as rtos;
 /// simulator task futures for all registered tasks, it uses this generic
 /// task to wrap them in the embassy machinery to register them with the
 /// embassy executor.
-#[embassy_executor::task(pool_size = 32)]
+#[embassy_executor::task(pool_size = 64)]
 async fn detached(future: Pin<Box<dyn Future<Output = ()>>>) {
     future.await
 }

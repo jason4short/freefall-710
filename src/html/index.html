@@ -38,10 +38,14 @@
         },
         configElements: {
           lidSwitch: document.getElementById("configLidSwitchToggle"),
+          displayAutoCycle: document.getElementById("configDisplayAutoCycleToggle"),
           tempUnit: document.getElementById("configTemperatureUnitToggle"),
           wifi: {
             mode: document.getElementById("configWiFiModeToggle"),
             ssid: document.getElementById("configWifiSSIDInput"),
+            ssidList: document.getElementById("configWifiSSIDList"),
+            scan: document.getElementById("configWifiScanButton"),
+            authMode: document.getElementById("configWiFiAuthToggle"),
             password: document.getElementById("configWifiPasswordInput"),
             passwordVisibility: document.getElementById("configPasswordVisibilityButton"),
             mdnsHostname: document.getElementById("configMdnsHostnameInput")
@@ -110,7 +114,23 @@
   <section id="stickyTop" class="sticky-top">
     <div class="card chart-card">
       <canvas id="chart" class="chart"></canvas>
-      <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download Data</a>
+      <div class="chart-toolbar">
+      <label class="chart-inspect" for="chartInspect">Cursor:
+        <select id="chartInspect"><option value="">Nearest Trace</option></select>
+      </label>
+      <div class="chart-zoom" role="group" aria-label="Visible time window">
+        <span>Time</span>
+        <div class="chart-time-track" id="chartTimeTrack">
+          <input id="chartZoomStart" type="range" min="0" max="1000" value="0" aria-label="Visible time range start">
+          <input id="chartZoomEnd" type="range" min="0" max="1000" value="1000" aria-label="Visible time range end">
+        </div>
+        <button id="chartZoomReset" type="button" title="Show all retained history">Reset</button>
+      </div>
+      </div>
+      <div class="chart-footer">
+        <span id="chartZoomRange" class="chart-range">Scroll to zoom · drag time handles to select a window</span>
+        <a href="#" class="chart-download" id="chartDownload">&#x2B07;&#xFE0F; Download CSV</a>
+      </div>
     </div>
     <nav id="tabBar" class="tab-bar">
       <a href="#sectionStatus" class="tab" data-target="sectionStatus">Status</a>
@@ -333,6 +353,14 @@
         </div>
       </div>
 
+      <div class="card-sub">Auto-cycle Display</div>
+      <div class="card-value-row">
+        <div id="configDisplayAutoCycleToggle" class="card-value-row alarm">
+          <div class="toggle-switch"><input type="checkbox" id="displayAutoCycleInput"><label class="toggle-slider" for="displayAutoCycleInput"></label></div>
+          <span class="toggle-label">On</span>
+        </div>
+      </div>
+
       <div class="card-sub">Temperature Unit</div>
       <div class="card-value-row">
         <div id="configTemperatureUnitToggle" class="card-value-row alarm">
@@ -354,7 +382,17 @@
 
       <div class="card-sub">Network SSID</div>
       <div class="card-value-row">
-        <input id="configWifiSSIDInput" type="text" class="config-input ">
+        <input id="configWifiSSIDInput" type="text" class="config-input " autocomplete="off">
+        <button type="button" id="configWifiScanButton" title="Scan for networks">&#x1F50D;</button>
+        <div id="configWifiSSIDList" class="ssid-list" hidden></div>
+      </div>
+
+      <div class="card-sub">Authentication Mode</div>
+      <div class="card-value-row">
+        <div id="configWiFiAuthToggle" class="card-value-row">
+          <div class="toggle-switch"><input type="checkbox" id="configWiFiAuthInput"><label class="toggle-slider" for="configWiFiAuthInput"></label></div>
+          <span class="toggle-label">WPA2</span>
+        </div>
       </div>
 
       <div class="card-sub">Network Password</div>

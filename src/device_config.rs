@@ -39,6 +39,12 @@ impl<const N: usize> FixedStr<N> {
     }
 }
 
+impl<const N: usize> serde::Serialize for FixedStr<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Debug)]
 pub struct StrTooLongError;
 
@@ -319,9 +325,9 @@ impl WifiConfig {
         }
         // A WPA2 passphrase.
         let password_checked = match FixedStr::<63>::try_from(password) {
-            Ok(p) if p.len() >= 8 => p,
+            Ok(p) if matches!(p.len(), 0 | 8..=63) => p,
             _ => {
-                return Err("Invalid password length, must be between 8 and 63 characters");
+                return Err("Invalid password length, must be 0 or between 8 and 63 characters");
             }
         };
 
@@ -332,7 +338,7 @@ impl WifiConfig {
 /// The mDNS hostname becomes the single label `<hostname>.local`.
 pub fn mdns_hostname(name: &str) -> Result<FixedStr<63>, ConfigError> {
     let hostname = match FixedStr::<63>::try_from(name) {
-        Ok(p) if p.len() > 1 => p,
+        Ok(p) if !name.is_empty() => p,
         _ => {
             return Err("Invalid mDNS host name length, must be between 1 and 63 characters");
         }
@@ -358,6 +364,7 @@ pub struct DeviceConfig {
     pub thermocouple_cal: ThermocoupleCalibration,
     pub feedback_source: FeedbackSourceConfig,
     pub lid_switch_enable: bool,
+    pub display_auto_cycle: bool,
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
     pub mdns_hostname: FixedStr<63>,
@@ -394,6 +401,7 @@ impl Default for DeviceConfig {
             feedback_source: FeedbackSourceConfig::default(),
 
             lid_switch_enable: true,
+            display_auto_cycle: true,
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
                 (Some(ssid), Some(password)) if !ssid.is_empty() && !password.is_empty() => {
@@ -425,3 +433,6 @@ pub async fn device_config_task(
         DEVICE_CONFIG.sender().send(config);
     }
 }
+
+#[cfg(test)]
+mod tests;

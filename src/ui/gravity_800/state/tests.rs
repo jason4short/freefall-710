@@ -671,3 +671,21 @@ fn pushes_without_a_transition_change_nothing() {
         panel.expect_idle();
     }
 }
+
+#[freefall_test::test]
+fn disabled_auto_cycle_keeps_manual_selection_working() {
+    let mut panel = Panel::new([true; 4]);
+    let mut config = DEVICE_CONFIG.anon_receiver().try_get().unwrap();
+    panel.push(Button::Enter);
+    panel.expect(Screen::IdleTemp);
+    panel.start_timer();
+    panel.knob(EncoderEventType::Up);
+    config.display_auto_cycle = false;
+    DEVICE_CONFIG.sender().send(config);
+    panel.run(Duration::from_secs(25));
+    panel.expect(Screen::IdleTemp);
+    panel.knob(EncoderEventType::Up);
+    panel.expect(Screen::IdleProbeTemp(0));
+    panel.run(Duration::from_secs(25));
+    panel.expect(Screen::IdleProbeTemp(0));
+}

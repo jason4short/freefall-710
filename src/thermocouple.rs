@@ -1,3 +1,5 @@
+use core::cell::RefCell;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
@@ -20,6 +22,8 @@ use log::{error, info};
 use crate::adc;
 use crate::device_config::{self, DeviceConfig, ThermocoupleCalibration};
 pub static THERMOCOUPLE_VALUE: Signal<CriticalSectionRawMutex, Option<f32>> = Signal::new();
+pub static RAW_VALUE: Mutex<CriticalSectionRawMutex, RefCell<Option<i32>>> =
+    Mutex::new(RefCell::new(None));
 
 pub struct Thermocouple<'d> {
     spi: Spi<'d, Async>,
@@ -260,7 +264,9 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
     // changes take effect without restarting the task.
     let mut config_rcvr = device_config::DEVICE_CONFIG.anon_receiver();
     loop {
-        match thermo.read_sample(is_first).await {
+        let sample = thermo.read_sample(is_first).await;
+        RAW_VALUE.lock(|raw| raw.replace(sample));
+        match sample {
             Some(sample) => {
                 _ = samples.push(sample);
                 last_sample_bad = false;
@@ -292,5 +298,75 @@ pub async fn thermocouple_task(mut thermo: Thermocouple<'static>) {
             samples.clear();
         }
         is_first = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device_config::ThermistorCalCurvePoint;
+
+    fn cal(scale: f32, offset: f32, curve: &[(f32, f32)]) -> ThermocoupleCalibration {
+        let curve: Vec<ThermistorCalCurvePoint, 16> = curve
+            .iter()
+            .map(|&(temp_c, offset_c)| ThermistorCalCurvePoint { temp_c, offset_c })
+            .collect();
+        ThermocoupleCalibration { scale, offset, cal_curve: curve }
+    }
+
+    #[track_caller]
+    fn assert_near(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() <= 1e-3,
+            "got {actual}, expected {expected}"
+        );
+    }
+
+    #[freefall_test::test]
+    fn scale_offset_and_cold_junction_applied() {
+        let cal = cal(0.01, 2.0, &[]);
+        // 10000 counts at 0.01 C each, plus the offset, plus the cold junction.
+        assert_near(Thermocouple::value_to_degrees_c(10000, 25.0, &cal), 127.0);
+        assert_near(Thermocouple::value_to_degrees_c(-1000, 25.0, &cal), 17.0);
+        assert_near(Thermocouple::value_to_degrees_c(0, 30.0, &cal), 32.0);
+    }
+
+    #[freefall_test::test]
+    fn calibration_curve_is_piecewise_linear_and_flat_outside() {
+        let cal = cal(1.0, 0.0, &[(100.0, 10.0), (200.0, 20.0), (300.0, 0.0)]);
+        let read = |raw_c: i32| Thermocouple::value_to_degrees_c(raw_c, 0.0, &cal);
+        // Below the first point: the first offset.
+        assert_near(read(50), 60.0);
+        // On and between points: interpolated.
+        assert_near(read(100), 110.0);
+        assert_near(read(150), 165.0);
+        assert_near(read(200), 220.0);
+        assert_near(read(250), 260.0);
+        // At and above the last point: the last offset.
+        assert_near(read(300), 300.0);
+        assert_near(read(400), 400.0);
+    }
+
+    #[freefall_test::test]
+    fn curve_applies_to_the_reading_after_offset_and_cold_junction() {
+        // The raw reading is 90 C, but with the cold junction it is 110 C,
+        // so the curve point at 100 C is passed.
+        let cal = cal(1.0, 0.0, &[(100.0, 0.0), (200.0, 100.0)]);
+        assert_near(Thermocouple::value_to_degrees_c(90, 20.0, &cal), 120.0);
+    }
+
+    #[freefall_test::test]
+    fn default_curve_matches_the_testbench_model() {
+        // The testbench drives temperatures through its own copy of the
+        // curve; both must agree for the system tests to mean anything.
+        let config = DeviceConfig::default();
+        let curve = crate::tests::thermocouple_correction(&config);
+        let cal = ThermocoupleCalibration { scale: 1.0, offset: 0.0, ..config.thermocouple_cal };
+        for raw_c in [0, 50, 107, 150, 204, 250, 316, 360, 400] {
+            assert_near(
+                Thermocouple::value_to_degrees_c(raw_c, 0.0, &cal),
+                curve.correct(raw_c as f32),
+            );
+        }
     }
 }

@@ -5,7 +5,10 @@ use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use crate::wifi::{Config, sta::StationConfig};
+use crate::wifi::{AuthenticationMethod, Config, ap::AccessPointConfig, sta::StationConfig};
+
+/// Signal strength a network is seen with until the testbench sets another.
+pub const DEFAULT_SIGNAL_STRENGTH: i8 = -50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Iface {
@@ -54,10 +57,29 @@ impl Link {
     }
 }
 
+/// A network in range of the station.
+pub(crate) struct Network {
+    pub ssid: String,
+    /// Empty for an open network.
+    pub password: String,
+    /// RSSI in dBm.
+    pub signal_strength: i8,
+}
+
+impl Network {
+    pub fn auth_method(&self) -> AuthenticationMethod {
+        if self.password.is_empty() {
+            AuthenticationMethod::None
+        } else {
+            AuthenticationMethod::Wpa2Personal
+        }
+    }
+}
+
 pub(crate) struct Radio {
     pub config: Option<Config>,
     links: [Link; 2],
-    networks: Vec<(String, String)>,
+    pub networks: Vec<Network>,
     pub controller_wakers: Vec<Waker>,
 }
 
@@ -70,10 +92,25 @@ impl Radio {
         &mut self.links[iface as usize]
     }
 
+    /// The station half of the configuration, if the station is enabled.
+    pub fn station(&self) -> Option<&StationConfig> {
+        self.config.as_ref()?.station()
+    }
+
+    /// The access point half of the configuration, if the access point is
+    /// enabled.
+    pub fn access_point(&self) -> Option<&AccessPointConfig> {
+        self.config.as_ref()?.access_point()
+    }
+
+    /// Whether a network in range matches the station's name and password,
+    /// and is at least as secure as its `auth_method` threshold demands.
     pub fn can_join(&self, sta: &StationConfig) -> bool {
-        self.networks
-            .iter()
-            .any(|(ssid, password)| ssid == sta.ssid.as_str() && *password == sta.password)
+        self.networks.iter().any(|n| {
+            n.ssid == sta.ssid.as_str()
+                && n.password == sta.password
+                && n.auth_method().strength() >= sta.auth_method.strength()
+        })
     }
 
     /// Changes a link's state. Frames queued in either direction belong to the
@@ -122,18 +159,31 @@ pub fn mac_address(iface: Iface) -> [u8; 6] {
     mac
 }
 
-/// Puts a WPA2 network in range of the station.
-pub fn add_network(ssid: &str, password: &str) {
+/// Puts a network in range of the station, seen at `signal_strength` dBm:
+/// WPA2 with `password`, or open if `password` is empty. Replaces any network
+/// already in range with that name.
+pub fn add_network(ssid: &str, password: &str, signal_strength: i8) {
     let mut radio = RADIO.lock().unwrap();
-    radio.networks.retain(|(s, _)| s != ssid);
-    radio.networks.push((ssid.into(), password.into()));
+    radio.networks.retain(|n| n.ssid != ssid);
+    radio
+        .networks
+        .push(Network { ssid: ssid.into(), password: password.into(), signal_strength });
+}
+
+/// Changes the signal strength a network in range is seen at, as scans
+/// report it.
+pub fn set_signal_strength(ssid: &str, signal_strength: i8) {
+    let mut radio = RADIO.lock().unwrap();
+    if let Some(network) = radio.networks.iter_mut().find(|n| n.ssid == ssid) {
+        network.signal_strength = signal_strength;
+    }
 }
 
 /// Takes a network out of range. A station connected to it is disconnected.
 pub fn remove_network(ssid: &str) {
     let mut radio = RADIO.lock().unwrap();
-    radio.networks.retain(|(s, _)| s != ssid);
-    let joined = matches!(&radio.config, Some(Config::Station(sta)) if sta.ssid.as_str() == ssid);
+    radio.networks.retain(|n| n.ssid != ssid);
+    let joined = radio.station().is_some_and(|sta| sta.ssid.as_str() == ssid);
     if joined {
         radio.set_link(Iface::Station, false);
     }
@@ -141,15 +191,20 @@ pub fn remove_network(ssid: &str) {
 
 pub fn state() -> RadioState {
     let radio = RADIO.lock().unwrap();
-    match &radio.config {
+    // In access point + station mode the station only scans (it is never
+    // configured to join anything), so it is reported as an access point.
+    if let Some(ap) = radio.access_point() {
+        return RadioState::AccessPoint {
+            ssid: ap.ssid.as_str().into(),
+            password: ap.password.clone(),
+        };
+    }
+    match radio.station() {
         None => RadioState::Idle,
-        Some(Config::Station(sta)) => RadioState::Station {
+        Some(sta) => RadioState::Station {
             ssid: sta.ssid.as_str().into(),
             connected: radio.link(Iface::Station).up,
         },
-        Some(Config::AccessPoint(ap)) => {
-            RadioState::AccessPoint { ssid: ap.ssid.as_str().into(), password: ap.password.clone() }
-        }
     }
 }
 
@@ -192,6 +247,16 @@ pub fn poll_recv(iface: Iface, cx: &mut Context<'_>) -> Poll<Vec<u8>> {
             link.wait(cx.waker());
             Poll::Pending
         }
+    }
+}
+
+/// Wakes the testbench tasks waiting on an interface (see
+/// [`poll_link_up`]), for a change on the testbench's side the radio cannot
+/// see, such as a client starting to look for a different network.
+pub fn wake_testbench(iface: Iface) {
+    let mut radio = RADIO.lock().unwrap();
+    for waker in radio.link_mut(iface).testbench_wakers.drain(..) {
+        waker.wake();
     }
 }
 

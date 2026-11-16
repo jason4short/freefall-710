@@ -55,26 +55,25 @@ impl Wifi {
                     ssid: network.ssid().into(),
                     password: network.password().into(),
                     in_range: network.in_range(),
+                    signal_strength: network.signal_strength(),
                 }
             })
             .collect()
     }
 
-    /// Adds `networks`, each in or out of range as it says. Networks added
-    /// in the same order get the same router addresses.
+    /// Adds `networks`, each in or out of range and at the signal strength
+    /// it says. Networks added in the same order get the same router
+    /// addresses.
     pub fn add_networks(&mut self, sim: &mut Sim, networks: &[NetworkState]) {
         for network in networks {
             if let Err(error) = self.add_network(sim, &network.ssid, &network.password) {
                 eprintln!("couldn't add network {}: {error}", network.ssid);
                 continue;
             }
+            let mut added = self.networks.last().unwrap().lock().unwrap();
+            added.set_signal_strength(network.signal_strength);
             if !network.in_range {
-                self.networks
-                    .last()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .set_in_range(false);
+                added.set_in_range(false);
             }
         }
     }
@@ -146,6 +145,7 @@ impl Wifi {
                     "ssid": network.ssid(),
                     "password": network.password(),
                     "in_range": network.in_range(),
+                    "signal_strength": network.signal_strength(),
                     "router": network.router_address().to_string(),
                     "joined": network.device_joined(),
                 })
@@ -154,8 +154,12 @@ impl Wifi {
         json!({ "device": device, "networks": networks })
     }
 
-    /// `{"add": {"ssid": ..., "password": ...}}` puts a network in range;
-    /// `{"network": index, "in_range": bool}` takes one out or brings it back.
+    /// `{"add": {"ssid": ..., "password": ..., "signal_strength": dBm}}` puts
+    /// a network in range, open if the password is empty, at the default
+    /// strength if `signal_strength` is left out;
+    /// `{"network": index, "in_range": bool}` takes one out or brings it back;
+    /// `{"network": index, "signal_strength": dBm}` sets the RSSI its scans
+    /// report, from -127 to 0.
     pub fn input(&mut self, sim: &mut Sim, input: &Value) -> Result<(), String> {
         if let Some(add) = input.get("add") {
             let ssid = add["ssid"]
@@ -164,18 +168,39 @@ impl Wifi {
                 .ok_or("a network needs a name")?;
             let password = add["password"]
                 .as_str()
-                .ok_or("a network needs a password")?;
-            return self.add_network(sim, ssid, password);
+                .filter(|p| p.is_empty() || (8..=63).contains(&p.len()))
+                .ok_or("the password must be empty, for an open network, or 8 to 63 characters")?;
+            let signal_strength = match add.get("signal_strength") {
+                Some(dbm) => parse_signal_strength(dbm)?,
+                None => radio::DEFAULT_SIGNAL_STRENGTH,
+            };
+            self.add_network(sim, ssid, password)?;
+            let added = self.networks.last().unwrap();
+            added.lock().unwrap().set_signal_strength(signal_strength);
+            return Ok(());
         }
         let index = input["network"]
             .as_u64()
             .map(|i| i as usize)
             .filter(|i| *i < self.networks.len())
             .ok_or("no such network")?;
+        let mut network = self.networks[index].lock().unwrap();
+        if let Some(signal_strength) = input.get("signal_strength") {
+            network.set_signal_strength(parse_signal_strength(signal_strength)?);
+            return Ok(());
+        }
         let in_range = input["in_range"]
             .as_bool()
-            .ok_or("input needs a bool `in_range`")?;
-        self.networks[index].lock().unwrap().set_in_range(in_range);
+            .ok_or("input needs a bool `in_range` or a number `signal_strength`")?;
+        network.set_in_range(in_range);
         Ok(())
     }
+}
+
+/// A `signal_strength` input: a whole number of dBm from -127 to 0.
+fn parse_signal_strength(dbm: &Value) -> Result<i8, String> {
+    dbm.as_i64()
+        .and_then(|dbm| i8::try_from(dbm).ok())
+        .filter(|dbm| *dbm <= 0)
+        .ok_or_else(|| "`signal_strength` must be a whole number of dBm from -127 to 0".into())
 }

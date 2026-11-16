@@ -57,6 +57,8 @@ label.check { display: inline-flex; gap: 6px; align-items: center; white-space: 
 table { border-collapse: collapse; margin: 10px 0; }
 td, th { padding: 4px 10px 4px 0; text-align: left; }
 th { color: var(--muted); font-weight: normal; }
+input.rssi { width: 5em; }
+.muted { color: var(--muted); }
 form { display: flex; gap: 8px; flex-wrap: wrap; }
 pre {
   margin: 0; height: 260px; overflow: auto; background: #111316; border-radius: 6px; padding: 8px;

@@ -22,6 +22,7 @@ By default no CORS headers are returned, so API access from browsers is limiited
 | GET    | `/api/config`  | Device configuration, calibration, and build info |
 | POST   | `/api/config`  | Update device configuration, and calibration      |
 | GET    | `/api/history` | Status and control sample history (newest-first)  |
+| GET    | `/api/raw`     | Unfiltered ADC values, for calibration/debugging  |
 | POST   | `/api/ota`     | Over-The-Air firmware image upload                |
 | POST   | `/api/reboot`  | Reboot the device                                 |
 
@@ -136,6 +137,8 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
 
 `thermocouple_cal` two part thermocouple calibration values: `thermocouple_cal.scale` (in ADC codes/°C) converts ADC reading to relative degrees celcius. `thermocouple_cal.offset` apples static offset in °C. `thermocouple_cal.cal_curve` controls an (up to) 16 point piecewise linear correction curve applied to thermocouple. All correction curve points must be in strictly increasing temperature order, unordered updateds will be rejected. An empty `thermocouple_cal.cal_curve` list will apply no correction.
 
+`display_auto_cycle` option controls if the display idle screen automatically cycles through temperature measurements and timer. Defaults to `true`, when `false` the knob (or display button on XT controller) can be used to cycle through measurements. This field is optional in a `POST` to the `/api/config` endpoint, when omitted or `null` the configured value is left at it's current state.
+
 ### Response `200 OK`
 
 ```jsonc
@@ -168,6 +171,7 @@ Full device configuration: PID gains, thermistor/thermocouple calibration, WiFi 
   "feedback_combine": "average",
   "lid_switch_enable": true,
   "temp_unit_f": true,
+  "display_auto_cycle": true, // Optional
   "wifi_config": {
     "station_mode": false,
     "ssid": "freefall_800_A1B2C3"
@@ -241,6 +245,37 @@ Example: `GET /api/history?seconds=3600` returns only samples from the last hour
 ```
 
 `400 Bad Request` if `seconds` is present but not a valid non-negative integer.
+
+---
+
+## GET /api/raw
+
+Unconverted, unfiltered values from the most recent ADC samples, intended for calibration and debugging. Values are not averaged or calibrated.
+
+`adc_channels` are the seven 12-bit channels of the most recent valid front-panel ADC frame, in frame order. Channel assignment depends on the hardware model:
+
+| Channel | Gravity 800 / 1150 | Gravity XT         |
+|---------|--------------------|--------------------|
+| 0       | Buttons            | Buttons            |
+| 1       | Probe 1            | Probe 4            |
+| 2       | Probe 2            | Probe 3            |
+| 3       | Probe 3            | Door switches      |
+| 4       | Probe 4            | Probe 2            |
+| 5       | Board NTC          | Board NTC          |
+| 6       | Unused             | Probe 1            |
+
+Probe channels read `4080` (`0xff0`) or higher when the probe is unplugged.
+
+`thermocouple` is the most recent signed 24-bit thermocouple ADC sample, before cold junction compensation and calibration.
+
+### Response `200 OK`
+
+```jsonc
+{
+  "adc_channels": [4095, 1873, 4092, 4092, 4092, 2051, 0], // null until the first frame is received
+  "thermocouple": 34567                                     // null before the first sample, or after a read error
+}
+```
 
 ---
 

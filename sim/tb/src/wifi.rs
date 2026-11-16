@@ -28,6 +28,7 @@ pub struct WifiNetwork {
     ssid: String,
     password: String,
     in_range: bool,
+    signal_strength: i8,
     router_address: Ipv4Addr,
     /// Address the router last acknowledged to the firmware.
     lease: Option<Ipv4Addr>,
@@ -47,7 +48,7 @@ impl WifiNetwork {
         static ROUTERS: AtomicU8 = AtomicU8::new(0);
         let index = ROUTERS.fetch_add(1, Ordering::SeqCst);
 
-        radio::add_network(ssid, password);
+        radio::add_network(ssid, password, radio::DEFAULT_SIGNAL_STRENGTH);
         let joined_ssid = ssid.to_string();
         let router = Host::new(
             sim,
@@ -65,6 +66,7 @@ impl WifiNetwork {
             ssid: ssid.into(),
             password: password.into(),
             in_range: true,
+            signal_strength: radio::DEFAULT_SIGNAL_STRENGTH,
             router_address,
             lease: None,
             router,
@@ -95,10 +97,20 @@ impl WifiNetwork {
     pub fn set_in_range(&mut self, in_range: bool) {
         self.in_range = in_range;
         if in_range {
-            radio::add_network(&self.ssid, &self.password);
+            radio::add_network(&self.ssid, &self.password, self.signal_strength);
         } else {
             radio::remove_network(&self.ssid);
         }
+    }
+
+    pub fn signal_strength(&self) -> i8 {
+        self.signal_strength
+    }
+
+    /// Changes the RSSI, in dBm, the firmware's scans sees the network at.
+    pub fn set_signal_strength(&mut self, signal_strength: i8) {
+        self.signal_strength = signal_strength;
+        radio::set_signal_strength(&self.ssid, signal_strength);
     }
 
     /// Whether the firmware is joined to this network.
@@ -180,6 +192,9 @@ impl WifiClient {
     /// user would after the firmware's network settings change.
     pub fn set_network(&mut self, ssid: &str, password: &str) {
         *self.network.lock().unwrap() = (ssid.into(), password.into());
+        // Whether the client is attached is its own closure, not radio
+        // state: its stack has to be told to look again.
+        radio::wake_testbench(Iface::AccessPoint);
     }
 
     /// Whether the client is associated with the firmware's access point.

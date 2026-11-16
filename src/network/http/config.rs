@@ -21,6 +21,8 @@ pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 
 pub struct ApiWifiConfig {
     station_mode: bool,
     ssid: String,
+    #[serde(skip_deserializing)]
+    password_set: bool,
     #[serde(skip_serializing)]
     password: OptionalField<String>,
 }
@@ -60,6 +62,7 @@ pub struct ApiDeviceConfig {
     pub feedback_probe: [bool; 4],
     pub feedback_combine: String,
     pub lid_switch_enable: bool,
+    pub display_auto_cycle: Option<bool>,
     pub temp_unit_f: bool,
     pub wifi_config: ApiWifiConfig,
     pub mdns_hostname: String,
@@ -123,10 +126,12 @@ impl From<DeviceConfig> for ApiDeviceConfig {
             }
             .into(),
             lid_switch_enable: config.lid_switch_enable,
+            display_auto_cycle: Some(config.display_auto_cycle),
             temp_unit_f: matches!(config.temp_unit, device_config::TemperatureUnit::Fahrenheit),
             wifi_config: ApiWifiConfig {
                 station_mode: config.wifi_config.mode == device_config::WifiMode::Station,
                 ssid: String::from(config.wifi_config.ssid.as_str()),
+                password_set: !config.wifi_config.password.as_str().is_empty(),
                 password: OptionalField::Missing,
             },
             mdns_hostname: config.mdns_hostname.into(),
@@ -231,6 +236,9 @@ impl ApiDeviceConfig {
                 feedback_combine,
             )?,
             lid_switch_enable: self.lid_switch_enable,
+            display_auto_cycle: self
+                .display_auto_cycle
+                .unwrap_or(current.display_auto_cycle),
             temp_unit: if self.temp_unit_f {
                 device_config::TemperatureUnit::Fahrenheit
             } else {

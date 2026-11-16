@@ -297,3 +297,6 @@ pub async fn device_state_task() {
         state_update_sender.send(state);
     }
 }
+
+#[cfg(test)]
+mod tests;

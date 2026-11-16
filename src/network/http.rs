@@ -2,6 +2,8 @@ use alloc::vec;
 use core::cell::RefCell;
 use core::pin::pin;
 
+use heapless::Vec as HeaplessVec;
+
 use embassy_net::{Stack, tcp::Error as TcpError, tcp::TcpSocket};
 use embassy_time::Duration;
 use picoserve::{
@@ -12,6 +14,8 @@ use picoserve::{
 
 use serde::{Deserialize, Deserializer};
 
+use crate::network::l1;
+
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::info;
@@ -20,7 +24,9 @@ pub mod config;
 pub mod control;
 pub mod firmware;
 pub mod history;
+pub mod raw;
 pub mod status;
+pub mod wifi_scan;
 
 // Serde field wrapper type to differentiate betwwen a JSON field being missing
 // versus being null.
@@ -112,6 +118,7 @@ pub(crate) enum ConnectionState {
     Status(status::ApiStatusResponse),
     Control(control::ApiControlResponse),
     Config(config::ApiDeviceConfig),
+    WifiScan(HeaplessVec<l1::WifiScanResult, { l1::WIFI_SCAN_MAX_RESULTS }>),
 }
 
 pub async fn run(net_stack: Stack<'_>) {
@@ -153,6 +160,10 @@ async fn serve_connection(net_stack: Stack<'_>) {
             get::<&RefCell<ConnectionState>, (), _, _>(history::handle_history),
         )
         .route(
+            "/api/raw",
+            get::<&RefCell<ConnectionState>, (), _, _>(raw::handle_raw),
+        )
+        .route(
             "/api/control",
             get::<&RefCell<ConnectionState>, (), _, _>(control::handle_control_get)
                 .post(control::handle_control_post)
@@ -173,6 +184,10 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/reboot",
             post::<&RefCell<ConnectionState>, (), _, _>(firmware::handle_reboot_post)
                 .options(handle_options),
+        )
+        .route(
+            "/api/wifi_scan",
+            get::<&RefCell<ConnectionState>, (), _, _>(wifi_scan::handle_wifi_scan_get),
         );
     #[cfg(dev_api)]
     let app = app.route(

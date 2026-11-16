@@ -70,6 +70,12 @@
     return px * 0.5;
   }
 
+  // Four-step signal meter for the WiFi dropdown.
+  const signalMeter = (dbm) => {
+    const level = dbm >= -65 ? 4 : dbm >= -75 ? 3 : dbm >= -80 ? 2 : 1;
+    return "▰".repeat(level) + "▱".repeat(4 - level);
+  };
+
   function inputModifiedListener(control) {
     control.controlModifiedTime = Date.now();
     if (control.controlInput) control.controlInput.classList.toggle("modified", true);
@@ -88,6 +94,7 @@
       this.api = new FreeFallAPI(api_uri);
       this.update_period = update_period;
       this.tempUnit = 'F'; // Default to Fahrenheit, will be updated when config is fetched
+      this.wifiScanned = false; // Whether a scan has populated the SSID list this page load
       this.inputTimeout = 30000;
       this.historyThreshold = 60000; // 1 minute history reload threshold
 
@@ -174,6 +181,12 @@
           label: first(lidSwitchToggle, "toggle-label"),
         };
         let tempUnitToggle = try_get(this.configControls, "tempUnit");
+        let displayAutoCycleToggle = try_get(this.configControls, "displayAutoCycle");
+        this.configControls.displayAutoCycle = {
+          input: first(displayAutoCycleToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(displayAutoCycleToggle, "toggle-label"),
+        };
+
         this.configControls.tempUnit = {
           input: first(tempUnitToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(tempUnitToggle, "toggle-label"),
@@ -182,6 +195,11 @@
         this.configControls.wifi.mode = {
           input: first(wifiModeToggle, "toggle-switch").getElementsByTagName("input")[0],
           label: first(wifiModeToggle, "toggle-label"),
+        };
+        let wifiAuthToggle = try_get(this.configControls.wifi, "authMode");
+        this.configControls.wifi.authMode = {
+          input: first(wifiAuthToggle, "toggle-switch").getElementsByTagName("input")[0],
+          label: first(wifiAuthToggle, "toggle-label"),
         };
         let feedbackSourceToggles = try_get(this.configControls, "feedbackSource");
         this.configControls.feedbackSource = {
@@ -205,6 +223,18 @@
 
       // Create time cart
       this.plot = new TimeChart(chart, {
+        temperatureUnit: () => this.tempUnit,
+        onViewChange: range => {
+          const start = document.getElementById("chartZoomStart"), end = document.getElementById("chartZoomEnd");
+          const span = range ? range.max - range.min : 0;
+          start.disabled = end.disabled = span <= 0;
+          start.value = span > 0 ? Math.round((range.start - range.min) / span * 1000) : 0;
+          end.value = span > 0 ? Math.round((range.end - range.min) / span * 1000) : 1000;
+          this.updateChartRangeTrack(start, end);
+          document.getElementById("chartZoomRange").textContent = range
+            ? `${new Date(range.start).toLocaleString()} – ${new Date(range.end).toLocaleString()}`
+            : "Scroll to zoom · drag time handles to select a window";
+        },
         yLeft: { minSpan: 25 }, // Auto-scale with a minimum 25°F span
         yRight: { min: -5, max: 105 },
         xMinSpan:       10 * 60 * 1000, // 10 minutes
@@ -238,6 +268,29 @@
            "Probe 4 Target Temperature":  { color: '#1abc9c', dash: [6, 3], yAxis: 'left',  smooth: false }
         }
       });
+      const inspectSelect = document.getElementById("chartInspect");
+      const zoomStart = document.getElementById("chartZoomStart"), zoomEnd = document.getElementById("chartZoomEnd");
+      const changeZoom = event => {
+        const range = this.plot.getTimeWindow();
+        if (!range) return;
+        const span = range.max - range.min;
+        if (Number(zoomStart.value) >= Number(zoomEnd.value)) {
+          if (event.target === zoomStart) zoomStart.value = Math.max(0, Number(zoomEnd.value) - 1);
+          else zoomEnd.value = Math.min(1000, Number(zoomStart.value) + 1);
+        }
+        this.plot.setTimeWindow(range.min + span * Number(zoomStart.value) / 1000,
+          range.min + span * Number(zoomEnd.value) / 1000);
+      };
+      zoomStart.addEventListener("input", changeZoom);
+      zoomEnd.addEventListener("input", changeZoom);
+      document.getElementById("chartZoomReset").addEventListener("click", () => this.plot.resetZoom());
+      this.updateChartRangeTrack(zoomStart, zoomEnd);
+      for (const name of this.plot.getSeriesNames()) {
+        const option = document.createElement("option");
+        option.value = name; option.textContent = name;
+        inspectSelect.appendChild(option);
+      }
+      inspectSelect.addEventListener("change", () => this.plot.setInspectSeries(inspectSelect.value));
       this.chartDownload.addEventListener("click", () => this.downloadChartData());
 
       // Set up handlers for scroll/shrinking of the UI
@@ -313,10 +366,26 @@
 
       // Register config button handlers
       this.configControls.lidSwitch.input.addEventListener('change', () => this.updateLidSwitchToggleLabel());
+      this.configControls.displayAutoCycle.input.addEventListener('change', () => this.updateDisplayAutoCycleToggleLabel());
       this.configControls.tempUnit.input.addEventListener('change', () => this.updateTempUnitToggleLabel());
       this.configControls.wifi.mode.input.addEventListener('change', () => this.updateWifiModeToggleLabel());
+      this.configControls.wifi.authMode.input.addEventListener('change', () => this.updateWifiAuthToggleLabel());
       this.configControls.feedbackSource.thermocouple.input.addEventListener('change', () => this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On"));
       this.configControls.feedbackSource.probe.forEach(p => p.input.addEventListener('change', () => this.updateConfigToggleLabel(p, "Off", "On")));
+      this.configControls.wifi.ssid.addEventListener('click', () => this.openWifiSSIDPicker());
+      this.configControls.wifi.ssid.addEventListener('input', () =>
+        this.filterWifiSSIDList(this.configControls.wifi.ssid.value));
+      this.configControls.wifi.ssid.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') this.closeWifiSSIDList();
+      });
+      document.addEventListener('click', (e) => {
+        const wifi = this.configControls.wifi;
+        if (e.target !== wifi.ssid && !wifi.scan.contains(e.target)
+            && !wifi.ssidList.contains(e.target)) {
+          this.closeWifiSSIDList();
+        }
+      });
+      this.configControls.wifi.scan.addEventListener('click', () => this.scanWifiNetworks());
       this.configControls.wifi.passwordVisibility.addEventListener('click', () => this.configControls.wifi.password.type = this.configControls.wifi.password.type === 'password' ? 'text' : 'password');
       this.configControls.reboot.addEventListener('click', () => {
         this.api.reboot().then(() => {
@@ -655,13 +724,108 @@
       control.statusValue.classList.toggle("alarm", state);
     }
 
+    updateChartRangeTrack(start, end) {
+      const track = document.getElementById("chartTimeTrack");
+      track.style.setProperty("--range-start", `${Number(start.value) / 10}%`);
+      track.style.setProperty("--range-end", `${Number(end.value) / 10}%`);
+      // Keep the start thumb reachable when the two handles overlap at the end.
+      start.style.zIndex = Number(start.value) > 980 ? '2' : '0';
+    }
+
     updateConfigToggleLabel(control, labelFalse, labelTrue) {
       control.label.textContent = control.input.checked ? labelTrue : labelFalse;
     }
     updateLidSwitchToggleLabel() { this.updateConfigToggleLabel(this.configControls.lidSwitch, "Off", "On"); }
+    updateDisplayAutoCycleToggleLabel() { this.updateConfigToggleLabel(this.configControls.displayAutoCycle, "Off", "On"); }
     updateTempUnitToggleLabel() { this.updateConfigToggleLabel(this.configControls.tempUnit, "°C", "°F"); }
     updateWifiModeToggleLabel() {
       this.updateConfigToggleLabel(this.configControls.wifi.mode, "Access Point", "Station");
+    }
+    updateWifiAuthToggleLabel() {
+      this.updateConfigToggleLabel(this.configControls.wifi.authMode, "Open", "WPA2");
+      this.configControls.wifi.password.disabled = !this.configControls.wifi.authMode.input.checked;
+    }
+
+    // Fill the SSID panel from a scan. Each row is a button so it is tappable and
+    // focusable for free; the name and the indicators are separate spans so they land
+    // in their own columns instead of depending on glyph widths to line up.
+    populateWifiSSIDOptions(networks) {
+      const wifi = this.configControls.wifi;
+      wifi.ssidList.textContent = "";
+      const seen = new Set();
+      // Strongest first, and only one entry per SSID: a mesh network shows up once per
+      // access point, and the scan itself comes back in no particular order.
+      for (const network of [...networks].sort((a, b) => b.signal_strength - a.signal_strength)) {
+        // A blank SSID is a hidden network, which can only be joined by typing its name.
+        if (!network.ssid || seen.has(network.ssid)) continue;
+        seen.add(network.ssid);
+        const row = document.createElement("button");
+        row.type = "button";
+        const name = document.createElement("span");
+        name.textContent = network.ssid;
+        const meta = document.createElement("span");
+        meta.textContent =
+          `${signalMeter(network.signal_strength)}${network.password_protected ? " 🔒" : ""}`;
+        row.append(name, meta);
+        row.addEventListener('click', () => {
+          wifi.mode.input.checked = true;
+          this.updateWifiModeToggleLabel();
+          wifi.ssid.value = network.ssid;
+          wifi.authMode.input.checked = network.password_protected;
+          this.updateWifiAuthToggleLabel();
+          this.closeWifiSSIDList();
+        });
+        wifi.ssidList.appendChild(row);
+      }
+    }
+
+    // Show the panel, unless there is nothing to show.
+    openWifiSSIDList() {
+      const list = this.configControls.wifi.ssidList;
+      list.hidden = !Array.from(list.children).some(row => !row.hidden);
+    }
+
+    closeWifiSSIDList() {
+      this.configControls.wifi.ssidList.hidden = true;
+    }
+
+    filterWifiSSIDList(typed = "") {
+      const wifi = this.configControls.wifi;
+      const wanted = typed.trim().toLowerCase();
+      for (const row of wifi.ssidList.children) {
+        row.hidden = !row.firstChild.textContent.toLowerCase().includes(wanted);
+      }
+      this.openWifiSSIDList();
+    }
+
+    // The first tap on the SSID field runs a scan, so the list fills itself without the
+    // user having to find the scan button; later taps just reopen what that scan found.
+    // A failed scan leaves the flag clear, so the next tap tries again.
+    openWifiSSIDPicker() {
+      const wifi = this.configControls.wifi;
+      // `scan.disabled` marks a scan already in flight - it will open the list itself.
+      if (this.wifiScanned || wifi.scan.disabled) {
+        this.filterWifiSSIDList();
+        return;
+      }
+      this.scanWifiNetworks();
+    }
+
+    async scanWifiNetworks() {
+      const wifi = this.configControls.wifi;
+      wifi.scan.disabled = true;
+      this.showStatus("Scanning for WiFi networks…");
+      try {
+        const networks = await this.api.getWifiScan();
+        this.populateWifiSSIDOptions(networks);
+        this.wifiScanned = true;
+        this.showStatus(`Found ${networks.length} WiFi network${networks.length === 1 ? "" : "s"}`);
+        this.filterWifiSSIDList();
+      } catch (error) {
+        this.showStatus(`Error scanning for WiFi networks: ${error.message}`, "error");
+      } finally {
+        wifi.scan.disabled = false;
+      }
     }
 
     updateTempUnitLabels() {
@@ -675,12 +839,16 @@
         try {
           this.configControls.lidSwitch.input.checked = configData.lid_switch_enable;
           this.updateLidSwitchToggleLabel();
+          this.configControls.displayAutoCycle.input.checked = configData.display_auto_cycle ?? true;
+          this.updateDisplayAutoCycleToggleLabel();
           this.configControls.tempUnit.input.checked = configData.temp_unit_f;
           this.updateTempUnitToggleLabel();
           this.tempUnit = configData.temp_unit_f ? 'F' : 'C';
           this.updateTempUnitLabels();
           this.configControls.wifi.mode.input.checked = configData.wifi_config.station_mode;
           this.updateWifiModeToggleLabel();
+          this.configControls.wifi.authMode.input.checked = configData.wifi_config.password_set;
+          this.updateWifiAuthToggleLabel();
           this.configControls.feedbackSource.thermocouple.input.checked = configData.feedback_thermocouple;
           this.updateConfigToggleLabel(this.configControls.feedbackSource.thermocouple, "Off", "On");
           this.configControls.feedbackSource.probe.forEach((p, idx) => {
@@ -745,12 +913,16 @@
           station_mode: this.configControls.wifi.mode.input.checked,
           ssid: this.configControls.wifi.ssid.value,
       };
-      if (this.configControls.wifi.password.value != "") {
+      if (!this.configControls.wifi.authMode.input.checked) {
+        wifi_config.password = "";
+      }
+      else if (this.configControls.wifi.password.value != "") {
         wifi_config.password = this.configControls.wifi.password.value;
       }
 
       const newConfigData = {
         lid_switch_enable: this.configControls.lidSwitch.input.checked,
+        display_auto_cycle: this.configControls.displayAutoCycle.input.checked,
         temp_unit_f: this.configControls.tempUnit.input.checked,
         feedback_thermocouple: feedbackThermocouple,
         feedback_probe: feedbackProbe,
