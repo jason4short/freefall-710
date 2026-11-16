@@ -171,7 +171,7 @@ If no network has been configured — including nothing migrated from the factor
 | **Gravity 1150**   | `freefall_1150_XXXXXX`[^1] | `Gravity1150` | [`192.168.4.1`](http://192.168.4.1) | [`freefall1150.local`](http://freefall1150.local) |
 | **Gravity XT**     | `freefall_xt_XXXXXX`[^1]   | `GravityXT`   | [`192.168.4.1`](http://192.168.4.1) | [`freefallxt.local`](http://freefallxt.local)   |
 
-[^1] Last 6 hex characters of SSID is are the lower 3 bytes of WiFi MAC address.
+[^1]: Last 6 hex characters of SSID is are the lower 3 bytes of WiFi MAC address.
 
 ### Station Mode
 When configured in Station mode, the device connects to a configured existing network. The IP address is assigned by the router over DHCP, but the controller still advertises an mDNS hostname: [`freefall800.local`](http://freefall800.local) by default, but this can be changed from the web app.
