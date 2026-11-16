@@ -113,6 +113,19 @@ struct ModelDefaults {
     tc_cal_curve: &'static [ThermistorCalCurvePoint],
 }
 
+#[cfg(model = "gravity_560")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_560",
+    password: "Gravity560",
+    mdns_hostname: "freefall560",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
+        ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 204.0, offset_c: 16.667 },
+        ThermistorCalCurvePoint { temp_c: 316.0, offset_c: 0.0 },
+    ],
+};
+
 #[cfg(model = "gravity_800")]
 const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ssid_prefix: "freefall_800",

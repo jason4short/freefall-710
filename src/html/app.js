@@ -16,6 +16,12 @@
   const CAL_CURVE_MAX_POINTS = 16;
 
   const CAL_CURVE_PRESETS = {
+    "Gravity 560": [
+      { temp_c: 10.0, offset_c: 0.0 },
+      { temp_c: 107.0, offset_c: 16.667 },
+      { temp_c: 204.0, offset_c: 16.667 },
+      { temp_c: 316.0, offset_c: 0.0 }
+    ],
     "Gravity 800": [
       { temp_c: 10.0, offset_c: 0.0 },
       { temp_c: 107.0, offset_c: 16.667 },

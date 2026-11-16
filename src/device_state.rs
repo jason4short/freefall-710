@@ -15,7 +15,7 @@ use crate::{
     thermocouple, ui,
 };
 
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 use crate::lid_switch;
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
@@ -76,7 +76,7 @@ pub struct DeviceState {
     pub timer: Option<(HalDuration, HalInstant)>,
     pub probe_set_temp: [Option<f32>; 4],
     pub probe_names: [Option<FixedStr<128>>; 4],
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     pub lid_state: DoorState,
     #[cfg(model = "gravity_xt")]
     pub hopper_lid_state: DoorState,
@@ -98,7 +98,7 @@ impl DeviceState {
             timer: None,
             probe_set_temp: [None; 4],
             probe_names: [None; 4],
-            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
             lid_state: DoorState::Closed,
             #[cfg(model = "gravity_xt")]
             hopper_lid_state: DoorState::Closed,
@@ -134,7 +134,7 @@ pub async fn device_state_task() {
         let event = select6(
             thermocouple::THERMOCOUPLE_VALUE.wait(),
             adc::PROBE_TEMPS.wait(),
-            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
             lid_switch::LID_STATE_SIGNAL.wait(),
             #[cfg(model = "gravity_xt")]
             adc::DOOR_STATE_SIGNAL.wait(),
@@ -170,7 +170,7 @@ pub async fn device_state_task() {
                     &state.probe_temp,
                 );
             }
-            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
             Either6::Third(lid_state) => {
                 state.lid_state = lid_state;
             }

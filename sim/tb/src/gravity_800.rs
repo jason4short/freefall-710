@@ -1,4 +1,4 @@
-//! The Gravity 800 controller board testbench model, also used in the 1150.
+//! The Gravity 800 controller board testbench model, also used in the 560 and 1150.
 //! The ESP32 module, controller board components, and grill model.
 
 pub mod display;
