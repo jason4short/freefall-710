@@ -4,3 +4,4 @@
 - @freedevbr
 - @skyhi1969
 - @techdregs (on GitHub)
+- @danielfs1

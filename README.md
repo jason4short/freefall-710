@@ -21,11 +21,11 @@ Building **FreeFall 800** required reverse engineering the control board hardwar
 
 >>> [!note] Compatibility
 This firmware was originally developed for the Gravity 800 controller with hardware version `ZH-PCB-331802-C-V09` originally with factory firmware version `3.0.01`. It has since been tested on the following models and controller hardware versions:
-- Gravity 560 with controller board hardware version `ZH-PCB-331802-C-V08` (in progress; thermocouple calibration curve not yet extracted from factory firmware).
+- Gravity 560 with controller board hardware version `ZH-PCB-331802-C-V08`.
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V09`.
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V08`.
 - Gravity 1150 with controller board hardware version `ZH-PCB-331802-C-V09`.
-- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. 
+- Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`.
 
 If you have a different board revision or firmware version it is possible there will be compatibility issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
 >>>

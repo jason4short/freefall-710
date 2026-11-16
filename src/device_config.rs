@@ -113,8 +113,6 @@ struct ModelDefaults {
     tc_cal_curve: &'static [ThermistorCalCurvePoint],
 }
 
-// TODO: Replace with the thermocouple lookup table from the Gravity 560 factory firmware.
-// Until then this is the Gravity 800 curve, which shares the same controller board.
 #[cfg(model = "gravity_560")]
 const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ssid_prefix: "freefall_560",
@@ -124,7 +122,7 @@ const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
         ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
         ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },
         ThermistorCalCurvePoint { temp_c: 204.0, offset_c: 16.667 },
-        ThermistorCalCurvePoint { temp_c: 316.0, offset_c: 22.778 },
+        ThermistorCalCurvePoint { temp_c: 316.0, offset_c: 0.0 },
     ],
 };
 
