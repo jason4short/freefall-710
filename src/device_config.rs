@@ -113,11 +113,13 @@ struct ModelDefaults {
     tc_cal_curve: &'static [ThermistorCalCurvePoint],
 }
 
-#[cfg(model = "gravity_800")]
+// TODO: Replace with the thermocouple lookup table from the Gravity 560 factory firmware.
+// Until then this is the Gravity 800 curve, which shares the same controller board.
+#[cfg(model = "gravity_560")]
 const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
-    ssid_prefix: "freefall_800",
-    password: "Gravity800",
-    mdns_hostname: "freefall800",
+    ssid_prefix: "freefall_560",
+    password: "Gravity560",
+    mdns_hostname: "freefall560",
     tc_cal_curve: &[
         ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
         ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },
@@ -126,13 +128,11 @@ const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ],
 };
 
-// TODO: Replace with the thermocouple lookup table from the Gravity 560 factory firmware.
-// Until then this is the Gravity 800 curve, which shares the same controller board.
-#[cfg(model = "gravity_560")]
+#[cfg(model = "gravity_800")]
 const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
-    ssid_prefix: "freefall_560",
-    password: "Gravity560",
-    mdns_hostname: "freefall560",
+    ssid_prefix: "freefall_800",
+    password: "Gravity800",
+    mdns_hostname: "freefall800",
     tc_cal_curve: &[
         ThermistorCalCurvePoint { temp_c: 10.0, offset_c: 0.0 },
         ThermistorCalCurvePoint { temp_c: 107.0, offset_c: 16.667 },

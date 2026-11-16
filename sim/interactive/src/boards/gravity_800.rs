@@ -1,4 +1,4 @@
-//! The Gravity 800, 560 and 1150 controller: a four-character segment LCD, five
+//! The Gravity 560, 800 and 1150 controller: a four-character segment LCD, five
 //! buttons and a knob, one lid switch, a pit thermocouple and four meat
 //! probes.
 
@@ -37,10 +37,10 @@ pub fn testbench(sim: &mut Sim, partition_table: impl AsRef<Path>) -> Testbench 
 /// The panel's drawing, measured from the real display.
 const LCD_DRAWING: &str = include_str!("gravity_800_lcd.svg");
 
-#[cfg(model = "gravity_800")]
-const TITLE: &str = "Gravity 800";
 #[cfg(model = "gravity_560")]
 const TITLE: &str = "Gravity 560";
+#[cfg(model = "gravity_800")]
+const TITLE: &str = "Gravity 800";
 #[cfg(model = "gravity_1150")]
 const TITLE: &str = "Gravity 1150";
 

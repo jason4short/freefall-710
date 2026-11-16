@@ -250,7 +250,7 @@ component models currently defined are:
 | `sensors`          | Temperature sensor components: an NTC on a divider, a probe input that can be unplugged, a thermocouple against its cold junction. Each board has its own set of them, wired to its own ADC channels. |
 
 A board module wires these components up and gives the values meaning.
-`gravity_800`, the Gravity 800/560/1150 board, sets the flash size, encodes
+`gravity_800`, the Gravity 560/800/1150 board, sets the flash size, encodes
 temperatures and button presses into the ADCs' values, drives the lid
 switch, updates the fire model, and interprets the outputs (fan duty,
 buzzer tone, backlight). Its `display` submodule decodes the HT1621's

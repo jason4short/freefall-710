@@ -254,7 +254,7 @@ Unconverted, unfiltered values from the most recent ADC samples, intended for ca
 
 `adc_channels` are the seven 12-bit channels of the most recent valid front-panel ADC frame, in frame order. Channel assignment depends on the hardware model:
 
-| Channel | Gravity 800 / 560 / 1150 | Gravity XT    |
+| Channel | Gravity 560 / 800 / 1150 | Gravity XT    |
 |---------|--------------------------|---------------|
 | 0       | Buttons                  | Buttons       |
 | 1       | Probe 1                  | Probe 4       |

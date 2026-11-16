@@ -20,7 +20,7 @@ variables:
 .models:
   parallel:
     matrix:
-      - FREEFALL_MODEL: [gravity_800, gravity_560, gravity_1150, gravity_xt]
+      - FREEFALL_MODEL: [gravity_560, gravity_800, gravity_1150, gravity_xt]
 
 default:
   image: espressif/idf-rust:esp32_1.95.0.0

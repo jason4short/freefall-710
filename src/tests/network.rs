@@ -237,10 +237,10 @@ fn auto_cycle_api_preserves_value_for_old_clients() {
 
 /// Name prefix and password of the access point a factory-fresh controller
 /// of this model offers.
-#[cfg(model = "gravity_800")]
-const FRESH_AP: (&str, &str) = ("freefall_800", "Gravity800");
 #[cfg(model = "gravity_560")]
 const FRESH_AP: (&str, &str) = ("freefall_560", "Gravity560");
+#[cfg(model = "gravity_800")]
+const FRESH_AP: (&str, &str) = ("freefall_800", "Gravity800");
 #[cfg(model = "gravity_1150")]
 const FRESH_AP: (&str, &str) = ("freefall_1150", "Gravity1150");
 #[cfg(model = "gravity_xt")]

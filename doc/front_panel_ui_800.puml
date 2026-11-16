@@ -1,5 +1,5 @@
 @startuml
-title FreeFall 800/560/1150 - Front Panel UI
+title FreeFall 560/800/1150 - Front Panel UI
 
 [*] --> OFF
 ON -left> OFF : Ok hold (3s)
