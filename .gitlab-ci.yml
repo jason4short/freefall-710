@@ -93,7 +93,12 @@ sim-test:
       - .cargo-home/git/db/
       - sim/target/
   script:
-    - cargo sim-test -- --test-threads=4
+    - cargo sim-test -- --test-threads=4 -Z unstable-options --format junit --report-time > sim-junit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: sim-junit.xml
+    expire_in: 1 week
 
 # Web UI tests (src/html/tests).
 js-test:
@@ -103,7 +108,16 @@ js-test:
   before_script:
     - node --version
   script:
-    - node --test 'src/html/tests/*.test.cjs'
+    - >
+      node --test
+      --test-reporter=spec --test-reporter-destination=stdout
+      --test-reporter=junit --test-reporter-destination=js-junit.xml
+      'src/html/tests/*.test.cjs'
+  artifacts:
+    when: always
+    reports:
+      junit: js-junit.xml
+    expire_in: 1 week
 
 publish:
   stage: publish
