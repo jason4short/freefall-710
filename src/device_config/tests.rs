@@ -125,8 +125,9 @@ fn wifi_ssid_and_password_lengths() {
     assert!(ok(&"s".repeat(32), "correct horse"));
     assert!(!ok(&"s".repeat(33), "correct horse"), "33 byte SSID");
 
-    // A WPA2 passphrase: 8 to 63 characters.
-    assert!(!ok("HomeNet", ""), "empty password");
+    // A WPA2 passphrase:0 or 8 to 63 characters.
+    assert!(ok("HomeNet", ""), "empty password");
+    assert!(!ok("HomeNet", &"p".repeat(1)), "1 character password");
     assert!(!ok("HomeNet", &"p".repeat(7)), "7 character password");
     assert!(ok("HomeNet", &"p".repeat(8)));
     assert!(ok("HomeNet", &"p".repeat(63)));

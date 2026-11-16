@@ -171,7 +171,8 @@ FREEFALL_MODEL=gravity_xt cargo run -p freefall_interactive
 
 The testbench page shows the display and drives the buttons, knob, sensors and
 switches; it also shows the outputs, the WiFi surroundings (networks can be put
-in and out of range, and added), and the firmware's log. The device's web app
+in and out of range, added, and given the signal strength the device's scans
+report), and the firmware's log. The device's web app
 is on its own port, reached through a WiFi client on the device's access point,
 or the router of the network it joined.
 
@@ -291,6 +292,7 @@ testbench. `freefall_tb::wifi` puts something on the other end:
 * `WifiNetwork::new(&mut sim, ssid, password, router_address)` puts a network
   in range of the firmware's station interface, with a router that serves
   DHCP. `set_in_range` takes it out of range and brings it back;
+  `set_signal_strength` sets the RSSI the firmware's scans report for it;
   `device_joined` and `device_address` report on the firmware. There can be
   several; the router of the one the firmware is joined to answers it.
 * `WifiClient::new(&mut sim, ssid, password)` is a client to connect to the

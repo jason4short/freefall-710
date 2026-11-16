@@ -39,6 +39,12 @@ impl<const N: usize> FixedStr<N> {
     }
 }
 
+impl<const N: usize> serde::Serialize for FixedStr<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Debug)]
 pub struct StrTooLongError;
 
@@ -319,9 +325,9 @@ impl WifiConfig {
         }
         // A WPA2 passphrase.
         let password_checked = match FixedStr::<63>::try_from(password) {
-            Ok(p) if p.len() >= 8 => p,
+            Ok(p) if matches!(p.len(), 0 | 8..=63) => p,
             _ => {
-                return Err("Invalid password length, must be between 8 and 63 characters");
+                return Err("Invalid password length, must be 0 or between 8 and 63 characters");
             }
         };
 

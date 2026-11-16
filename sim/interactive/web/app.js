@@ -52,8 +52,12 @@ function setUpControls() {
     e.preventDefault();
     const ssid = document.getElementById("wifi-ssid");
     const password = document.getElementById("wifi-password");
-    post({ target: "wifi", input: { add: { ssid: ssid.value, password: password.value } } });
+    const signal = document.getElementById("wifi-signal");
+    post({ target: "wifi", input: { add: {
+      ssid: ssid.value, password: password.value, signal_strength: Number(signal.value),
+    } } });
     ssid.value = password.value = "";
+    signal.value = signal.defaultValue;
   });
 }
 
@@ -81,14 +85,23 @@ function showWifi(wifi) {
   const signature = JSON.stringify(wifi.networks);
   if (table.dataset.signature === signature) return;
   table.dataset.signature = signature;
-  table.innerHTML = "<tr><th>Network</th><th>Password</th><th>Router</th><th>In range</th><th></th></tr>";
+  table.innerHTML = "<tr><th>Network</th><th>Password</th><th>Router</th><th>In range</th><th>Signal (dBm)</th><th></th></tr>";
   wifi.networks.forEach((network, index) => {
     const row = html(`<table><tr>
-      <td>${escape(network.ssid)}</td><td>${escape(network.password)}</td><td>${network.router}</td>
+      <td>${escape(network.ssid)}</td><td>${network.password ? escape(network.password) : '<span class="muted">open</span>'}</td><td>${network.router}</td>
       <td><input type="checkbox" ${network.in_range ? "checked" : ""}></td>
+      <td><input type="number" class="rssi" min="-127" max="0" step="1" value="${network.signal_strength}"></td>
       <td>${network.joined ? '<span class="ok">device joined</span>' : ""}</td></tr></table>`).querySelector("tr");
-    row.querySelector("input").addEventListener("change", (e) =>
+    row.querySelector("input[type=checkbox]").addEventListener("change", (e) =>
       post({ target: "wifi", input: { network: index, in_range: e.target.checked } }));
+    const rssi = row.querySelector("input.rssi");
+    rssi.addEventListener("change", () => {
+      if (!rssi.checkValidity() || rssi.value === "") {
+        rssi.value = network.signal_strength;
+        return;
+      }
+      post({ target: "wifi", input: { network: index, signal_strength: Number(rssi.value) } });
+    });
     table.appendChild(row);
   });
 }

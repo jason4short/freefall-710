@@ -28,6 +28,12 @@ pub struct NetworkState {
     pub ssid: String,
     pub password: String,
     pub in_range: bool,
+    #[serde(default = "default_signal_strength")]
+    pub signal_strength: i8,
+}
+
+fn default_signal_strength() -> i8 {
+    esp_radio::sim::DEFAULT_SIGNAL_STRENGTH
 }
 
 impl State {

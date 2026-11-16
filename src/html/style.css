@@ -182,18 +182,68 @@ section#sectionConfig {
 #configFirmwareFileInput {
   width: 100% !important;
 }
+#configWifiSSIDInput,
 #configWifiPasswordInput {
-  border-radius: 6px 0 0 6px;
+  border-radius: 6px;
   padding-right: 2rem;
 }
+#configWifiScanButton,
 #configPasswordVisibilityButton {
   border-radius: 0 6px 6px 0;
   position: absolute;
   width: 1.5rem;
-  right: 0
+  right: 0;
+  top: 0;
+  bottom: 0;
 }
+.card-value-row:has(#configWifiScanButton),
 .card-value-row:has(#configPasswordVisibilityButton) {
   position: relative;
+}
+
+/* Network list for the SSID field. Does not use a native <select> because we cannot
+   show inline information or apply filters. */
+.ssid-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-height: 12rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin-top: 2px;
+  background: #0d1117;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.ssid-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: .4rem .5rem;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.ssid-list button > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ssid-list button > :last-child {
+  flex: none;
+}
+.ssid-list button:hover,
+.ssid-list button:focus {
+  background: rgba(88, 166, 255, 0.2);
+}
+.ssid-list[hidden],
+.ssid-list button[hidden] {
+  display: none;
 }
 
 .chart-card {

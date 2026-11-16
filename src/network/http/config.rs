@@ -21,6 +21,8 @@ pub static DEVICE_CONFIG_UPDATE: Channel<CriticalSectionRawMutex, DeviceConfig, 
 pub struct ApiWifiConfig {
     station_mode: bool,
     ssid: String,
+    #[serde(skip_deserializing)]
+    password_set: bool,
     #[serde(skip_serializing)]
     password: OptionalField<String>,
 }
@@ -129,6 +131,7 @@ impl From<DeviceConfig> for ApiDeviceConfig {
             wifi_config: ApiWifiConfig {
                 station_mode: config.wifi_config.mode == device_config::WifiMode::Station,
                 ssid: String::from(config.wifi_config.ssid.as_str()),
+                password_set: !config.wifi_config.password.as_str().is_empty(),
                 password: OptionalField::Missing,
             },
             mdns_hostname: config.mdns_hostname.into(),
