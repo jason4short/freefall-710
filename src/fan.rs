@@ -90,7 +90,11 @@ pub async fn fan_control_task(fan_controller: &'static mut FanController<'static
                 .anon_receiver()
                 .try_get()
                 .map_or((false, true, false, None, None), |s| {
-                    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+                    #[cfg(any(
+                        model = "gravity_560",
+                        model = "gravity_800",
+                        model = "gravity_1150"
+                    ))]
                     let doors_closed = s.lid_state == DoorState::Closed;
                     #[cfg(model = "gravity_xt")]
                     let doors_closed = (s.hopper_lid_state == DoorState::Closed)
@@ -198,7 +202,7 @@ mod tests {
     /// The firmware's fan controller, on this board's fan pin.
     fn fan_controller() -> &'static mut FanController<'static> {
         let peripherals = esp_hal::init(esp_hal::Config::default());
-        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
         let pin = peripherals.GPIO17.into();
         #[cfg(model = "gravity_xt")]
         let pin = peripherals.GPIO13.into();
@@ -219,7 +223,7 @@ mod tests {
     /// `state` with the lid (or, on the XT, the hopper lid) open.
     fn lid_open(state: DeviceState) -> DeviceState {
         DeviceState {
-            #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+            #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
             lid_state: DoorState::Open,
             #[cfg(model = "gravity_xt")]
             hopper_lid_state: DoorState::Open,

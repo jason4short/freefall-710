@@ -9,9 +9,9 @@
 //! * `panel()`, its front panel: display, controls, sensors, switches and
 //!   outputs, as widgets.
 
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 mod gravity_800;
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 pub use gravity_800::{panel, testbench};
 #[cfg(model = "gravity_xt")]
 mod gravity_xt;

@@ -53,7 +53,7 @@ fn status_reports_the_sensors_and_state() {
 #[freefall_test::test]
 fn raw_reports_unfiltered_adc_values() {
     // ADC frame channel carrying each probe.
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     const PROBE_CHANNEL: [usize; 4] = [1, 2, 3, 4];
     #[cfg(model = "gravity_xt")]
     const PROBE_CHANNEL: [usize; 4] = [6, 4, 2, 1];

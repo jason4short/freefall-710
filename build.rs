@@ -9,7 +9,9 @@ fn main() {
 
     // Hardware model this image is built for, selected with the FREEFALL_MODEL environment variable.
     // Exposed to the crate as `cfg(model = "...")`, and `env!("MODEL")`, and env!("HW_MODEL_NAME").
-    const MODELS: [(&str, &str); 3] = [
+    const DEFAULT_MODEL: &str = "gravity_800";
+    const MODELS: [(&str, &str); 4] = [
+        ("gravity_560", "FreeFall 560"),
         ("gravity_800", "FreeFall 800"),
         ("gravity_1150", "FreeFall 1150"),
         ("gravity_xt", "FreeFall XT"),
@@ -18,7 +20,7 @@ fn main() {
     let model = env::var("FREEFALL_MODEL")
         .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| MODELS[0].0.into());
+        .unwrap_or_else(|| DEFAULT_MODEL.into());
     let Some((_, hw_model_name)) = MODELS.iter().find(|(id, _)| *id == model) else {
         panic!(
             "Unknown FREEFALL_MODEL '{model}', expected one of: {:?}",

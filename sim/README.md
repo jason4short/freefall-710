@@ -217,7 +217,7 @@ testbench. Each widget kind is generic, a Rust type in
 | `outputs`      | On/off levels, fractions (fan) and tones (buzzer). |
 
 Each physical controller has a module in `boards/`, providing `testbench()`
-and `panel()`: `gravity_800` (also the 1150) and `gravity_xt`. Each wires its
+and `panel()`: `gravity_800` (also the 560 and 1150) and `gravity_xt`. Each wires its
 own sensors, switches and outputs, since they differ between controllers. A
 new controller can reuse widget kinds if they apply, or add ones if needed. The partition table is the one
 for the model built, `partition_tables/$FREEFALL_MODEL.csv`.
@@ -250,7 +250,7 @@ component models currently defined are:
 | `sensors`          | Temperature sensor components: an NTC on a divider, a probe input that can be unplugged, a thermocouple against its cold junction. Each board has its own set of them, wired to its own ADC channels. |
 
 A board module wires these components up and gives the values meaning.
-`gravity_800`, the Gravity 800/1150 board, sets the flash size, encodes
+`gravity_800`, the Gravity 560/800/1150 board, sets the flash size, encodes
 temperatures and button presses into the ADCs' values, drives the lid
 switch, updates the fire model, and interprets the outputs (fan duty,
 buzzer tone, backlight). Its `display` submodule decodes the HT1621's
