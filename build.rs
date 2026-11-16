@@ -9,8 +9,9 @@ fn main() {
 
     // Hardware model this image is built for, selected with the FREEFALL_MODEL environment variable.
     // Exposed to the crate as `cfg(model = "...")`, and `env!("MODEL")`, and env!("HW_MODEL_NAME").
-    const MODELS: [(&str, &str); 3] = [
+    const MODELS: [(&str, &str); 4] = [
         ("gravity_800", "FreeFall 800"),
+        ("gravity_560", "FreeFall 560"),
         ("gravity_1150", "FreeFall 1150"),
         ("gravity_xt", "FreeFall XT"),
     ];

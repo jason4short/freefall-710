@@ -24,6 +24,7 @@ This firmware was originally developed for the Gravity 800 controller with hardw
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V09`.
 - Gravity 800 with controller board hardware version `ZH-PCB-331802-C-V08`.
 - Gravity 1150 with controller board hardware version `ZH-PCB-331802-C-V09`.
+- Gravity 560 with controller board hardware version `ZH-PCB-331802-C-V08` (in progress; thermocouple calibration curve not yet extracted from factory firmware).
 - Gravity XT with controller with hardware version `ZH-PCB-332303-C-V04`. 
 
 If you have a different board revision or firmware version it is possible there will be compatibility issues. If you run into problems or have success with different hardware or firmware revisions [open an issue](https://gitlab.com/prbs23/freefall_800/-/work_items) with details so this list can be updated.
@@ -89,6 +90,7 @@ Pre-built firmware images are available on the [release page](https://gitlab.com
    ```
    This builds an image for the Gravity 800 by defailt. To build for another model, set the `FREEFALL_MODEL` environment variable to one of the following supported hardware models:
    - `gravity_800` - Masterbuilt Gravity 800 (default)
+   - `gravity_560` - Masterbuilt Gravity 560
    - `gravity_1150` - Masterbuilt Gravity 1150
    - `gravity_xt` - Masterbuilt Gravity XT
 
@@ -127,7 +129,7 @@ Connect `RXD`, `TXD` and `GND` to your USB-Serial adapter. You can connect `BOOT
 
 The commands below use `/dev/ttyUSB0`, the typical Linux device name. On macOS look for `/dev/cu.usbserial-*`; on Windows use the `COMx` port shown in Device Manager.
 
-### Gravity 800/1150 Controller
+### Gravity 800/560/1150 Controller
 <p><img src="doc/programming_setup_800.png" alt="Programming Header for Gravity 800 controller" width="800" ></p>
 
 ### Gravity XT Controller
@@ -168,6 +170,7 @@ If no network has been configured — including nothing migrated from the factor
 | **Model Defaults** | **SSID**                   | **Password**  | **IP Address**                      | **Hostname**                                      |
 |--------------------|----------------------------|---------------|-------------------------------------|---------------------------------------------------|
 | **Gravity 800**    | `freefall_800_XXXXXX`[^1]  | `Gravity800`  | [`192.168.4.1`](http://192.168.4.1) | [`freefall800.local`](http://freefall800.local)   |
+| **Gravity 560**    | `freefall_560_XXXXXX`[^1]  | `Gravity560`  | [`192.168.4.1`](http://192.168.4.1) | [`freefall560.local`](http://freefall560.local)   |
 | **Gravity 1150**   | `freefall_1150_XXXXXX`[^1] | `Gravity1150` | [`192.168.4.1`](http://192.168.4.1) | [`freefall1150.local`](http://freefall1150.local) |
 | **Gravity XT**     | `freefall_xt_XXXXXX`[^1]   | `GravityXT`   | [`192.168.4.1`](http://192.168.4.1) | [`freefallxt.local`](http://freefallxt.local)   |
 

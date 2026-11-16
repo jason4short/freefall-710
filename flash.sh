@@ -3,6 +3,7 @@ set -euo pipefail
 
 case "${FREEFALL_MODEL:-gravity_800}" in
   gravity_800)  table="partition_tables/gravity_800.csv";  size="4mb"  ;;
+  gravity_560)  table="partition_tables/gravity_560.csv";  size="4mb"  ;;
   gravity_1150) table="partition_tables/gravity_1150.csv"; size="4mb"  ;;
   gravity_xt)   table="partition_tables/gravity_xt.csv";   size="16mb" ;;
   *) echo "unknown FREEFALL_MODEL: $FREEFALL_MODEL" >&2; exit 1 ;;

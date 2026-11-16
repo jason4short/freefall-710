@@ -1,7 +1,7 @@
 //! Picks the controller front panel to build, from `FREEFALL_MODEL`, as the
 //! firmware's own build script does (`../../build.rs`).
 
-const MODELS: [&str; 3] = ["gravity_800", "gravity_1150", "gravity_xt"];
+const MODELS: [&str; 4] = ["gravity_800", "gravity_560", "gravity_1150", "gravity_xt"];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FREEFALL_MODEL");

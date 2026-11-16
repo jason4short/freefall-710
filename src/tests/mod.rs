@@ -18,7 +18,7 @@ use crate::nvs::NAMESPACE;
 use crate::shared_flash::FlashNvs;
 
 /// The testbench for the controller this firmware is built for.
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 pub(crate) use freefall_tb::gravity_800 as tb;
 #[cfg(model = "gravity_xt")]
 pub(crate) use freefall_tb::gravity_xt as tb;
@@ -37,7 +37,7 @@ mod api_validation;
 mod boot;
 mod control;
 mod device_config;
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 mod gravity_800;
 #[cfg(model = "gravity_xt")]
 mod gravity_xt;

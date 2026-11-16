@@ -254,15 +254,15 @@ Unconverted, unfiltered values from the most recent ADC samples, intended for ca
 
 `adc_channels` are the seven 12-bit channels of the most recent valid front-panel ADC frame, in frame order. Channel assignment depends on the hardware model:
 
-| Channel | Gravity 800 / 1150 | Gravity XT         |
-|---------|--------------------|--------------------|
-| 0       | Buttons            | Buttons            |
-| 1       | Probe 1            | Probe 4            |
-| 2       | Probe 2            | Probe 3            |
-| 3       | Probe 3            | Door switches      |
-| 4       | Probe 4            | Probe 2            |
-| 5       | Board NTC          | Board NTC          |
-| 6       | Unused             | Probe 1            |
+| Channel | Gravity 800 / 560 / 1150 | Gravity XT    |
+|---------|--------------------------|---------------|
+| 0       | Buttons                  | Buttons       |
+| 1       | Probe 1                  | Probe 4       |
+| 2       | Probe 2                  | Probe 3       |
+| 3       | Probe 3                  | Door switches |
+| 4       | Probe 4                  | Probe 2       |
+| 5       | Board NTC                | Board NTC     |
+| 6       | Unused                   | Probe 1       |
 
 Probe channels read `4080` (`0xff0`) or higher when the probe is unplugged.
 

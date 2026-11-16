@@ -17,7 +17,7 @@ use crate::DoorState;
 use crate::device_config::{self, DeviceConfig};
 use crate::thermistor;
 
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Button {
     Timer,
@@ -60,7 +60,7 @@ pub static PROBE_TEMPS: Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Sign
 pub static RAW_CHANNELS: Mutex<CriticalSectionRawMutex, RefCell<Option<[u16; 7]>>> =
     Mutex::new(RefCell::new(None));
 
-#[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ButtonState {
     None,
@@ -83,7 +83,7 @@ enum ButtonState {
 }
 
 impl From<ButtonState> for Option<Button> {
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     fn from(state: ButtonState) -> Self {
         match state {
             ButtonState::None => Option::None,
@@ -141,7 +141,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
 
     // Figure out which button is pressed, by mapping the values into buckets by switch.
     // See [button_multipexing_calc.ods] for derivation of the thresholds.
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     let button_state = match channel_values[0] {
         3971.. => ButtonState::None,
         3452..3931 => ButtonState::Timer,
@@ -172,7 +172,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         _ => (DoorState::Closed, DoorState::Closed),
     };
 
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     let probe_samples: [u16; 4] = channel_values[1..5].try_into().unwrap();
     #[cfg(model = "gravity_xt")]
     let probe_samples: [u16; 4] = [
@@ -185,7 +185,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
     Some(ADCData {
         channel_values,
         button_state,
-        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
         board_temp: channel_values[5],
         #[cfg(model = "gravity_xt")]
         board_temp: channel_values[5],
@@ -404,7 +404,7 @@ mod tests {
     #[freefall_test::test]
     fn frames_are_decoded_and_corrupt_ones_rejected() {
         // Probe 0 at 1000, probe 2 at 2000, the others unplugged, the board at 2048.
-        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
         let good = frame([4095, 1000, 0xff0, 2000, 4095, 2048, 0]);
         #[cfg(model = "gravity_xt")]
         let good = frame([4095, 4095, 2000, 0, 0xff0, 2048, 1000]);
@@ -419,7 +419,7 @@ mod tests {
     }
 
     /// The button the test presses, as the testbench and the firmware name it.
-    #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     const BUTTON: (tb::Button, Button) = (tb::Button::Enter, Button::Enter);
     #[cfg(model = "gravity_xt")]
     const BUTTON: (tb::Button, Button) = (tb::Button::Power, Button::Power);
@@ -431,7 +431,7 @@ mod tests {
         let mut sim = Sim::new(Config::default());
         let mut board = tb::TestBench::new(&mut sim, PARTITION_CSV_PATH);
         let peripherals = esp_hal::init(esp_hal::Config::default());
-        #[cfg(any(model = "gravity_800", model = "gravity_1150"))]
+        #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
         let rx_pin = peripherals.GPIO32.into();
         #[cfg(model = "gravity_xt")]
         let rx_pin = peripherals.GPIO35.into();
