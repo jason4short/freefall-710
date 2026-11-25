@@ -6,6 +6,7 @@ pub mod adc;
 pub mod buzzer;
 pub mod encoder;
 pub mod fan;
+pub mod heater;
 #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 pub mod lid_switch;
 pub mod thermistor;

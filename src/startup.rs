@@ -21,6 +21,13 @@ use crate::{
     thermocouple, ui,
 };
 
+// The 710 port is being brought up: its pin map comes from the stock firmware
+// dump and continuity checks, not from the Gravity boards. See doc/electric_710.md.
+#[cfg(model = "electric_710")]
+compile_error!(
+    "electric_710: pin map not verified yet. Dump the stock firmware and fill in doc/electric_710.md first."
+);
+
 // Holds a reference to the fan controller so the panic handler can steal it.
 static FAN_CTRL: AtomicPtr<fan::FanController<'static>> = AtomicPtr::new(ptr::null_mut());
 

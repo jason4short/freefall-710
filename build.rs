@@ -10,11 +10,12 @@ fn main() {
     // Hardware model this image is built for, selected with the FREEFALL_MODEL environment variable.
     // Exposed to the crate as `cfg(model = "...")`, and `env!("MODEL")`, and env!("HW_MODEL_NAME").
     const DEFAULT_MODEL: &str = "gravity_800";
-    const MODELS: [(&str, &str); 4] = [
+    const MODELS: [(&str, &str); 5] = [
         ("gravity_560", "FreeFall 560"),
         ("gravity_800", "FreeFall 800"),
         ("gravity_1150", "FreeFall 1150"),
         ("gravity_xt", "FreeFall XT"),
+        ("electric_710", "FreeFall 710"),
     ];
     println!("cargo:rerun-if-env-changed=FREEFALL_MODEL");
     let model = env::var("FREEFALL_MODEL")
@@ -259,8 +260,12 @@ fn linker_be_nice() {
         std::process::exit(0);
     }
 
-    println!(
-        "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
-        std::env::current_exe().unwrap().display()
-    );
+    // GNU ld option: only for the device link. The host linker on macOS (sim
+    // tests) rejects it.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
+        println!(
+            "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
+            std::env::current_exe().unwrap().display()
+        );
+    }
 }
