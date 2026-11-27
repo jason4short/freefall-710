@@ -31,6 +31,9 @@ pub struct EncoderEvent {
     pub interval: Duration,
 }
 
+/// Net knob detents since boot (+ = Up). Read by the 710 bench log.
+pub static ENCODER_DETENTS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
 pub static ENCODER_CHANNEL: Channel<CriticalSectionRawMutex, EncoderEvent, 2> = Channel::new();
 
 pub struct Encoder<'a> {
@@ -121,6 +124,10 @@ fn interrupt_handler() {
                     };
                     periph.last_increment_time = now;
 
+                    ENCODER_DETENTS.fetch_add(
+                        if cnt_value == 2 { 1 } else { -1 },
+                        core::sync::atomic::Ordering::Relaxed,
+                    );
                     _ = periph.sender.try_send(EncoderEvent {
                         event_type: if cnt_value == 2 {
                             EncoderEventType::Up

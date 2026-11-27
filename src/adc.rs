@@ -165,15 +165,15 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         _ => ButtonState::None,
     };
 
-    // 710: the stock ladder has five keys and two combos. The key-to-name mapping
-    // is provisional until each physical key is pressed on a running board.
+    // 710: five keys on a direction pad, confirmed on the bench (doc/electric_710.md):
+    // Left = Temp, Right = Timer, Up = Probe, Down = Connect, Center = Power (Enter).
     #[cfg(model = "electric_710")]
     let button_state = match crate::electric_710::decode_keys(channel_values[0]) {
-        crate::electric_710::PanelKeys::Key01 => ButtonState::Timer,
-        crate::electric_710::PanelKeys::Key02 => ButtonState::Probe,
-        crate::electric_710::PanelKeys::Key04 => ButtonState::Temp,
-        crate::electric_710::PanelKeys::Key08 => ButtonState::Enter,
-        crate::electric_710::PanelKeys::Key10 => ButtonState::Connect,
+        crate::electric_710::PanelKeys::Key01 => ButtonState::Temp,
+        crate::electric_710::PanelKeys::Key02 => ButtonState::Timer,
+        crate::electric_710::PanelKeys::Key04 => ButtonState::Probe,
+        crate::electric_710::PanelKeys::Key08 => ButtonState::Connect,
+        crate::electric_710::PanelKeys::Key10 => ButtonState::Enter,
         _ => ButtonState::None,
     };
 
@@ -565,6 +565,54 @@ mod tests {
                 Some((state(hopper_lid_open), state(ash_door_open))),
                 "hopper lid open {hopper_lid_open}, ash door open {ash_door_open}"
             );
+        }
+    }
+}
+
+/// 710 bring-up: logs the panel's raw channels with decoded keys and temperatures
+/// every 2 s, and at once when a key changes, plus net knob detents. Lets keys,
+/// probes, chamber and knob be checked over the serial log with no WiFi.
+#[cfg(model = "electric_710")]
+#[embassy_executor::task]
+pub async fn bench_log_task() {
+    use crate::electric_710::{chamber_channel, decode_keys, probe_channels, raw_to_c};
+    let mut last_keys = None;
+    let mut last_print = Instant::now();
+    let mut last_detents = 0;
+    let fmt = |v: u16| -> heapless::String<12> {
+        let mut s = heapless::String::new();
+        let _ = match raw_to_c(v) {
+            Some(c) => core::fmt::write(&mut s, format_args!("{:.0}F", c * 1.8 + 32.0)),
+            None => core::fmt::write(&mut s, format_args!("--")),
+        };
+        s
+    };
+    loop {
+        embassy_time::Timer::after_millis(100).await;
+        let detents = crate::encoder::ENCODER_DETENTS.load(core::sync::atomic::Ordering::Relaxed);
+        if detents != last_detents {
+            info!("[bench] knob {:+} (net {})", detents - last_detents, detents);
+            last_detents = detents;
+        }
+        let raw = RAW_CHANNELS.lock(|r| *r.borrow());
+        let Some(ch) = raw else {
+            if Instant::now() - last_print > Duration::from_secs(5) {
+                info!("[bench] no panel frames on GPIO33 yet");
+                last_print = Instant::now();
+            }
+            continue;
+        };
+        let keys = decode_keys(ch[0]);
+        let changed = last_keys != Some(keys);
+        if changed || Instant::now() - last_print > Duration::from_secs(2) {
+            let p = probe_channels(&ch);
+            info!(
+                "[bench] keys {:?} (ch0 {}) chamber {} ({}) probes 1:{} 2:{} 3:{} 4:{} raw {:?}",
+                keys, ch[0], fmt(chamber_channel(&ch)), chamber_channel(&ch),
+                fmt(p[0]), fmt(p[1]), fmt(p[2]), fmt(p[3]), ch
+            );
+            last_keys = Some(keys);
+            last_print = Instant::now();
         }
     }
 }

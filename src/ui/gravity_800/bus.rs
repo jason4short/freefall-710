@@ -13,6 +13,13 @@ pub const SEGMENT_BYTES: usize = 10;
 #[cfg(model = "electric_710")]
 pub const SEGMENT_BYTES: usize = crate::electric_710::LCD_BYTES;
 
+/// WR clock for the LCD driver. The 710's HT1621-class driver runs at 3.3 V, where the
+/// datasheet limit is about 150 kHz; at 1 MHz it ignores every command (blank glass).
+#[cfg(not(model = "electric_710"))]
+const LCD_CLOCK: Rate = Rate::from_mhz(1);
+#[cfg(model = "electric_710")]
+const LCD_CLOCK: Rate = Rate::from_khz(100);
+
 pub struct Bus<'a> {
     spi: Spi<'a, Async>,
 }
@@ -27,7 +34,7 @@ impl<'a> Bus<'a> {
         let spi = Spi::new(
             spi_periph,
             SpiConfig::default()
-                .with_frequency(Rate::from_mhz(1))
+                .with_frequency(LCD_CLOCK)
                 .with_mode(SpiMode::_3) // Drive on fallint edge, sample on rising edge, clock idle high
                 .with_write_bit_order(SpiBitOrder::MsbFirst),
         )

@@ -5,6 +5,8 @@ extern crate alloc;
 pub mod adc;
 pub mod buzzer;
 pub mod electric_710;
+#[cfg(model = "electric_710")]
+pub mod diag_710;
 pub mod encoder;
 pub mod fan;
 pub mod heater;

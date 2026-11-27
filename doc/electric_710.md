@@ -47,8 +47,9 @@ Ghidra on the running app (ota_0, build `b6c29bb`, ESP-IDF v4.2; scripts in `re/
 | LCD GS1621 **WR** | **16** | `FUN_400df6bc`: WR low, set DATA, WR high (MSB first) | proven |
 | LCD GS1621 **DATA** | **17** | same | proven |
 | LCD init | | cmds `52 30 00 0A 02 06` (bias 1/3 4-COM, RC osc, sys on, WDT off, LCD on) | proven |
+| LCD clock | ≤150 kHz | 1 MHz (the Gravity setting) leaves the glass blank at 3.3 V; 100 kHz works. Bench 2026-11-27 | confirmed |
 | Heater relay drive | **14**, active high | Code: set from status bit `0x400` every tick (`FUN_400e1cac`). Board: 100 kΩ from IO14 to GND (transistor base pull-down), no direct path to the cables. Drive GPIO14 low first thing at startup (JTAG MTMS, can glitch at reset) | strong (code + meter, 2026-11-27); confirm: Saleae on IO14 goes high with the relay click |
-| LCD backlight | **13**, active high | In the LCD `gpio_config` group, set high at boot, low when idle; no path to any cable | likely |
+| LCD backlight | **13**, active low | In the LCD `gpio_config` group. Stock sets it high (off) at boot. Bench 2026-11-27: driving it low lights the backlight | confirmed |
 | Spare output | **12** | configured output, never driven | proven |
 | Door switch | **25** | input, no pull | likely |
 | Encoder A / B | **18 / 19** | input, pull-up, falling-edge IRQ, ISR handlers attached (`FUN_400deea0`) | proven |
@@ -150,8 +151,20 @@ Done (from the stock firmware, see the tables above):
   without it the task logs what it would do and the pin stays low.
 
 Provisional, to confirm on the bench:
-* Key names: stock codes 0x01/0x02/0x04/0x08/0x10 are mapped to the Gravity names
-  Timer/Probe/Temp/Enter/Connect. Press each key and read the log.
+* Keys, confirmed on the bench 2026-11-27 with diagnostic mode (raw ch0 at rest 4094):
+
+  | Code | Key | ch0 raw |
+  |---|---|---|
+  | 0x01 | Left (Temp) | 1300–2000 band |
+  | 0x02 | Right (Timer) | 3500–3911 band |
+  | 0x04 | Up (Probe) | ~3056 |
+  | 0x08 | Down (Connect) | 158–500 band |
+  | 0x10 | Center (Power) | 820–1200 band |
+
+  `adc.rs` maps them to the Gravity buttons: Temp, Timer, Probe, Connect, Enter (= Power).
+* Knob (encoder 18/19): clockwise = Up (+1 per detent), clean single counts. Bench 2026-11-27.
+* Diagnostic mode (`src/diag_710.rs`): press one key 3x within 2 s. Knob pages
+  KEY / CHMB / PRB1-4 / DOOR / KNOB / VER. 3x again or 2 min idle to leave.
 * Door switch polarity (Gravity's `LidSwitch` polarity is assumed).
 * Encoder direction; whether GPIO5 is the knob push.
 * Buzzer: stock drives 26 and 27; only 26 is used.

@@ -16,12 +16,9 @@ use super::state::{UI_STATE, UIState};
 #[cfg_attr(model = "electric_710", allow(dead_code, reason = "710 uses electric_710::FONT"))]
 mod lcd_segments;
 
-/// Backlight drive level for "on": the Gravity panels sink it (active low), the
-/// 710 drives it high (stock sets GPIO13 high at boot).
-#[cfg(not(model = "electric_710"))]
+/// Backlight drive level for "on". Active low on every panel, the 710 included
+/// (confirmed on the bench: the stock firmware's GPIO13-high at boot is "off").
 const BACKLIGHT_ON: gpio::Level = gpio::Level::Low;
-#[cfg(model = "electric_710")]
-const BACKLIGHT_ON: gpio::Level = gpio::Level::High;
 const BACKLIGHT_OFF: gpio::Level = match BACKLIGHT_ON {
     gpio::Level::Low => gpio::Level::High,
     gpio::Level::High => gpio::Level::Low,
@@ -114,6 +111,20 @@ impl<'a> Display<'a> {
         self.bus.write_command([0x80, 0xa0]); // WDT DIS
         self.bus.write_command([0x80, 0x20]); // SYS EN
         self.bus.write_command([0x80, 0x60]); // LCD ON
+    }
+
+    /// Plays the startup animation (electric_710::boot_frame) with the backlight on.
+    #[cfg(model = "electric_710")]
+    async fn boot_animation(&mut self) {
+        self.backlight_pin.set_level(BACKLIGHT_ON);
+        info!("[lcd] boot animation start");
+        let mut n = 0;
+        while let Some((frame, hold_ms)) = crate::electric_710::boot_frame(n) {
+            self.bus.write_segments(&frame).await;
+            embassy_time::Timer::after_millis(hold_ms).await;
+            n += 1;
+        }
+        info!("[lcd] boot animation done ({n} frames)");
     }
 
     /// 710 glass: four 16-segment characters from the stock font. Icons are known by
@@ -525,6 +536,8 @@ impl<'a> Display<'a> {
 #[embassy_executor::task]
 pub async fn display_task(mut display: Display<'static>) {
     display.init();
+    #[cfg(model = "electric_710")]
+    display.boot_animation().await;
     let mut last_blink_time = Instant::now();
     let mut blink_cnt = 0u8;
     let mut ui_state = UIState::idle();
@@ -545,6 +558,13 @@ pub async fn display_task(mut display: Display<'static>) {
             }
         };
         render::render(&ui_state, &mut display);
+        // 710 diagnostic mode takes over the glass while it is on.
+        #[cfg(model = "electric_710")]
+        if let Some(text) = crate::diag_710::DIAG_TEXT.lock(|t| *t.borrow()) {
+            display.clear();
+            display.set_backlight(true);
+            display.set_characters(text, [false; 4]);
+        }
         display.update(blink_cnt >= 2, (blink_cnt & 1) == 1).await;
     }
 }

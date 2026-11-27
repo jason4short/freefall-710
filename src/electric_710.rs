@@ -162,9 +162,131 @@ pub fn ht1621_frame(buf: &[u8; LCD_BYTES]) -> [u8; LCD_BYTES + 2] {
     out
 }
 
+/// The 16 segments of one character cell, worked out from [`FONT`]: the high byte
+/// drives the right half of the cell and the low byte the left half.
+/// (`I` = upper centre bar, `L` = lower centre bar; `H`/`J` upper diagonals,
+/// `K`/`M` lower diagonals.)
+pub mod seg {
+    pub const A1: u16 = 0x0080; // top, left half
+    pub const A2: u16 = 0x8000; // top, right half
+    pub const B: u16 = 0x0800; // upper right
+    pub const C: u16 = 0x0400; // lower right
+    pub const D1: u16 = 0x0001; // bottom, left half
+    pub const D2: u16 = 0x0100; // bottom, right half
+    pub const E: u16 = 0x0010; // lower left
+    pub const F: u16 = 0x0020; // upper left
+    pub const G1: u16 = 0x0004; // middle, left half
+    pub const G2: u16 = 0x2000; // middle, right half
+    pub const H: u16 = 0x0040;
+    pub const I: u16 = 0x0008;
+    pub const J: u16 = 0x4000;
+    pub const K: u16 = 0x0002;
+    pub const L: u16 = 0x1000;
+    pub const M: u16 = 0x0200;
+}
+
+/// The outline of the whole four-cell display, clockwise from the top left.
+const PERIMETER: [(usize, u16); 20] = {
+    use seg::*;
+    [
+        (0, A1), (0, A2), (1, A1), (1, A2), (2, A1), (2, A2), (3, A1), (3, A2),
+        (3, B), (3, C),
+        (3, D2), (3, D1), (2, D2), (2, D1), (1, D2), (1, D1), (0, D2), (0, D1),
+        (0, E), (0, F),
+    ]
+};
+
+/// Rows of segments from the bottom of a cell to the top, for the rising-heat fill.
+const RISE: [u16; 5] = {
+    use seg::*;
+    [D1 | D2, E | C | K | L | M, G1 | G2, F | B | H | I | J, A1 | A2]
+};
+
+const COMET_LAPS: usize = 2;
+const COMET_TAIL: usize = 4;
+
+/// Startup animation. A glowing ember laps the outline twice, heat rises row by row
+/// until every segment and icon is lit (a full lamp test, handy at bring-up), drains
+/// away top first, and then "710" reads out. Returns frame `n` and how long to hold
+/// it in milliseconds, or `None` after the last frame. About 3.5 s in all.
+pub fn boot_frame(n: usize) -> Option<([u8; LCD_BYTES], u64)> {
+    let mut buf = [0u8; LCD_BYTES];
+    let fill = |buf: &mut [u8; LCD_BYTES], rows: &[u16]| {
+        let g = rows.iter().fold(0, |a, r| a | r);
+        for cell in 0..4 {
+            place(buf, cell, g);
+        }
+    };
+
+    let comet = PERIMETER.len() * COMET_LAPS;
+    if n < comet {
+        for k in 0..COMET_TAIL.min(n + 1) {
+            let (cell, s) = PERIMETER[(n - k) % PERIMETER.len()];
+            place(&mut buf, cell, s);
+        }
+        return Some((buf, 35));
+    }
+    let n = n - comet;
+    if n < RISE.len() {
+        fill(&mut buf, &RISE[..=n]);
+        if n == RISE.len() - 1 {
+            for (byte, mask) in ICONS {
+                buf[byte] |= mask;
+            }
+            return Some((buf, 700));
+        }
+        return Some((buf, 110));
+    }
+    let n = n - RISE.len();
+    if n < RISE.len() {
+        // Drain from the top; the last step is a blank frame.
+        fill(&mut buf, &RISE[..RISE.len() - 1 - n]);
+        return Some((buf, 70));
+    }
+    match n - RISE.len() {
+        0 => {
+            for (cell, ch) in [(1, '7'), (2, '1'), (3, '0')] {
+                place(&mut buf, cell, glyph(ch).unwrap_or(0));
+            }
+            Some((buf, 1000))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[freefall_test::test]
+    fn segment_map_covers_every_bit_once() {
+        use seg::*;
+        let all = [A1, A2, B, C, D1, D2, E, F, G1, G2, H, I, J, K, L, M];
+        assert_eq!(all.iter().fold(0u32, |a, &s| a + s.count_ones()), 16);
+        assert_eq!(all.iter().fold(0, |a, &s| a | s), 0xffff);
+        assert_eq!(RISE.iter().fold(0, |a, &s| a | s), 0xffff);
+        // Spot checks against the stock font.
+        assert_eq!(glyph('-'), Some(G1 | G2));
+        assert_eq!(glyph('1'), Some(B | C));
+        assert_eq!(glyph('L'), Some(F | E | D1 | D2));
+    }
+
+    #[freefall_test::test]
+    fn boot_animation_ends_and_lamp_tests_everything() {
+        let mut n = 0;
+        let mut total_ms = 0;
+        let mut lamp_test = false;
+        while let Some((buf, ms)) = boot_frame(n) {
+            total_ms += ms;
+            let cells_full = (0..4).all(|c| buf[4 + 2 * c] == 0xff && buf[5 + 2 * c] == 0xff);
+            let icons_on = ICONS.iter().all(|&(b, m)| buf[b] & m != 0);
+            lamp_test |= cells_full && icons_on;
+            n += 1;
+            assert!(n < 200, "animation never ends");
+        }
+        assert!(lamp_test, "no frame lights every segment and icon");
+        assert!((2000..=5000).contains(&total_ms), "{total_ms} ms");
+    }
 
     #[freefall_test::test]
     fn table_points_match_the_stock_firmware() {

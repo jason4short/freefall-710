@@ -220,6 +220,10 @@ pub async fn run(spawner: Spawner) -> ! {
     // 710: the panel co-processor streams on GPIO33 (stock: UART1, RX only, 9600).
     #[cfg(model = "electric_710")]
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO33.into()).unwrap());
+    #[cfg(model = "electric_710")]
+    spawner.spawn(adc::bench_log_task().unwrap());
+    #[cfg(model = "electric_710")]
+    spawner.spawn(crate::diag_710::diag_task().unwrap());
 
     #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
