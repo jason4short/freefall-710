@@ -577,8 +577,10 @@ pub async fn run(stack: Stack<'_>) -> ! {
     let mac = esp_hal::efuse::base_mac_address();
     let m = mac.as_bytes();
     let client_id = format!("freefall710-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
-    let mut rx = [0u8; 1024];
-    let mut tx = [0u8; 1024];
+    // On the heap: static RAM decides the main stack size on the ESP32.
+    // Freed when the network restarts and this future is dropped.
+    let mut rx = alloc::vec![0u8; 1024];
+    let mut tx = alloc::vec![0u8; 1024];
     let mut backoff = 2u64;
     loop {
         while !stack.is_config_up() {

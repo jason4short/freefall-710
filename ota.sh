@@ -67,6 +67,14 @@ if [ "$FREEFALL_MODEL" = "electric_710" ]; then cargo build --release --features
 # Cargo writes every model to the same path, so keep a per-model copy.
 cp "${RELEASE_DIR}/freefall_fw" "$ELF"
 
+# The main stack gets whatever DRAM the statics leave; WiFi PHY init overflowed it
+# at 12.8 KB. Refuse to ship an image with less than 16 KB.
+STACK=$(xtensa-esp32-elf-size -A "$ELF" 2>/dev/null | awk '$1==".stack"{print $2}')
+if [ -n "$STACK" ] && [ "$STACK" -lt 16384 ]; then
+  echo "error: main stack is only $STACK bytes (< 16 KB); free some static RAM" >&2
+  exit 1
+fi
+
 echo "Creating OTA image..."
 espflash save-image --chip "$CHIP" "$ELF" "$IMAGE"
 

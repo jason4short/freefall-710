@@ -48,9 +48,11 @@ use crate::device_state::DeviceState;
 #[cfg(not(model = "electric_710"))]
 pub const CAPACITY: usize = 760;
 // The 710 also runs BLE, which needs the static RAM; MQTT clients keep their own
-// long history, so the on-device buffer covers ~6 h at the 60 s interval.
+// long history, so the on-device buffer covers ~4 h at the 60 s interval.
+// Static RAM also sets the main stack size; keep `.stack` >= 16 KB (WiFi PHY init
+// needs a deep stack and overflowed at 12.8 KB).
 #[cfg(model = "electric_710")]
-pub const CAPACITY: usize = 384;
+pub const CAPACITY: usize = 256;
 
 /// Sampling interval ladder. Each fill of the buffer halves the effective
 /// sample count and advances the interval; once at MAX we stop decimating
