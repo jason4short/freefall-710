@@ -336,6 +336,57 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
     out
 }
 
+/// Home Assistant MQTT discovery: (topic, retained config payload) for each entity.
+/// `id` is unique per smoker (MAC suffix). Commands go through the same `set/*`
+/// topics as the app, so every firmware rule (range, power off, local arm) applies.
+pub fn discovery(id: &str, fahrenheit: bool) -> Vec<(String, String)> {
+    let unit = if fahrenheit { "°F" } else { "°C" };
+    let device = format!(
+        "\"dev\":{{\"ids\":[\"{id}\"],\"name\":\"Smoker\",\"mf\":\"Masterbuilt\",\"mdl\":\"710 (FreeFall)\",\"sw\":\"{}\"}}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let avail = format!("\"avty_t\":\"{ROOT}/status\",\"pl_avail\":\"online\",\"pl_not_avail\":\"offline\"");
+    let entity = |component: &str, object: &str, name: &str, body: String| {
+        (
+            format!("homeassistant/{component}/{id}/{object}/config"),
+            format!("{{\"name\":\"{name}\",\"uniq_id\":\"{id}_{object}\",{body},{avail},{device}}}"),
+        )
+    };
+    let temp = |object: &str, name: &str, topic: &str| {
+        entity("sensor", object, name, format!(
+            "\"stat_t\":\"{ROOT}/{topic}\",\"unit_of_meas\":\"{unit}\",\"dev_cla\":\"temperature\",\"stat_cla\":\"measurement\",\"val_tpl\":\"{{{{ value if value != 'null' else None }}}}\""
+        ))
+    };
+    let mut out = alloc::vec![
+        temp("chamber", "Chamber", "temp"),
+        temp("probe1", "Probe 1", "probe/1"),
+        temp("probe2", "Probe 2", "probe/2"),
+        temp("probe3", "Probe 3", "probe/3"),
+        temp("probe4", "Probe 4", "probe/4"),
+        entity("binary_sensor", "door", "Door", format!(
+            "\"stat_t\":\"{ROOT}/door\",\"pl_on\":\"open\",\"pl_off\":\"closed\",\"dev_cla\":\"door\""
+        )),
+        entity("binary_sensor", "heating", "Element", format!(
+            "\"stat_t\":\"{ROOT}/relay\",\"pl_on\":\"true\",\"pl_off\":\"false\",\"dev_cla\":\"heat\""
+        )),
+        entity("sensor", "duty", "Heater duty", format!(
+            "\"stat_t\":\"{ROOT}/pid\",\"unit_of_meas\":\"%\",\"val_tpl\":\"{{{{ (value_json.out * 100) | round(0) }}}}\""
+        )),
+        entity("sensor", "rssi", "WiFi signal", format!(
+            "\"stat_t\":\"{ROOT}/rssi\",\"unit_of_meas\":\"dBm\",\"dev_cla\":\"signal_strength\",\"ent_cat\":\"diagnostic\",\"val_tpl\":\"{{{{ value if value != 'null' else None }}}}\""
+        )),
+        entity("number", "target", "Setpoint", format!(
+            "\"stat_t\":\"{ROOT}/target\",\"cmd_t\":\"{ROOT}/set/target\",\"cmd_tpl\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":{{{{ value }}}}}}\",\"min\":{},\"max\":{},\"step\":5,\"unit_of_meas\":\"{unit}\",\"mode\":\"box\"",
+            if fahrenheit { 100 } else { 38 }, if fahrenheit { 275 } else { 135 }
+        )),
+        entity("switch", "power", "Power", format!(
+            "\"stat_t\":\"{ROOT}/power\",\"stat_on\":\"true\",\"stat_off\":\"false\",\"cmd_t\":\"{ROOT}/set/power\",\"pl_on\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":true}}\",\"pl_off\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":false}}\""
+        )),
+    ];
+    out.shrink_to_fit();
+    out
+}
+
 #[derive(PartialEq)]
 struct Broker {
     addr: IpAddress,
@@ -446,6 +497,10 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
                     connected = true;
                     info!("[mqtt] connected as {client_id}");
                     send(sock, &codec::subscribe(1, &topic("set/#"))).await?;
+                    let id = client_id.replace('-', "_");
+                    for (t, payload) in discovery(&id, context().fahrenheit) {
+                        send(sock, &codec::publish(&t, payload.as_bytes(), true)).await?;
+                    }
                     last.clear(); // publish everything fresh
                 }
                 codec::PUBLISH => {
@@ -641,6 +696,30 @@ mod tests {
         assert_eq!(a, Action::None);
         let (a, _) = handle_command("pid", br#"{"id":"g","value":{"kp":-1}}"#, &ctx());
         assert_eq!(a, Action::None);
+    }
+
+    #[freefall_test::test]
+    fn discovery_payloads_are_valid_json_with_unique_ids() {
+        let entities = discovery("freefall710_405400", true);
+        assert_eq!(entities.len(), 11);
+        let mut ids = alloc::vec::Vec::new();
+        for (topic, payload) in &entities {
+            assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
+            let v: serde_json::Value = serde_json::from_str(payload).unwrap_or_else(|e| panic!("{topic}: {e}\n{payload}"));
+            ids.push(v["uniq_id"].as_str().unwrap().to_string());
+            assert_eq!(v["avty_t"], "masterbuilt/710/status");
+        }
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 11);
+        // The setpoint command renders to the contract's command payload.
+        let target = &entities.iter().find(|(t, _)| t.contains("/target/")).unwrap().1;
+        let v: serde_json::Value = serde_json::from_str(target).unwrap();
+        assert_eq!(v["cmd_tpl"], "{\"id\":\"ha\",\"value\":{{ value }}}");
+        let power = &entities.iter().find(|(t, _)| t.contains("/power/")).unwrap().1;
+        let v: serde_json::Value = serde_json::from_str(power).unwrap();
+        let on: serde_json::Value = serde_json::from_str(v["pl_on"].as_str().unwrap()).unwrap();
+        assert_eq!(on["value"], true);
     }
 
     #[freefall_test::test]

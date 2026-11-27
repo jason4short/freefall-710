@@ -34,7 +34,7 @@ Root topic: `masterbuilt/710`. Temperatures are in the unit given by `unit`.
 | `probe/1` … `probe/4` | `142` or `null` | `null` = unplugged |
 | `pid` | JSON `{"out":0.42,"p":..,"i":..,"d":..,"ff":..}` | `out` is 0–1 duty; terms in duty |
 | `timer/current`, `timer/target` | minutes or `null` | |
-| `rssi` | `-62` | not published yet |
+| `rssi` | `-62` or `null` | station RSSI in dBm, sampled every 10 s |
 | `errors` | JSON array | latched heater faults: `overTemp`, `sensorLost`, `noTempRise` |
 | `unit` | `F` / `C` | |
 
@@ -64,15 +64,19 @@ PID gains are in % of heater output: Kp %/°F, Ki %/(°F·min), Kd %/(°F/min).
 * `set/target` while powered off is refused (`"power off"`); `0` or `null` clears it.
 * The broker should require a username and password (the bench broker is anonymous).
 
+## Home Assistant
+
+On every MQTT connect the smoker publishes retained discovery configs under
+`homeassistant/<component>/freefall710_xxxxxx/<object>/config`: chamber and probe
+temperatures, door, element (relay), heater duty, WiFi signal, a setpoint number and a
+power switch. Commands go through `set/*`, so the same rules apply (range, power off,
+local arm).
+
 ## Firmware status (2026-11-27)
 
 Implemented in `src/network/mqtt.rs` (MQTT 3.1.1, QoS 0, keepalive 60 s, last will
 `status` = `offline`). Telemetry is published on change every 2 s and in full every
-60 s. The broker is set at build time: `MQTT_HOST=<ipv4> [MQTT_PORT] [MQTT_USER]
-[MQTT_PASS]`; without `MQTT_HOST` the client stays idle. Station mode only.
-Not yet tested against a broker on hardware (bench is out of WiFi range).
-
-## BLE (planned)
-
-A custom GATT service mirrors this: provisioning (SSID, password, broker), the same
-commands, and one notify characteristic with the telemetry. Spec to follow.
+60 s. Broker: the one stored in flash (set over BLE), else the build's `MQTT_HOST=<ipv4>
+[MQTT_PORT] [MQTT_USER] [MQTT_PASS]`; with neither the client waits. Station mode only.
+Verified on the bench: connects and publishes to the Mac broker. On the 710 a lost
+network is retried rather than falling back to the setup access point.
