@@ -26,6 +26,10 @@ doctest = false
 embundler = { version = "0.1", git = "https://gitlab.com/prbs23/embundler.git" }
 png = "0.18.1"
 
+[features]
+# Declared so the firmware's cfg(feature = "ble") checks are known; BLE is not simulated.
+ble = []
+
 [dependencies]
 esp32.workspace = true
 esp-hal.workspace = true

@@ -59,6 +59,10 @@ fn fields(c: &DeviceConfig) -> Vec<(&'static str, String)> {
     fields.push(("wifi_ssid", c.wifi_config.ssid.as_str().into()));
     fields.push(("wifi_password", c.wifi_config.password.as_str().into()));
     fields.push(("mdns_hostname", c.mdns_hostname.as_str().into()));
+    fields.push(("mqtt_host", c.mqtt.host.as_str().into()));
+    fields.push(("mqtt_port", c.mqtt.port.to_string()));
+    fields.push(("mqtt_user", c.mqtt.user.as_str().into()));
+    fields.push(("mqtt_password", c.mqtt.password.as_str().into()));
     fields
 }
 
@@ -105,6 +109,7 @@ fn custom_config() -> DeviceConfig {
         temp_unit: TemperatureUnit::Celsius,
         wifi_config: WifiConfig::new(WifiMode::Station, "HomeNet", "correct horse").unwrap(),
         mdns_hostname: mdns_hostname("smoker").unwrap(),
+        mqtt: MqttBroker::new("192.168.1.5", 1884, "smoker", "brisket").unwrap(),
     }
 }
 
@@ -514,4 +519,21 @@ fn a_flat_offset_folded_into_a_thermistor_shifts_its_readings() {
             );
         }
     }
+}
+
+#[freefall_test::test]
+fn broker_settings_round_trip_and_bad_ones_fall_back() {
+    let mut nvs = blank_nvs();
+    let mut config = DeviceConfig::default();
+    config.mqtt = MqttBroker::new("10.0.0.2", 1883, "u", "p").unwrap();
+    config.save_config(&mut nvs);
+    let mut nvs = reopen_nvs(nvs);
+    let (loaded, _) = DeviceConfig::load_config(&mut nvs);
+    assert!(loaded.mqtt == config.mqtt);
+
+    // A host that isn't an IPv4 address is unusable: back to the default.
+    write_str(&mut nvs, R1_KEY_MQTT_HOST, "broker.local");
+    let mut nvs = reopen_nvs(nvs);
+    let (loaded, _) = DeviceConfig::load_config(&mut nvs);
+    assert!(loaded.mqtt == MqttBroker::default());
 }

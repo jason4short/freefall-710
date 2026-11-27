@@ -357,6 +357,11 @@ impl WifiController<'_> {
         RADIO.lock().unwrap().link(Iface::Station).up
     }
 
+    /// Signal strength of the station link (fixed in the simulator).
+    pub fn rssi(&self) -> Result<i32, WifiError> {
+        if self.is_connected() { Ok(-55) } else { Err(WifiError::NotConnected) }
+    }
+
     /// Leaves the station's network, failing like the driver when not on one.
     pub async fn disconnect_async(&mut self) -> Result<DisconnectedStationInfo, WifiError> {
         let mut radio = RADIO.lock().unwrap();
