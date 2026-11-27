@@ -129,6 +129,17 @@ pub struct HeaterLogic {
     last_pid: Option<(u64, f32)>,
     window_start_ms: u64,
     duty: f32,
+    /// Last P, I, D and feed-forward contributions, in duty.
+    terms: PidTerms,
+}
+
+/// The parts of the last PID output, for telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PidTerms {
+    pub p: f32,
+    pub i: f32,
+    pub d: f32,
+    pub ff: f32,
 }
 
 impl Default for HeaterLogic {
@@ -153,6 +164,7 @@ impl HeaterLogic {
             last_pid: None,
             window_start_ms: 0,
             duty: 0.0,
+            terms: PidTerms { p: 0.0, i: 0.0, d: 0.0, ff: 0.0 },
         }
     }
 
@@ -165,6 +177,14 @@ impl HeaterLogic {
         self.duty
     }
 
+    pub fn terms(&self) -> PidTerms {
+        self.terms
+    }
+
+    pub fn tuning(&self) -> PidTuning {
+        self.tuning
+    }
+
     pub fn set_tuning(&mut self, tuning: PidTuning) {
         self.tuning = tuning;
     }
@@ -174,6 +194,7 @@ impl HeaterLogic {
         self.integral = 0.0;
         self.last_pid = None;
         self.duty = 0.0;
+        self.terms = PidTerms::default();
     }
 
     /// One PID update. Conditional integration (anti-windup): the integral only
@@ -199,6 +220,7 @@ impl HeaterLogic {
         if (unsat < 1.0 || err < 0.0) && (unsat > 0.0 || err > 0.0) {
             self.integral = (self.integral + t.ki * err * dt).clamp(-1.0, 1.0);
         }
+        self.terms = PidTerms { p: t.kp * err, i: self.integral, d: -t.kd * rate, ff };
         (ff + t.kp * err + self.integral - t.kd * rate).clamp(0.0, 1.0)
     }
 
@@ -336,6 +358,36 @@ impl<'a> HeaterRelay<'a> {
     }
 }
 
+/// What the heater is doing, for telemetry (MQTT, API).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeaterStatus {
+    /// Actual relay drive, after the build's output gate.
+    pub relay_on: bool,
+    pub duty: f32,
+    pub terms: PidTerms,
+    pub fault: Option<HeaterFault>,
+}
+
+pub static HEATER_STATUS: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<HeaterStatus>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(HeaterStatus {
+    relay_on: false,
+    duty: 0.0,
+    terms: PidTerms { p: 0.0, i: 0.0, d: 0.0, ff: 0.0 },
+    fault: None,
+}));
+
+/// New PID gains from a client (MQTT `set/pid`); applied on the next step.
+pub static TUNING_UPDATE: embassy_sync::signal::Signal<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    PidTuning,
+> = embassy_sync::signal::Signal::new();
+
+/// Set once a key on the unit has been pressed since power-up. Remote clients may
+/// not turn the heater on until then (doc/contract.md, "local arm").
+pub static LOCAL_ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// Latest chamber reading and when it arrived (ms since boot), written by the ADC
 /// task. The heater needs the age, not just the value, to catch a dead sensor.
 pub static CHAMBER_SAMPLE: embassy_sync::blocking_mutex::Mutex<
@@ -357,6 +409,10 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>) {
     }
     loop {
         Timer::after(Duration::from_secs(1)).await;
+        if let Some(t) = TUNING_UPDATE.try_take() {
+            info!("heater: new PID gains {:?}", t);
+            logic.set_tuning(t);
+        }
         let lid_switch_enable = crate::device_config::DEVICE_CONFIG
             .anon_receiver()
             .try_get()
@@ -376,6 +432,14 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>) {
             now_ms: Instant::now().as_millis(),
         });
         relay.set(decision.relay_on);
+        HEATER_STATUS.lock(|s| {
+            *s.borrow_mut() = HeaterStatus {
+                relay_on: decision.relay_on && OUTPUT_ENABLED,
+                duty: logic.duty(),
+                terms: logic.terms(),
+                fault: logic.fault(),
+            }
+        });
         crate::fan::FAN_DUT_STATE_UPDATE.signal(if decision.relay_on { 100 } else { 0 });
         if last_reason != Some(decision.reason) {
             info!("heater: {:?} -> relay {}{}", decision.reason,

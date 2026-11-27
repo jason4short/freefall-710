@@ -286,6 +286,10 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                         && let Some(parsed_data) = parse_adc_data(&adc_mesg_raw)
                     {
                         RAW_CHANNELS.lock(|raw| raw.replace(Some(parsed_data.channel_values)));
+                        #[cfg(model = "electric_710")]
+                        if !matches!(parsed_data.button_state, ButtonState::None) {
+                            crate::heater::LOCAL_ARMED.store(true, core::sync::atomic::Ordering::Relaxed);
+                        }
 
                         // Generate button update events
                         let timeout = if !button_timeout

@@ -16,10 +16,10 @@ Root topic: `masterbuilt/710`. Temperatures are in the unit given by `unit`.
 | `power` | `true` / `false` | |
 | `door` | `open` / `closed` | |
 | `probe/1` … `probe/4` | `142` or `null` | `null` = unplugged |
-| `pid` | JSON `{"out":0.42,"p":..,"i":..,"d":..}` | `out` is 0–1 duty |
+| `pid` | JSON `{"out":0.42,"p":..,"i":..,"d":..,"ff":..}` | `out` is 0–1 duty; terms in duty |
 | `timer/current`, `timer/target` | minutes or `null` | |
-| `rssi` | `-62` | |
-| `errors` | JSON array | stock error flags |
+| `rssi` | `-62` | not published yet |
+| `errors` | JSON array | latched heater faults: `overTemp`, `sensorLost`, `noTempRise` |
 | `unit` | `F` / `C` | |
 
 ## Commands (client → smoker, not retained)
@@ -30,7 +30,7 @@ Publish `{"id": "<client-chosen id>", "value": <value>}` to `set/<name>`:
 |---|---|
 | `set/target` | number, clamped by firmware to 100–275 °F |
 | `set/power` | `true` / `false` |
-| `set/pid` | `{"mode":"pid"\|"onOff","kp":4,"ki":1.5,"kd":0,"windowS":120,"minSwitchS":30}` |
+| `set/pid` | `{"mode":"pid","kp":3,"ki":0.1,"kd":0}` (any subset; window 120 s and 10 s minimum pulse are fixed in firmware; `onOff` mode refused) |
 
 The smoker answers each command on `ack`:
 `{"id": "<same id>", "ok": true}` or `{"id": "...", "ok": false, "error": "door open"}`.
@@ -43,8 +43,18 @@ PID gains are in % of heater output: Kp %/°F, Ki %/(°F·min), Kd %/(°F/min).
 
 * Every `HeaterLogic` trip stays latched until power-off.
 * Local arm: after power-up, remote `set/power true` is refused (`"error": "not armed"`)
-  until a button on the unit is pressed.
-* The broker requires a username and password.
+  until a button on the unit is pressed. The HTTP API (`POST /api/control`) enforces
+  the same rule (403).
+* `set/target` while powered off is refused (`"power off"`); `0` or `null` clears it.
+* The broker should require a username and password (the bench broker is anonymous).
+
+## Firmware status (2026-11-27)
+
+Implemented in `src/network/mqtt.rs` (MQTT 3.1.1, QoS 0, keepalive 60 s, last will
+`status` = `offline`). Telemetry is published on change every 2 s and in full every
+60 s. The broker is set at build time: `MQTT_HOST=<ipv4> [MQTT_PORT] [MQTT_USER]
+[MQTT_PASS]`; without `MQTT_HOST` the client stays idle. Station mode only.
+Not yet tested against a broker on hardware (bench is out of WiFi range).
 
 ## BLE (planned)
 

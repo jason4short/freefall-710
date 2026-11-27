@@ -167,6 +167,19 @@ pub(crate) async fn handle_control_post(
         .with_headers(CORS_ORIGIN);
     }
 
+    // 710: remote power-on needs a key press on the unit since power-up (contract.md).
+    #[cfg(model = "electric_710")]
+    if matches!(control.power_on, OptionalField::Value(true))
+        && !state.power_on
+        && !crate::heater::LOCAL_ARMED.load(core::sync::atomic::Ordering::Relaxed)
+    {
+        return picoserve::response::Response::new(
+            StatusCode::FORBIDDEN,
+            "Not armed: press a key on the smoker first.",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
     // Reject durations over MAX_TIME_SECs, this protects both the frontend display overflow
     // as well as u64 overflow.
     if let OptionalField::Value(duration_s) = control.timer_duration_s

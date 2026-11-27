@@ -26,11 +26,13 @@ pub mod l1;
 pub mod l3;
 pub mod l4;
 pub mod mdns;
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
+pub mod mqtt;
 //pub mod select_woken;
 
 // Number of concurrent sockets to support. We need one per supported HTTP connection,
-// plus one for the DHCP server and one for the mDNS responder
-pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 2;
+// plus one for the DHCP server, one for the mDNS responder and one for MQTT
+pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 3;
 
 /// NETWORK_READY signal is triggered when the network successfully connects.
 /// Used as part of OTA boot check following firmware update.
@@ -97,6 +99,7 @@ pub async fn network_task(
     let l4_waker = FutureWaker::new();
     let http_waker = FutureWaker::new();
     let dhcp_waker = FutureWaker::new();
+    let mqtt_waker = FutureWaker::new();
 
     loop {
         let (device, net_config) =
@@ -130,6 +133,14 @@ pub async fn network_task(
                     core::future::pending::<()>().await;
                 }
             });
+            // MQTT telemetry and commands (710 only for now), station mode only.
+            let mut mqtt = pin!(async {
+                #[cfg(model = "electric_710")]
+                if wifi_config.mode == device_config::WifiMode::Station {
+                    mqtt::run(net_stack).await;
+                }
+                core::future::pending::<()>().await;
+            });
 
             // Mark all futures for waking the first time around
             l1_waker.set_woken();
@@ -137,6 +148,7 @@ pub async fn network_task(
             l4_waker.set_woken();
             http_waker.set_woken();
             dhcp_waker.set_woken();
+            mqtt_waker.set_woken();
 
             // Custom future poll function to await on
             poll_fn(|cx| {
@@ -161,6 +173,7 @@ pub async fn network_task(
                     | poll_arm!(l4_waker, l4).is_ready()
                     | poll_arm!(http_waker, http).is_ready()
                     | poll_arm!(dhcp_waker, dhcp).is_ready()
+                    | poll_arm!(mqtt_waker, mqtt).is_ready()
                 {
                     unreachable!("only l1::run ever returns");
                 }

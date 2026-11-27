@@ -55,6 +55,7 @@ static_cell.workspace = true
 libm = "0.2.16"
 picoserve = { git = "https://github.com/sammhicks/picoserve", branch = "development", features = ["json", "embassy"] }
 ryu = { version = "1.0.23", default-features = false }
+serde-json-core = "0.6.0"
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless.workspace = true
 nb.workspace = true

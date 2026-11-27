@@ -72,6 +72,7 @@ static_cell      = "2.1.1"
 libm = "0.2.16"
 picoserve = { git = "https://github.com/sammhicks/picoserve", branch = "development", features = ["json", "embassy"] }
 ryu = { version = "1.0.23", default-features = false }
+serde-json-core = "0.6.0"
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 heapless = { version = "0.9.3", features = ["serde"] }
 nb = "1.1"
