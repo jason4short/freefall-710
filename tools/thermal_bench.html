@@ -1,0 +1,639 @@
+<title>710 Thermal Bench</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a lab bench. Controls rail on the left, three time-aligned traces on the right. */
+:root{
+  --bg:#e8ebee; --panel:#f8f9fa; --ink:#1a2027; --muted:#5a6571; --line:#d2d8de; --grid:#dfe3e8;
+  --ember:#cc4a12; --a:#6a5cb0; --b:#0f7787; --food:#a06c12;
+  --ok:#2c7a47; --warn:#a96300; --bad:#b0251c; --door:rgba(90,101,113,.14);
+  --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11151a; --panel:#181e25; --ink:#e3e7eb; --muted:#93a0ad; --line:#2a333d; --grid:#242c35;
+  --ember:#f2773a; --a:#a597e6; --b:#48b5c8; --food:#dba847;
+  --ok:#5cbf7d; --warn:#e6a23c; --bad:#f0695e; --door:rgba(147,160,173,.13); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11151a; --panel:#181e25; --ink:#e3e7eb; --muted:#93a0ad; --line:#2a333d; --grid:#242c35;
+  --ember:#f2773a; --a:#a597e6; --b:#48b5c8; --food:#dba847;
+  --ok:#5cbf7d; --warn:#e6a23c; --bad:#f0695e; --door:rgba(147,160,173,.13); color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:14px;line-height:1.45}
+.wrap{max-width:1320px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{border-bottom:1px solid var(--line);background:var(--panel)}
+.top-in{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding-block:14px}
+h1{font-family:var(--f-display);font-weight:600;font-size:1.5rem;letter-spacing:.01em;margin:0;text-wrap:balance}
+.sub{margin:2px 0 0;color:var(--muted);font-size:.86rem}
+.clock{margin-left:auto;font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:1.35rem;font-weight:500}
+.clock small{display:block;font-family:var(--f-body);font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500}
+.transport{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:.85rem}
+button:hover{border-color:var(--muted)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--b);outline-offset:1px}
+button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.seg{display:inline-flex}
+.seg button{border-radius:0;margin-left:-1px;font-family:var(--f-mono);font-size:.8rem}
+.seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}
+.seg button:last-child{border-radius:0 6px 6px 0}
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;padding-block:20px 40px}
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+.rail{display:flex;flex-direction:column;gap:14px}
+fieldset{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:12px 14px 14px;margin:0;display:flex;flex-direction:column;gap:10px;min-width:0}
+legend{font-family:var(--f-display);font-weight:600;font-size:.78rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);padding:0 4px}
+label.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;font-size:.85rem}
+label.row input[type=range]{grid-column:1 / -1;width:100%;accent-color:var(--b)}
+label.row output{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:.82rem}
+label.check{display:flex;gap:8px;align-items:center;font-size:.85rem}
+select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:.85rem}
+.stack{display:flex;flex-direction:column;gap:4px;font-size:.85rem}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.btns button[aria-pressed="true"]{background:var(--bad);border-color:var(--bad);color:#fff}
+.hint{font-size:.76rem;color:var(--muted);margin:0}
+.main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.cards.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:640px){.cards{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0;border-top:3px solid var(--sw)}
+.card .who{font-family:var(--f-display);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.card .who b{color:var(--sw)}
+.big{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:1.9rem;font-weight:500;line-height:1.1}
+.big small{font-size:.9rem;color:var(--muted);font-weight:400}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:.8rem}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.chip.on{color:var(--ember);border-color:var(--ember)} .chip.on::before{background:var(--ember)}
+.chip.fault{color:var(--bad);border-color:var(--bad)} .chip.fault::before{background:var(--bad)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px 8px}
+.ph{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:4px}
+.ph h2{font-family:var(--f-display);font-weight:600;font-size:.95rem;margin:0}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.76rem;color:var(--muted)}
+.leg span{display:inline-flex;align-items:center;gap:5px}
+.leg i{display:inline-block;width:16px;height:0;border-top:2px solid var(--c)}
+.leg i.dash{border-top-style:dashed}
+.leg i.blk{height:9px;border:0;background:var(--c);width:12px}
+canvas{display:block;width:100%}
+#cTemp{height:300px} #cRelay{height:70px} #cQ{height:160px}
+@media (max-width:640px){#cTemp{height:240px}}
+.hover{font-family:var(--f-mono);font-size:.78rem;color:var(--muted);min-height:1.3em;font-variant-numeric:tabular-nums}
+.notes{font-size:.8rem;color:var(--muted);max-width:75ch}
+.notes p{margin:.4em 0}
+.notes b{color:var(--ink);font-weight:600}
+</style>
+
+<header class="top">
+  <div class="wrap top-in">
+    <div>
+      <h1>710 Thermal Bench</h1>
+      <p class="sub">Two copies of one simulated Masterbuilt 710, same food, same door openings, different controllers.</p>
+    </div>
+    <div class="clock"><small>Cook time</small><span id="clock">0:00:00</span></div>
+    <div class="transport">
+      <button id="play" type="button" aria-pressed="false">Pause</button>
+      <div class="seg" id="speeds" role="group" aria-label="Simulation speed"></div>
+      <button id="jump" type="button">+1 h</button>
+      <button id="reset" type="button">Restart</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap layout">
+  <aside class="rail">
+    <fieldset>
+      <legend>Cook</legend>
+      <div class="stack"><label for="scenario">Scenario</label>
+        <select id="scenario">
+          <option value="empty">Empty oven</option>
+          <option value="chicken">4 lb chicken</option>
+          <option value="chickenDoor" selected>4 lb chicken, door checks every 45 min</option>
+          <option value="brisket">12 lb brisket with stall</option>
+        </select></div>
+      <label class="row">Oven setpoint <output id="svOut"></output><input id="sv" type="range" min="100" max="275" step="5"></label>
+      <label class="row">Food done at <output id="tgtOut"></output><input id="tgt" type="range" min="140" max="210" step="1"></label>
+      <p class="hint">Food goes in at 0:30 after preheat, straight from the fridge at 38 °F. Loading it opens the door for 30 s.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Controllers</legend>
+      <div class="stack"><label for="ctlA">A</label><select id="ctlA"></select></div>
+      <div class="stack"><label for="ctlB">B (also feeds the food estimator)</label><select id="ctlB"></select></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Events</legend>
+      <div class="btns">
+        <button id="door" type="button">Open door 60 s</button>
+        <button id="freeze" type="button" aria-pressed="false">Freeze sensor link</button>
+      </div>
+      <p class="hint">Freezing the link stops new temperature frames from the panel. Stock keeps using the last value; FreeFall treats it as lost after 10 s.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Planned PID tuning</legend>
+      <label class="row">Kp, duty per °F of error <output id="kpOut"></output><input id="kp" type="range" min="0.5" max="8" step="0.25"></label>
+      <label class="row">Ki, duty per °F per minute <output id="kiOut"></output><input id="ki" type="range" min="0" max="0.5" step="0.01"></label>
+      <label class="row">Kd, duty per °F/min of rise <output id="kdOut"></output><input id="kd" type="range" min="0" max="20" step="0.5"></label>
+      <label class="row">Relay window <output id="winOut"></output><input id="win" type="range" min="30" max="300" step="10"></label>
+      <label class="row">Minimum on or off time <output id="minOut"></output><input id="minon" type="range" min="2" max="30" step="1"></label>
+      <label class="check"><input id="ff" type="checkbox"> Feed-forward from the oven model</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Oven model</legend>
+      <label class="row">Heating element <output id="pOut"></output><input id="pw" type="range" min="500" max="1500" step="50"></label>
+      <label class="row">Heat loss (insulation) <output id="uaOut"></output><input id="ua" type="range" min="3" max="9" step="0.25"></label>
+      <label class="row">Outside air <output id="ambOut"></output><input id="amb" type="range" min="20" max="100" step="5"></label>
+      <label class="row">Controller's model error <output id="errOut"></output><input id="err" type="range" min="-30" max="30" step="1"></label>
+      <p class="hint">Model error is how wrong the firmware's idea of the empty oven's heat loss is. It skews feed-forward and the food estimate.</p>
+    </fieldset>
+  </aside>
+
+  <section class="main">
+    <div class="cards">
+      <div class="card" id="cardA" style="--sw:var(--a)"></div>
+      <div class="card" id="cardB" style="--sw:var(--b)"></div>
+      <div class="card" id="cardF" style="--sw:var(--food)"></div>
+    </div>
+
+    <div class="panel">
+      <div class="ph"><h2>Temperatures, °F</h2>
+        <div class="leg">
+          <span id="legAwrap"><i style="--c:var(--a)"></i><b id="legA"></b></span>
+          <span><i style="--c:var(--b)"></i><b id="legB"></b></span>
+          <span><i class="dash" style="--c:var(--ink)"></i>Setpoint</span>
+          <span><i style="--c:var(--food)"></i>Food core (B)</span>
+          <span><i class="dash" style="--c:var(--food)"></i>Done</span>
+          <span><i class="blk" style="--c:var(--door)"></i>Door open</span>
+        </div></div>
+      <canvas id="cTemp"></canvas>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Relay</h2><div class="leg"><span><i class="blk" style="--c:var(--ember)"></i>On (shade = share of each 5 s)</span></div></div>
+      <canvas id="cRelay"></canvas>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Heat going into the food, W</h2>
+        <div class="leg"><span><i style="--c:var(--food)"></i>True</span><span><i style="--c:var(--b)"></i>Estimated from cabinet sensor and relay only</span></div></div>
+      <canvas id="cQ"></canvas>
+    </div>
+    <div class="hover" id="hover">Point at a chart to read values.</div>
+
+    <div class="notes">
+      <p><b>Stock 3.2.00 PID</b> follows the decompiled firmware: integer °F, 1 °C sensor steps, an 8 s smoothed reading, gains 120/100/40, recomputed once per 200 s window, full heat below setpoint while the door is open, and the integral frozen for 10 min after a door opening that loses more than 50 °F.</p>
+      <p><b>FreeFall today</b> is <code>heater.rs</code> as committed: 1.5 °C hysteresis, 30 s minimum between switches, heat off with the door open, latched trips for over-temperature (149 °C), lost sensor and no temperature rise.</p>
+      <p><b>FreeFall planned</b> keeps those safety rules and replaces the on/off band with a time-proportioned PID recomputed every second, with anti-windup and optional feed-forward.</p>
+      <p><b>The oven model is a guess,</b> sized from the 710's behavior in the logged cook: a 400 J/K element coupled at 15 W/K to a 9 kJ/K cabinet, losing 5 W/K to outside air (45 W/K more with the door open). Food is a two-layer lump (surface and core) with optional surface evaporation for the stall. Replace these with numbers fitted from a real cook before trusting any tuning.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const DT=0.1, REC=5;
+const C2F=c=>c*1.8+32, F2C=f=>(f-32)/1.8, clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const LB=0.4536;
+
+// ---------- parameters ----------
+const M={P:800,Ua:5,UaDoor:45,Ce:400,Ge:15,Cc:9000,tauS:15,ambF:70,noise:0.25,err:0};
+const T={kp:2,ki:0.1,kd:0,win:120,minOn:10,ff:true};
+const SCEN={
+  empty:{food:0,stall:false,target:165,doorEvery:0},
+  chicken:{food:4,stall:false,target:165,doorEvery:0},
+  chickenDoor:{food:4,stall:false,target:165,doorEvery:2700},
+  brisket:{food:12,stall:true,target:203,doorEvery:0}
+};
+const S={k:0,t:0,sv:225,target:165,speed:60,running:true,frozen:false,doorUntil:-1,events:[],scen:"chickenDoor"};
+const ambC=()=>F2C(M.ambF);
+
+// ---------- random ----------
+function rngFrom(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function gauss(r){let u=0;while(u===0)u=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*r())}
+
+// ---------- plant ----------
+function makePlant(){const a=ambC();return{Te:a,Tc:a,Ts:a,food:null,door:false,rng:rngFrom(710)}}
+function makeFood(lb,stall){
+  const m=lb*LB, cp=3300, A=0.08*Math.pow(m,2/3), L=0.035*Math.cbrt(m/1.8), T0=F2C(38);
+  return{m,cp,Cs:0.3*m*cp,Ccore:0.7*m*cp,Gf:9*A,Gk:0.45*A/L,Tsurf:T0,Tcore:T0,
+    water:stall?0.12*m:0,evap:15*m,qf:0};
+}
+function plantStep(p,relay){
+  const P=relay?M.P:0, Ua=M.Ua+(p.door?M.UaDoor:0), Ta=ambC();
+  const qe=M.Ge*(p.Te-p.Tc);
+  p.Te+=(P-qe)/M.Ce*DT;
+  let qf=0;const f=p.food;
+  if(f){
+    qf=f.Gf*(p.Tc-f.Tsurf);
+    const qk=f.Gk*(f.Tsurf-f.Tcore);
+    let qev=0;
+    if(f.water>0){qev=f.evap*clamp((f.Tsurf-58)/8,0,1);f.water-=qev*DT/2.26e6}
+    f.Tsurf+=(qf-qk-qev)/f.Cs*DT;
+    f.Tcore+=qk/f.Ccore*DT;
+    f.qf=qf;
+  }
+  p.Tc+=(qe-Ua*(p.Tc-Ta)-qf)/M.Cc*DT;
+  p.Ts+=(p.Tc-p.Ts)*DT/M.tauS;
+}
+
+// ---------- controllers ----------
+class Stock{
+  constructor(){this.name="Stock 3.2.00 PID";this.reset()}
+  reset(){Object.assign(this,{slot:0,duty:0,SEk:0,ePrev:0,lastSv:null,grp:[],ring:[],pv:null,doorWas:false,pvOpen:0,
+    freezeUntil:-1,lastRaw:null,relay:false,reason:"Starting",fault:null})}
+  tick(t,raw,svF,door){
+    if(raw!==null)this.lastRaw=raw;
+    if(this.lastRaw===null)return false;
+    this.grp.push(Math.round(Math.floor(this.lastRaw)*1.8+32));
+    if(this.grp.length===10){
+      const g=this.grp.slice().sort((a,b)=>a-b).slice(1,9), avg=Math.trunc(g.reduce((s,x)=>s+x,0)/8);
+      this.grp=[];this.ring.push(avg);
+      if(this.pv===null)this.pv=avg;
+      if(this.ring.length===8){this.pv=Math.trunc(this.ring.reduce((s,x)=>s+x,0)/8);this.ring=[]}
+    }
+    if(this.pv===null)return false;
+    const pv=this.pv, sv=svF;
+    if(sv!==this.lastSv){if(this.lastSv!==null)this.slot=0;this.ePrev=sv-pv;this.lastSv=sv}
+    if(door&&!this.doorWas)this.pvOpen=pv;
+    if(!door&&this.doorWas){this.slot=0;if(pv+50<this.pvOpen)this.freezeUntil=t+600}
+    this.doorWas=door;
+    if(this.freezeUntil>t&&pv>=sv-20)this.freezeUntil=-1;
+    if(this.slot===0&&!door)this.duty=this.pid(pv,sv,t)*2;
+    if(door)this.duty=sv<pv?0:2000;
+    this.relay=this.slot<this.duty;
+    this.slot=(this.slot+1)%2000;
+    this.reason=door?(this.duty?"Door open: full heat":"Door open, above setpoint")
+      :`${(this.duty/20).toFixed(1)}% duty, next update in ${Math.ceil((2000-this.slot)/10)} s`;
+    return this.relay;
+  }
+  pid(pv,svRaw,t){
+    const sv=Math.min(svRaw,275);
+    this.SEk=clamp(this.SEk,0,100000);
+    const e=clamp(sv-pv,-300,300), P=120*e;
+    if(!(this.freezeUntil>t))this.SEk=clamp(this.SEk+100*e,-100000,100000);
+    const I=Math.trunc(this.SEk/10), D=40*(e-this.ePrev);
+    this.ePrev=e;
+    return clamp(Math.trunc((P+D+I)/10),0,1000);
+  }
+}
+
+class FreeFall{
+  constructor(kind){this.kind=kind;this.name=kind==="bang"?"FreeFall today (on/off)":"FreeFall planned (PID)";this.reset()}
+  reset(){Object.assign(this,{fault:null,relay:false,lastSw:-1e9,heatSince:null,sample:null,sub:[],I:0,winStart:0,duty:0,
+    pvPrev:null,reason:"Starting",n:0})}
+  tick(t,raw,svF,door){
+    if(raw!==null){
+      this.sub.push(raw);
+      if(this.sub.length===10){const g=this.sub.slice().sort((a,b)=>a-b).slice(1,9);this.sample={c:g.reduce((s,x)=>s+x,0)/8,t};this.sub=[]}
+    }
+    if(++this.n>=10){this.n=0;this.step(t,svF,door)}
+    return this.relay;
+  }
+  force(on,reason,t){if(on!==this.relay){this.relay=on;this.lastSw=t}if(!on)this.heatSince=null;this.reason=reason}
+  trip(f,t){this.fault=f;this.force(false,"Fault: "+f,t)}
+  track(t,c){if(this.relay&&!this.heatSince)this.heatSince={t,c};else if(!this.relay)this.heatSince=null}
+  step(t,svF,door){
+    if(this.fault)return this.force(false,"Fault latched: "+this.fault,t);
+    const temp=this.sample&&t-this.sample.t<=10?this.sample.c:null;
+    if(temp===null){if(this.relay)return this.trip("sensor lost",t);return this.force(false,"No reading",t)}
+    if(temp>=149)return this.trip("over-temperature",t);
+    if(door){this.pvPrev=null;return this.force(false,"Door open: heat off",t)}
+    const sv=clamp(F2C(svF),37.8,135);
+    if(this.heatSince&&t-this.heatSince.t>=1200){
+      if(temp-this.heatSince.c<5&&sv-temp>15)return this.trip("no temperature rise",t);
+      this.heatSince={t,c:temp};
+    }
+    let want,minInt,why;
+    if(this.kind==="bang"){want=this.relay?temp<sv:temp<sv-1.5;minInt=30;why=want?"Below setpoint":"At setpoint"}
+    else{want=this.pidWant(t,temp,sv);minInt=T.minOn;why=`${(this.duty*100).toFixed(0)}% duty, ${T.win} s window`}
+    if(want===this.relay){this.track(t,temp);this.reason=why;return}
+    if(t-this.lastSw<minInt){this.track(t,temp);this.reason="Holding for minimum switch time";return}
+    this.force(want,why,t);this.track(t,temp);
+  }
+  pidWant(t,temp,sv){
+    const kp=T.kp/100*1.8, ki=T.ki/100*1.8/60, kd=T.kd/100*1.8;
+    const e=sv-temp, rate=this.pvPrev===null?0:(temp-this.pvPrev)*60;
+    this.pvPrev=temp;
+    const ff=T.ff?clamp(est.uaNom()*(sv-ambC())/M.P,0,1):0;
+    const u0=ff+kp*e+this.I;
+    if((u0<1||e<0)&&(u0>0||e>0))this.I=clamp(this.I+ki*e,-1,1);
+    this.duty=clamp(ff+kp*e+this.I-kd*rate,0,1);
+    if(t-this.winStart>=T.win)this.winStart=t;
+    let on=this.duty*T.win;
+    if(on<T.minOn)on=0;else if(T.win-on<T.minOn)on=T.win;
+    return t-this.winStart<on;
+  }
+}
+const CTRLS={stock:()=>new Stock(),bang:()=>new FreeFall("bang"),pid:()=>new FreeFall("pid")};
+
+// ---------- food estimator (uses only what the firmware can see) ----------
+const est={
+  // Heat balance over a sliding 10 min window of 1 s samples:
+  // food draw = heater energy - loss to outside air - heat stored in the empty oven.
+  reset(){Object.assign(this,{Tf:null,on:0,n:0,buf:[],Q:null,E:0,hold:0,core0:null,hist:[],mEst:null,eta:null,etaNote:"",k:0})},
+  uaNom(){return M.Ua*(1+M.err)},
+  tick(t,raw,relay,door,probe){
+    if(raw!==null)this.Tf=this.Tf===null?raw:this.Tf+(raw-this.Tf)*DT/20;
+    this.on+=relay?1:0;
+    if(door)this.hold=t+300;
+    if(++this.n<10)return;
+    this.n=0;
+    if(this.Tf!==null)this.buf.push({on:this.on/10,T:this.Tf});
+    this.on=0;
+    if(this.buf.length>600)this.buf.shift();
+    if(++this.k<60)return;          // update once a minute
+    this.k=0;
+    const Tn=this.Tf;
+    if(Tn===null)return;
+    if(this.buf.length===600&&t>this.hold+600&&!S.frozen){
+      let duty=0,Tm=0;for(const b of this.buf){duty+=b.on;Tm+=b.T}duty/=600;Tm/=600;
+      this.Q=M.P*duty-this.uaNom()*(Tm-ambC())-(M.Cc+M.Ce)*(Tn-this.buf[0].T)/600;
+    }
+    if(probe===null)return;
+    if(this.core0===null)this.core0=probe;
+    if(this.Q!==null)this.E+=this.Q*60;
+    const rise=probe-this.core0;
+    this.mEst=rise>5?this.E/(3300*rise):null;
+    this.hist.push([t,probe]);
+    while(this.hist.length&&this.hist[0][0]<t-900)this.hist.shift();
+    this.eta=null;this.etaNote="";
+    if(this.hist.length>=10){
+      const n=this.hist.length;let sx=0,sy=0,sxx=0,sxy=0;
+      for(const[x,y]of this.hist){sx+=x;sy+=y;sxx+=x*x;sxy+=x*y}
+      const slope=(n*sxy-sx*sy)/(n*sxx-sx*sx), tgt=F2C(S.target);
+      if(probe>=tgt){this.etaNote="Done"}
+      else if(Tn<=tgt+1){this.etaNote="Oven below done temp"}
+      else if(slope<=2e-5){this.etaNote="Flat (stall?)"}
+      else{const tau=(Tn-probe)/slope;this.eta=t+tau*Math.log((Tn-probe)/(Tn-tgt))}
+    }
+  }
+};
+
+// ---------- sides, metrics, recording ----------
+let A,B,rec,acc,doneAt;
+function newMetrics(){return{sw:0,last:false,settled:false,errSum:0,errN:0,over:0,quiet:0}}
+const mkCtrl=k=>k==="none"?null:CTRLS[k]();
+function makeSide(kind){return{kind,ctrl:mkCtrl(kind),plant:makePlant(),m:newMetrics(),raw:null,relay:false}}
+
+function scheduleScenario(){
+  const sc=SCEN[S.scen];S.events=[];
+  if(sc.food>0){
+    S.events.push({t:1800,type:"food"});
+    if(sc.doorEvery)for(let t=1800+sc.doorEvery;t<24*3600;t+=sc.doorEvery)S.events.push({t,type:"door",dur:45});
+  }
+}
+function restart(){
+  const sc=SCEN[S.scen];
+  S.k=0;S.t=0;S.doorUntil=-1;S.frozen=false;S.target=S.target||sc.target;
+  A=makeSide($("ctlA").value);B=makeSide($("ctlB").value);
+  rec=[];acc={a:0,b:0,n:0};doneAt=null;est.reset();
+  scheduleScenario();syncFreeze();
+}
+function processEvents(){
+  while(S.events.length&&S.events[0].t<=S.t){
+    const ev=S.events.shift(), sc=SCEN[S.scen];
+    if(ev.type==="food"){
+      for(const s of[A,B])s.plant.food=makeFood(sc.food,sc.stall);
+      S.doorUntil=Math.max(S.doorUntil,S.t+30);
+    }else if(ev.type==="door")S.doorUntil=Math.max(S.doorUntil,S.t+ev.dur);
+  }
+}
+function metric(side,door){
+  const m=side.m, tcF=C2F(side.plant.Tc);
+  if(side.relay!==m.last){m.sw++;m.last=side.relay}
+  if(door)m.quiet=S.t+900;
+  if(!m.settled&&Math.abs(tcF-S.sv)<3)m.settled=true;
+  if(m.settled&&!door&&S.t>m.quiet){m.errSum+=Math.abs(tcF-S.sv);m.errN++;m.over=Math.max(m.over,tcF-S.sv)}
+}
+function stepOnce(){
+  S.t=S.k*DT;
+  processEvents();
+  const door=S.t<S.doorUntil;
+  for(const s of[A,B]){
+    if(!s.ctrl)continue;
+    const p=s.plant;p.door=door;
+    s.raw=S.frozen?null:p.Ts+gauss(p.rng)*M.noise;
+    s.relay=s.ctrl.tick(S.t,s.raw,S.sv,door);
+    plantStep(p,s.relay);
+    metric(s,door);
+  }
+  const f=B.plant.food;
+  const probe=f?f.Tcore+gauss(B.plant.rng)*0.15:null;
+  est.tick(S.t,B.raw,B.relay,door,probe);
+  if(f&&doneAt===null&&C2F(f.Tcore)>=S.target)doneAt=S.t;
+  acc.a+=A.relay?1:0;acc.b+=B.relay?1:0;acc.n++;
+  if(acc.n>=REC/DT){
+    rec.push({t:S.t,sv:S.sv,a:A.ctrl?C2F(A.plant.Tc):null,b:C2F(B.plant.Tc),ad:acc.a/acc.n,bd:acc.b/acc.n,
+      core:f?C2F(f.Tcore):null,qt:f?f.qf:null,qe:est.Q,door,tgt:S.target});
+    acc={a:0,b:0,n:0};
+  }
+  S.k++;
+}
+function advance(seconds){const n=Math.round(seconds/DT);for(let i=0;i<n;i++)stepOnce()}
+
+// ---------- formatting ----------
+const hm=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return`${h}:${String(m).padStart(2,"0")}`};
+const hms=s=>{s=Math.floor(s);return`${Math.floor(s/3600)}:${String(Math.floor(s%3600/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`};
+const f0=x=>x==null||!isFinite(x)?"—":x.toFixed(0);
+const f1=x=>x==null||!isFinite(x)?"—":x.toFixed(1);
+
+// ---------- cards ----------
+function ctrlCard(el,side,tag){
+  const c=side.ctrl, m=side.m, hrs=S.t/3600;
+  const cls=c.fault?"fault":side.relay?"on":"";
+  el.innerHTML=`<div class="who"><b>${tag}</b> · ${c.name}</div>
+    <div class="big">${f0(C2F(side.plant.Tc))}<small> °F cabinet</small></div>
+    <span class="chip ${cls}" title="${c.reason}">${side.relay?"Relay on · ":""}${c.reason}</span>
+    <dl class="kv">
+      <dt>Relay switches per hour</dt><dd>${hrs>0.05?f1(m.sw/hrs):"—"}</dd>
+      <dt>Average miss after settling</dt><dd>${m.errN?f1(m.errSum/m.errN)+" °F":"—"}</dd>
+      <dt>Worst overshoot</dt><dd>${m.settled?f1(m.over)+" °F":"—"}</dd>
+    </dl>`;
+}
+function foodCard(){
+  const f=B.plant.food, el=$("cardF");
+  if(!f){el.innerHTML=`<div class="who"><b>Food</b> · estimator</div><div class="big">—</div>
+    <span class="chip">${SCEN[S.scen].food?"Goes in at 0:30":"No food in this scenario"}</span>
+    <dl class="kv"><dt>Food heat draw, estimated</dt><dd>${est.Q==null?"—":f0(est.Q)+" W"}</dd><dt>Should read about 0 W when empty</dt><dd></dd></dl>`;return}
+  let eta="—";
+  if(doneAt!==null)eta=`done at ${hm(doneAt)}`;
+  else if(est.eta)eta=`${hm(est.eta)} (in ${hm(est.eta-S.t)})`;
+  else if(est.etaNote)eta=est.etaNote;
+  el.innerHTML=`<div class="who"><b>Food</b> · ${SCEN[S.scen].food} lb, probe on B</div>
+    <div class="big">${f0(C2F(f.Tcore))}<small> °F core → ${S.target}</small></div>
+    <span class="chip">Predicted done: ${eta}</span>
+    <dl class="kv">
+      <dt>Heat draw, estimated / true</dt><dd>${f0(est.Q)} / ${f0(f.qf)} W</dd>
+      <dt>Energy into food (est.)</dt><dd>${f0(est.E/1000)} kJ</dd>
+      <dt>Food weight, estimated / true</dt><dd>${est.mEst==null?"—":f1(est.mEst/LB)} / ${SCEN[S.scen].food} lb</dd>
+    </dl>`;
+}
+
+// ---------- charts ----------
+let C={};
+function readColors(){const cs=getComputedStyle(document.documentElement),g=n=>cs.getPropertyValue(n).trim();
+  C={ink:g("--ink"),muted:g("--muted"),grid:g("--grid"),line:g("--line"),ember:g("--ember"),a:g("--a"),b:g("--b"),food:g("--food"),door:g("--door"),panel:g("--panel"),mono:g("--f-mono")}}
+function canvasCtx(c){
+  const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+  if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
+  const g=c.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);return{g,w,h};
+}
+const PAD={l:46,r:12,t:8,b:20};
+let hoverT=null;
+function xMax(){const t=Math.max(S.t,3600);return Math.ceil(t/1800)*1800}
+function frame(c,yMin,yMax,yStep,fmt){
+  const{g,w,h}=canvasCtx(c), pw=w-PAD.l-PAD.r, ph=h-PAD.t-PAD.b, xm=xMax();
+  const X=t=>PAD.l+t/xm*pw, Y=v=>PAD.t+(1-(v-yMin)/(yMax-yMin))*ph;
+  g.font=`11px ${C.mono||"monospace"}`;g.lineWidth=1;
+  if(yStep){
+    g.textAlign="right";g.textBaseline="middle";
+    for(let v=Math.ceil(yMin/yStep)*yStep;v<=yMax+1e-9;v+=yStep){
+      g.strokeStyle=C.grid;g.beginPath();g.moveTo(PAD.l,Math.round(Y(v))+.5);g.lineTo(w-PAD.r,Math.round(Y(v))+.5);g.stroke();
+      g.fillStyle=C.muted;g.fillText(fmt?fmt(v):v,PAD.l-6,Y(v));
+    }
+  }
+  const step=xm<=3*3600?1800:xm<=8*3600?3600:7200;
+  g.textAlign="center";g.textBaseline="top";
+  for(let t=0;t<=xm;t+=step){
+    g.strokeStyle=C.grid;g.beginPath();g.moveTo(Math.round(X(t))+.5,PAD.t);g.lineTo(Math.round(X(t))+.5,h-PAD.b);g.stroke();
+    g.fillStyle=C.muted;g.fillText(hm(t),clamp(X(t),PAD.l+14,w-PAD.r-14),h-PAD.b+5);
+  }
+  return{g,w,h,X,Y,pw,ph};
+}
+function doorBands(f){
+  const{g,X,h}=f;g.fillStyle=C.door;let s=null;
+  for(const r of rec){if(r.door&&s===null)s=r.t-REC;if(!r.door&&s!==null){g.fillRect(X(s),PAD.t,Math.max(2,X(r.t)-X(s)),h-PAD.t-PAD.b);s=null}}
+  if(s!==null)g.fillRect(X(s),PAD.t,Math.max(2,X(S.t)-X(s)),h-PAD.t-PAD.b);
+}
+function line(f,key,color,width,dash,stepped){
+  const{g,X,Y,pw}=f;g.strokeStyle=color;g.lineWidth=width;g.setLineDash(dash||[]);g.beginPath();
+  const stride=Math.max(1,Math.floor(rec.length/(pw*1.5)));let pen=false,prevY=null;
+  for(let i=0;i<rec.length;i+=stride){const v=rec[i][key];if(v==null){pen=false;continue}
+    const x=X(rec[i].t),y=Y(v);
+    if(!pen){g.moveTo(x,y);pen=true}else{if(stepped)g.lineTo(x,prevY);g.lineTo(x,y)}prevY=y}
+  g.stroke();g.setLineDash([]);
+}
+function hoverLine(f){if(hoverT==null)return;const{g,X,h}=f;g.strokeStyle=C.muted;g.lineWidth=1;g.setLineDash([3,3]);
+  g.beginPath();g.moveTo(Math.round(X(hoverT))+.5,PAD.t);g.lineTo(Math.round(X(hoverT))+.5,h-PAD.b);g.stroke();g.setLineDash([])}
+function drawTemp(){
+  let hi=300;for(const r of rec)hi=Math.max(hi,r.a,r.b);
+  const f=frame($("cTemp"),25,Math.ceil(hi/25)*25,50);
+  doorBands(f);
+  line(f,"sv",C.ink,1,[5,4],true);
+  if(rec.some(r=>r.core!=null))line(f,"tgt",C.food,1,[5,4],true);
+  line(f,"a",C.a,1.6);line(f,"b",C.b,1.6);line(f,"core",C.food,2);
+  if(doneAt!==null){const{g,X,Y}=f;g.fillStyle=C.food;g.beginPath();g.arc(X(doneAt),Y(S.target),4,0,7);g.fill()}
+  hoverLine(f);
+}
+function drawRelay(){
+  const c=$("cRelay"),{g,w,h}=canvasCtx(c),pw=w-PAD.l-PAD.r,xm=xMax(),laneH=(h-PAD.t-6)/2-3;
+  g.font=`11px ${C.mono||"monospace"}`;g.textAlign="right";g.textBaseline="middle";
+  const lanes=A.ctrl?[["A","ad",C.a],["B","bd",C.b]]:[["B","bd",C.b]];
+  lanes.forEach(([tag,key,col],li)=>{
+    const y0=PAD.t+li*(laneH+6)+(lanes.length===1?(laneH+6)/2:0);
+    g.fillStyle=col;g.fillText(tag,PAD.l-8,y0+laneH/2);
+    g.strokeStyle=C.line;g.strokeRect(PAD.l+.5,y0+.5,pw-1,laneH-1);
+    g.fillStyle=C.ember;
+    const cols=Math.ceil(pw);
+    for(let px=0;px<cols;px++){
+      const t0=px/pw*xm,t1=(px+1)/pw*xm,i0=Math.floor(t0/REC),i1=Math.min(rec.length,Math.ceil(t1/REC));
+      if(i0>=rec.length)break;let s=0,n=0;for(let i=i0;i<Math.max(i1,i0+1)&&i<rec.length;i++){s+=rec[i][key];n++}
+      if(!n||s===0)continue;g.globalAlpha=Math.min(1,s/n);g.fillRect(PAD.l+px,y0+1,1.02,laneH-2);
+    }
+    g.globalAlpha=1;
+  });
+  if(hoverT!=null){const x=PAD.l+hoverT/xm*pw;g.strokeStyle=C.muted;g.setLineDash([3,3]);g.beginPath();g.moveTo(Math.round(x)+.5,PAD.t);g.lineTo(Math.round(x)+.5,h-4);g.stroke();g.setLineDash([])}
+}
+function drawQ(){
+  let lo=0,hi=150;for(const r of rec){if(r.qt!=null)hi=Math.max(hi,r.qt);if(r.qe!=null){hi=Math.max(hi,r.qe);lo=Math.min(lo,r.qe)}}
+  lo=Math.floor(lo/50)*50;hi=Math.ceil(hi/50)*50;
+  const f=frame($("cQ"),lo,hi,hi-lo>300?100:50);
+  doorBands(f);
+  if(lo<0){const{g,Y,w}=f;g.strokeStyle=C.muted;g.beginPath();g.moveTo(PAD.l,Math.round(Y(0))+.5);g.lineTo(w-PAD.r,Math.round(Y(0))+.5);g.stroke()}
+  line(f,"qt",C.food,1.8);line(f,"qe",C.b,1.6,null,true);
+  hoverLine(f);
+}
+function hoverText(){
+  const el=$("hover");
+  if(hoverT==null||!rec.length){el.textContent="Point at a chart to read values.";return}
+  const r=rec[clamp(Math.round(hoverT/REC)-1,0,rec.length-1)];
+  el.textContent=`${hm(r.t)}  `+(r.a!=null?`A ${f0(r.a)} °F  `:"")+`B ${f0(r.b)} °F  set ${r.sv} °F`+
+    (r.core!=null?`  food ${f0(r.core)} °F  draw est ${f0(r.qe)} W / true ${f0(r.qt)} W`:"")+(r.door?"  door open":"");
+}
+function render(){
+  $("clock").textContent=hms(S.t);
+  $("legAwrap").hidden=!A.ctrl;$("cardA").hidden=!A.ctrl;$("cardA").parentElement.classList.toggle("two",!A.ctrl);
+  if(A.ctrl){$("legA").textContent="A · "+A.ctrl.name;ctrlCard($("cardA"),A,"A")}
+  $("legB").textContent="B · "+B.ctrl.name;
+ctrlCard($("cardB"),B,"B");foodCard();
+  drawTemp();drawRelay();drawQ();hoverText();
+}
+
+// ---------- controls ----------
+const SPEEDS=[1,10,60,300,900];
+function buildControls(){
+  const sp=$("speeds");
+  for(const v of SPEEDS){const b=document.createElement("button");b.type="button";b.textContent="×"+v;b.dataset.v=v;
+    b.addEventListener("click",()=>{S.speed=v;syncSpeed()});sp.appendChild(b)}
+  for(const id of["ctlA","ctlB"]){const s=$(id);
+    for(const[k,mk]of Object.entries(CTRLS)){const o=document.createElement("option");o.value=k;o.textContent=mk().name;s.appendChild(o)}}
+  {const o=document.createElement("option");o.value="none";o.textContent="None";$("ctlA").prepend(o)}
+  $("ctlA").value="none";$("ctlB").value="pid";
+  const bind=(id,out,get,set,fmt)=>{const el=$(id);el.value=get();const show=()=>{$(out).textContent=fmt(+el.value)};show();
+    el.addEventListener("input",()=>{set(+el.value);show()})};
+  bind("sv","svOut",()=>S.sv,v=>{S.sv=v;A.m.settled=false;B.m.settled=false},v=>v+" °F");
+  bind("tgt","tgtOut",()=>S.target,v=>{S.target=v;if(doneAt!==null&&B.plant.food&&C2F(B.plant.food.Tcore)<v)doneAt=null},v=>v+" °F");
+  bind("kp","kpOut",()=>T.kp,v=>T.kp=v,v=>v.toFixed(2)+" %");
+  bind("ki","kiOut",()=>T.ki,v=>T.ki=v,v=>v.toFixed(2)+" %");
+  bind("kd","kdOut",()=>T.kd,v=>T.kd=v,v=>v.toFixed(1)+" %");
+  bind("win","winOut",()=>T.win,v=>T.win=v,v=>v+" s");
+  bind("minon","minOut",()=>T.minOn,v=>T.minOn=v,v=>v+" s");
+  bind("pw","pOut",()=>M.P,v=>M.P=v,v=>v+" W");
+  bind("ua","uaOut",()=>M.Ua,v=>M.Ua=v,v=>v.toFixed(2)+" W/K");
+  bind("amb","ambOut",()=>M.ambF,v=>M.ambF=v,v=>v+" °F");
+  bind("err","errOut",()=>M.err*100,v=>M.err=v/100,v=>(v>0?"+":"")+v+" %");
+  $("ff").checked=T.ff;$("ff").addEventListener("change",e=>T.ff=e.target.checked);
+  $("scenario").value=S.scen;
+  $("scenario").addEventListener("change",e=>{S.scen=e.target.value;S.target=SCEN[S.scen].target;$("tgt").value=S.target;$("tgtOut").textContent=S.target+" °F";restart();render()});
+  for(const[id,side]of[["ctlA","A"],["ctlB","B"]])$(id).addEventListener("change",e=>{
+    const s=side==="A"?A:B;s.kind=e.target.value;s.ctrl=mkCtrl(s.kind);s.m=newMetrics();render()});
+  $("play").addEventListener("click",()=>{S.running=!S.running;syncPlay()});
+  $("jump").addEventListener("click",()=>{advance(3600);render()});
+  $("reset").addEventListener("click",()=>{restart();render()});
+  $("door").addEventListener("click",()=>{S.doorUntil=Math.max(S.doorUntil,S.t+60)});
+  $("freeze").addEventListener("click",()=>{S.frozen=!S.frozen;syncFreeze()});
+  for(const id of["cTemp","cRelay","cQ"]){const c=$(id);
+    c.addEventListener("pointermove",e=>{const r=c.getBoundingClientRect(),pw=r.width-PAD.l-PAD.r;
+      const t=(e.clientX-r.left-PAD.l)/pw*xMax();hoverT=t>=0&&t<=S.t?t:null;render()});
+    c.addEventListener("pointerleave",()=>{hoverT=null;render()})}
+  syncSpeed();syncPlay();
+}
+function syncSpeed(){for(const b of $("speeds").children)b.setAttribute("aria-pressed",String(+b.dataset.v===S.speed))}
+function syncPlay(){$("play").textContent=S.running?"Pause":"Run";$("play").setAttribute("aria-pressed",String(!S.running))}
+function syncFreeze(){$("freeze").setAttribute("aria-pressed",String(S.frozen));$("freeze").textContent=S.frozen?"Sensor link frozen":"Freeze sensor link"}
+
+// ---------- main loop ----------
+let last=null,lastDraw=0;
+function loop(ts){
+  if(last===null)last=ts;
+  const dt=Math.min(0.25,(ts-last)/1000);last=ts;
+  if(S.running){let n=Math.min(40000,Math.round(S.speed*dt/DT));while(n-->0)stepOnce()}
+  if(ts-lastDraw>120){render();lastDraw=ts}
+  requestAnimationFrame(loop);
+}
+readColors();
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{readColors();render()});
+new MutationObserver(()=>{readColors();render()}).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+new ResizeObserver(()=>render()).observe($("cTemp"));
+S.target=SCEN[S.scen].target;
+buildControls();
+restart();
+advance(3*3600);   // open on a cook already in progress
+render();
+requestAnimationFrame(loop);
+</script>
