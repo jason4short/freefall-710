@@ -93,7 +93,7 @@ fi
 
 URL="http://${HOST}/api/ota"
 echo "Uploading to $URL ..."
-curl --fail-with-body --progress-bar --max-time 120 \
+curl --fail-with-body --progress-bar --max-time 600 \
   -X POST \
   -H "Content-Type: application/octet-stream" \
   --data-binary "@${IMAGE}" \

@@ -102,7 +102,9 @@ static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
     // OTA uploads stream a full firmware image to flash (upload + erase + write + SHA verify),
     // which can take well over a minute. This timeout covers the entire request body read,
     // so it must be long enough for the slowest plausible OTA transfer.
-    read_request: Duration::from_secs(120),
+    // The 710 sits on a weak link (-75 to -85 dBm on the bench measured ~10 KB/s, so
+    // a 1.27 MB image takes ~2 min); give it 10.
+    read_request: Duration::from_secs(if cfg!(model = "electric_710") { 600 } else { 120 }),
     write: Duration::from_secs(5),
 })
 .keep_connection_alive();
