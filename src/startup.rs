@@ -14,30 +14,38 @@ use static_cell::StaticCell;
 
 use log::{error, info};
 
-#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
 use crate::lid_switch;
-use crate::{
-    adc, buzzer, device_config, device_state, encoder, fan, network, ota, shared_flash,
-    thermocouple, ui,
-};
-
-// The 710 port is being brought up: its pin map comes from the stock firmware
-// dump and continuity checks, not from the Gravity boards. See doc/electric_710.md.
 #[cfg(model = "electric_710")]
-compile_error!(
-    "electric_710: pin map not verified yet. Dump the stock firmware and fill in doc/electric_710.md first."
-);
+use crate::heater;
+use crate::{adc, buzzer, device_config, device_state, encoder, network, ota, shared_flash, ui};
+#[cfg(not(model = "electric_710"))]
+use crate::{fan, thermocouple};
+
+// The 710 pin map comes from the stock firmware (Ghidra) and continuity checks;
+// see doc/electric_710.md. The heater relay output stays disabled unless the build
+// sets FREEFALL_HEATER_ENABLE=1 (heater::OUTPUT_ENABLED).
 
 // Holds a reference to the fan controller so the panic handler can steal it.
+#[cfg(not(model = "electric_710"))]
 static FAN_CTRL: AtomicPtr<fan::FanController<'static>> = AtomicPtr::new(ptr::null_mut());
+// Same for the 710's heater relay.
+#[cfg(model = "electric_710")]
+static HEATER_RELAY: AtomicPtr<heater::HeaterRelay<'static>> = AtomicPtr::new(ptr::null_mut());
 
 // Firmware panic handler
 // Called from real panic_handler function in main. Defined here so that the
 // simulator environment can also call it on panic.
 pub fn on_panic(info: &dyn core::fmt::Debug) {
     // Force fan off by stealing the stored reference
+    #[cfg(not(model = "electric_710"))]
     if let Some(fan_ctrl) = unsafe { FAN_CTRL.swap(ptr::null_mut(), Ordering::AcqRel).as_mut() } {
         fan_ctrl.force_stop();
+    }
+    // Force the heater relay open the same way
+    #[cfg(model = "electric_710")]
+    if let Some(relay) = unsafe { HEATER_RELAY.swap(ptr::null_mut(), Ordering::AcqRel).as_mut() } {
+        relay.force_off();
     }
 
     error!("Panic: {:?}", info);
@@ -56,6 +64,16 @@ pub async fn run(spawner: Spawner) -> ! {
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
+
+    // 710: claim the heater relay pin (GPIO14, JTAG MTMS) and drive it low before
+    // anything else runs, and hand it to the panic handler.
+    #[cfg(model = "electric_710")]
+    let heater_relay = {
+        static HEATER_RELAY_CELL: StaticCell<heater::HeaterRelay<'static>> = StaticCell::new();
+        let relay = HEATER_RELAY_CELL.init(heater::HeaterRelay::new(peripherals.GPIO14.into()));
+        HEATER_RELAY.store(relay, Ordering::Release);
+        relay
+    };
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 98768);
 
@@ -125,18 +143,34 @@ pub async fn run(spawner: Spawner) -> ! {
         peripherals.GPIO13.into(),
     );
 
+    // 710 GS1621 LCD, bit-banged by stock on CS=4 / WR=16 / DATA=17, backlight 13.
+    // Same protocol as the Gravity panel, so the SPI driver applies: WR is the clock.
+    // The glass's segment map differs from the Gravity's and is not decoded yet.
+    #[cfg(model = "electric_710")]
+    let lcd_display = ui::Display::new(
+        peripherals.SPI3.into(),
+        peripherals.GPIO16.into(),
+        peripherals.GPIO17.into(),
+        peripherals.GPIO4.into(),
+        peripherals.GPIO13.into(),
+    );
+
     // Configure door switch input
-    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
     let lid_sw = lid_switch::LidSwitch::new(peripherals.GPIO25.into());
 
     // Configure fan controller, and publish it to the panic handler
-    static FAN_CTRL_CELL: StaticCell<fan::FanController<'static>> = StaticCell::new();
-    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
-    let fan_pin = peripherals.GPIO17;
-    #[cfg(model = "gravity_xt")]
-    let fan_pin = peripherals.GPIO13;
-    let fan_ctrl = FAN_CTRL_CELL.init(fan::FanController::new(peripherals.MCPWM0, fan_pin.into()));
-    FAN_CTRL.store(fan_ctrl, Ordering::Release);
+    #[cfg(not(model = "electric_710"))]
+    let fan_ctrl = {
+        static FAN_CTRL_CELL: StaticCell<fan::FanController<'static>> = StaticCell::new();
+        #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+        let fan_pin = peripherals.GPIO17;
+        #[cfg(model = "gravity_xt")]
+        let fan_pin = peripherals.GPIO13;
+        let fan_ctrl = FAN_CTRL_CELL.init(fan::FanController::new(peripherals.MCPWM0, fan_pin.into()));
+        FAN_CTRL.store(fan_ctrl, Ordering::Release);
+        fan_ctrl
+    };
 
     // Configure encoder knob
     #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
@@ -144,6 +178,14 @@ pub async fn run(spawner: Spawner) -> ! {
         peripherals.PCNT,
         peripherals.GPIO18.into(),
         peripherals.GPIO5.into(),
+    );
+
+    // 710: stock attaches falling-edge ISRs to 18 and 19 (push or button on 5, unused here).
+    #[cfg(model = "electric_710")]
+    let encoder = encoder::Encoder::new(
+        peripherals.PCNT,
+        peripherals.GPIO18.into(),
+        peripherals.GPIO19.into(),
     );
 
     #[cfg(model = "gravity_xt")]
@@ -175,24 +217,34 @@ pub async fn run(spawner: Spawner) -> ! {
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO32.into()).unwrap());
     #[cfg(model = "gravity_xt")]
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO35.into()).unwrap());
+    // 710: the panel co-processor streams on GPIO33 (stock: UART1, RX only, 9600).
+    #[cfg(model = "electric_710")]
+    spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO33.into()).unwrap());
 
     #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());
     #[cfg(model = "gravity_xt")]
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO15.into()).unwrap());
+    // 710: stock drives the buzzer from LEDC on 26 and 27 at 4 kHz; one pin for now.
+    #[cfg(model = "electric_710")]
+    spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO26.into()).unwrap());
 
+    #[cfg(not(model = "electric_710"))]
     spawner.spawn(thermocouple::thermocouple_task(thermo).unwrap());
 
-    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
     spawner.spawn(ui::display_task(lcd_display).unwrap());
 
     #[cfg(model = "gravity_xt")]
     spawner.spawn(ui::display_task(tft_display).unwrap());
 
-    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
     spawner.spawn(lid_switch::lid_switch_task(lid_sw).unwrap());
 
+    #[cfg(not(model = "electric_710"))]
     spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
+    #[cfg(model = "electric_710")]
+    spawner.spawn(heater::heater_task(heater_relay).unwrap());
     spawner.spawn(ui::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());

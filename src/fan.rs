@@ -93,7 +93,8 @@ pub async fn fan_control_task(fan_controller: &'static mut FanController<'static
                     #[cfg(any(
                         model = "gravity_560",
                         model = "gravity_800",
-                        model = "gravity_1150"
+                        model = "gravity_1150",
+                        model = "electric_710"
                     ))]
                     let doors_closed = s.lid_state == DoorState::Closed;
                     #[cfg(model = "gravity_xt")]

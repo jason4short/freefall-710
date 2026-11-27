@@ -13,7 +13,19 @@ use super::bus::{Bus, SEGMENT_BYTES};
 use super::render;
 use super::state::{UI_STATE, UIState};
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "710 uses electric_710::FONT"))]
 mod lcd_segments;
+
+/// Backlight drive level for "on": the Gravity panels sink it (active low), the
+/// 710 drives it high (stock sets GPIO13 high at boot).
+#[cfg(not(model = "electric_710"))]
+const BACKLIGHT_ON: gpio::Level = gpio::Level::Low;
+#[cfg(model = "electric_710")]
+const BACKLIGHT_ON: gpio::Level = gpio::Level::High;
+const BACKLIGHT_OFF: gpio::Level = match BACKLIGHT_ON {
+    gpio::Level::Low => gpio::Level::High,
+    gpio::Level::High => gpio::Level::Low,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SegmentState {
@@ -52,6 +64,7 @@ pub struct Display<'a> {
     probe: [SegmentState; 4],
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "710 uses electric_710::place"))]
 fn or_byte_vec(a: &mut [u8; SEGMENT_BYTES], b: &[u8; SEGMENT_BYTES]) {
     for i in 0..SEGMENT_BYTES {
         a[i] |= b[i];
@@ -68,7 +81,7 @@ impl<'a> Display<'a> {
     ) -> Self {
         let backlight_pin: gpio::Output<'_> = gpio::Output::new(
             backlight_pin,
-            gpio::Level::High,
+            BACKLIGHT_OFF,
             gpio::OutputConfig::default()
                 .with_drive_mode(gpio::DriveMode::PushPull)
                 .with_drive_strength(gpio::DriveStrength::_10mA),
@@ -93,7 +106,7 @@ impl<'a> Display<'a> {
 
     fn init(&mut self) {
         // Shut off backlight
-        self.backlight_pin.set_high();
+        self.backlight_pin.set_level(BACKLIGHT_OFF);
 
         self.bus.write_command([0x85, 0x20]); // BIAS 1/3 10:4 COM
         self.bus.write_command([0x83, 0x00]); // RC 256K
@@ -103,6 +116,23 @@ impl<'a> Display<'a> {
         self.bus.write_command([0x80, 0x60]); // LCD ON
     }
 
+    /// 710 glass: four 16-segment characters from the stock font. Icons are known by
+    /// bit (electric_710::ICONS) but not by meaning yet, so none are lit.
+    #[cfg(model = "electric_710")]
+    fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; SEGMENT_BYTES] {
+        let mut bytes = [0u8; SEGMENT_BYTES];
+        for (i, &(ch, state)) in self.characters.iter().enumerate() {
+            if state.is_on(blink_on, blink_fast_on)
+                && let Some(g) = crate::electric_710::glyph(ch)
+            {
+                // characters[0] is the rightmost; the 710's cell 3 is the rightmost.
+                crate::electric_710::place(&mut bytes, 3 - i, g);
+            }
+        }
+        bytes
+    }
+
+    #[cfg(not(model = "electric_710"))]
     fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; SEGMENT_BYTES] {
         let mut bytes = [0u8; SEGMENT_BYTES];
 
@@ -225,7 +255,7 @@ impl<'a> Display<'a> {
     async fn update(&mut self, blink_on: bool, blink_fast_on: bool) {
         // Turn off backlight before updating display
         if !self.backlight {
-            self.backlight_pin.set_high();
+            self.backlight_pin.set_level(BACKLIGHT_OFF);
         }
 
         let segments = self.to_byte_vec(blink_on, blink_fast_on);
@@ -233,7 +263,7 @@ impl<'a> Display<'a> {
 
         // Turn on backlight after updating display
         if self.backlight {
-            self.backlight_pin.set_low();
+            self.backlight_pin.set_level(BACKLIGHT_ON);
         }
     }
 

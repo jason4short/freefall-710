@@ -189,7 +189,13 @@ impl HeaterLogic {
     }
 }
 
-/// The relay drive pin. Active high is assumed until verified on hardware.
+/// Whether this build may energize the element at all. Off unless built with
+/// `FREEFALL_HEATER_ENABLE=1` (sets `cfg(heater_enable)`): bring-up builds run the
+/// control logic and log its decisions, but the relay pin stays low.
+pub const OUTPUT_ENABLED: bool = cfg!(heater_enable);
+
+/// The relay drive pin: GPIO14 on the 710, active high (stock firmware `FUN_400e1cac`,
+/// 100 kOhm base pull-down on the board keeps it off through reset).
 pub struct HeaterRelay<'a> {
     locked_out: bool,
     pin: Output<'a>,
@@ -201,13 +207,63 @@ impl<'a> HeaterRelay<'a> {
     }
 
     pub fn set(&mut self, on: bool) {
-        self.pin.set_level(Level::from(on && !self.locked_out));
+        self.pin.set_level(Level::from(on && !self.locked_out && OUTPUT_ENABLED));
     }
 
     /// Opens the relay and keeps it open until reset. Used by the panic handler.
     pub fn force_off(&mut self) {
         self.locked_out = true;
         self.pin.set_low();
+    }
+}
+
+/// Latest chamber reading and when it arrived (ms since boot), written by the ADC
+/// task. The heater needs the age, not just the value, to catch a dead sensor.
+pub static CHAMBER_SAMPLE: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<Option<(f32, u64)>>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(None));
+
+/// Runs [`HeaterLogic`] once a second and drives the relay. Publishes the relay
+/// state through the fan duty signal (0 or 100) so the UI and API show it.
+#[cfg(model = "electric_710")]
+#[embassy_executor::task]
+pub async fn heater_task(relay: &'static mut HeaterRelay<'static>) {
+    use embassy_time::{Duration, Instant, Timer};
+
+    let mut logic = HeaterLogic::new();
+    let mut last_reason = None;
+    if !OUTPUT_ENABLED {
+        info!("heater: output disabled in this build (no cfg heater_enable); relay stays off");
+    }
+    loop {
+        Timer::after(Duration::from_secs(1)).await;
+        let lid_switch_enable = crate::device_config::DEVICE_CONFIG
+            .anon_receiver()
+            .try_get()
+            .map(|c| c.lid_switch_enable)
+            .unwrap_or(true);
+        let (power_on, set_temp_c, door_closed) = crate::device_state::DEVICE_STATE_CHANGE
+            .anon_receiver()
+            .try_get()
+            .map_or((false, None, true), |s| {
+                (s.power_on, s.set_temp, s.lid_state == crate::DoorState::Closed)
+            });
+        let decision = logic.step(HeaterInputs {
+            power_on,
+            set_temp_c,
+            chamber: CHAMBER_SAMPLE.lock(|c| *c.borrow()),
+            door_closed: door_closed || !lid_switch_enable,
+            now_ms: Instant::now().as_millis(),
+        });
+        relay.set(decision.relay_on);
+        crate::fan::FAN_DUT_STATE_UPDATE.signal(if decision.relay_on { 100 } else { 0 });
+        if last_reason != Some(decision.reason) {
+            info!("heater: {:?} -> relay {}{}", decision.reason,
+                if decision.relay_on { "on" } else { "off" },
+                if decision.relay_on && !OUTPUT_ENABLED { " (output disabled)" } else { "" });
+            last_reason = Some(decision.reason);
+        }
     }
 }
 

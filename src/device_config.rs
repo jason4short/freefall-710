@@ -139,6 +139,19 @@ const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ],
 };
 
+// The 710's chamber sensor goes through the stock firmware's own NTC table
+// (electric_710::raw_to_c), so no correction curve by default.
+#[cfg(model = "electric_710")]
+const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
+    ssid_prefix: "freefall_710",
+    password: "Electric710",
+    mdns_hostname: "freefall710",
+    tc_cal_curve: &[
+        ThermistorCalCurvePoint { temp_c: 0.0, offset_c: 0.0 },
+        ThermistorCalCurvePoint { temp_c: 200.0, offset_c: 0.0 },
+    ],
+};
+
 #[cfg(model = "gravity_1150")]
 const MODEL_DEFAULTS: ModelDefaults = ModelDefaults {
     ssid_prefix: "freefall_1150",

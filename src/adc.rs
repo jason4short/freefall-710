@@ -17,7 +17,7 @@ use crate::DoorState;
 use crate::device_config::{self, DeviceConfig};
 use crate::thermistor;
 
-#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Button {
     Timer,
@@ -60,7 +60,7 @@ pub static PROBE_TEMPS: Signal<CriticalSectionRawMutex, [Option<f32>; 4]> = Sign
 pub static RAW_CHANNELS: Mutex<CriticalSectionRawMutex, RefCell<Option<[u16; 7]>>> =
     Mutex::new(RefCell::new(None));
 
-#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ButtonState {
     None,
@@ -83,7 +83,7 @@ enum ButtonState {
 }
 
 impl From<ButtonState> for Option<Button> {
-    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
+    #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
     fn from(state: ButtonState) -> Self {
         match state {
             ButtonState::None => Option::None,
@@ -114,6 +114,9 @@ struct ADCData {
     button_state: ButtonState,
     board_temp: u16,
     probe_temp: [Option<u16>; 4],
+    /// 710 cabinet sensor (channel 5); None when open or shorted.
+    #[cfg(model = "electric_710")]
+    chamber: Option<u16>,
     #[cfg(model = "gravity_xt")]
     hopper_lid: DoorState,
     #[cfg(model = "gravity_xt")]
@@ -162,6 +165,18 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         _ => ButtonState::None,
     };
 
+    // 710: the stock ladder has five keys and two combos. The key-to-name mapping
+    // is provisional until each physical key is pressed on a running board.
+    #[cfg(model = "electric_710")]
+    let button_state = match crate::electric_710::decode_keys(channel_values[0]) {
+        crate::electric_710::PanelKeys::Key01 => ButtonState::Timer,
+        crate::electric_710::PanelKeys::Key02 => ButtonState::Probe,
+        crate::electric_710::PanelKeys::Key04 => ButtonState::Temp,
+        crate::electric_710::PanelKeys::Key08 => ButtonState::Enter,
+        crate::electric_710::PanelKeys::Key10 => ButtonState::Connect,
+        _ => ButtonState::None,
+    };
+
     // Door switch states
     #[cfg(model = "gravity_xt")]
     let (hopper_lid, ash_door) = match channel_values[3] {
@@ -182,6 +197,9 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         channel_values[1],
     ];
 
+    #[cfg(model = "electric_710")]
+    let probe_samples: [u16; 4] = crate::electric_710::probe_channels(&channel_values);
+
     Some(ADCData {
         channel_values,
         button_state,
@@ -189,7 +207,18 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         board_temp: channel_values[5],
         #[cfg(model = "gravity_xt")]
         board_temp: channel_values[5],
+        // The 710 has no board NTC; channel 6 is unused by the stock firmware.
+        #[cfg(model = "electric_710")]
+        board_temp: channel_values[6],
+        #[cfg(not(model = "electric_710"))]
         probe_temp: probe_samples.map(|v| if v >= 0xff0 { None } else { Some(v) }),
+        #[cfg(model = "electric_710")]
+        probe_temp: probe_samples.map(|v| crate::electric_710::raw_to_c(v).map(|_| v)),
+        #[cfg(model = "electric_710")]
+        chamber: {
+            let v = crate::electric_710::chamber_channel(&channel_values);
+            crate::electric_710::raw_to_c(v).map(|_| v)
+        },
         #[cfg(model = "gravity_xt")]
         hopper_lid,
         #[cfg(model = "gravity_xt")]
@@ -221,6 +250,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
     // Thermistor sample buffers
     let mut board_temp_samples = Vec::<u16, 10>::new();
     let mut probe_temp_samples = Vec::<[Option<u16>; 4], 10>::new();
+    #[cfg(model = "electric_710")]
+    let mut chamber_samples = Vec::<Option<u16>, 10>::new();
 
     let mut adc_uart = uart::UartRx::new(
         uart_periph,
@@ -358,17 +389,48 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     let avg = ((sum - min as u32 - max as u32)
                                         / (probe_temp_samples.len() as u32 - 2))
                                         as u16;
-                                    Some(thermistor::adc_to_degrees_c(
+                                    #[cfg(not(model = "electric_710"))]
+                                    let c = Some(thermistor::adc_to_degrees_c(
                                         avg,
                                         thermistor::ThermistorType::Probe,
                                         &config.probe_cal[probe],
-                                    ))
+                                    ));
+                                    #[cfg(model = "electric_710")]
+                                    let c = crate::electric_710::raw_to_c(avg);
+                                    c
                                 } else {
                                     None
                                 }
                             });
                             PROBE_TEMPS.signal(probe_temps_c);
                             probe_temp_samples.clear();
+                        }
+
+                        // 710 chamber: drop min and max of 10, average the rest (as stock),
+                        // then publish it as the grill temperature and stamp it for the heater.
+                        #[cfg(model = "electric_710")]
+                        {
+                            _ = chamber_samples.push(parsed_data.chamber);
+                            if chamber_samples.is_full() {
+                                let chamber_c = if chamber_samples.iter().all(Option::is_some) {
+                                    let vals = chamber_samples.iter().flatten();
+                                    let (min, max, sum) = vals.fold(
+                                        (u16::MAX, 0u16, 0u32),
+                                        |(min, max, sum), &v| (min.min(v), max.max(v), sum + v as u32),
+                                    );
+                                    let avg = ((sum - min as u32 - max as u32)
+                                        / (chamber_samples.len() as u32 - 2))
+                                        as u16;
+                                    crate::electric_710::raw_to_c(avg)
+                                } else {
+                                    None
+                                };
+                                crate::thermocouple::THERMOCOUPLE_VALUE.signal(chamber_c);
+                                crate::heater::CHAMBER_SAMPLE.lock(|c| {
+                                    c.replace(chamber_c.map(|t| (t, Instant::now().as_millis())))
+                                });
+                                chamber_samples.clear();
+                            }
                         }
                     }
                 }

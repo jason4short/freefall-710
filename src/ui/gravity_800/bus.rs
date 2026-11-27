@@ -7,7 +7,11 @@ use esp_hal::spi::{BitOrder as SpiBitOrder, Mode as SpiMode};
 use esp_hal::time::Rate;
 
 /// Number of bytes of segment data the LCD uses.
+#[cfg(not(model = "electric_710"))]
 pub const SEGMENT_BYTES: usize = 10;
+/// The 710 glass uses the whole 32-nibble display RAM (stock firmware layout).
+#[cfg(model = "electric_710")]
+pub const SEGMENT_BYTES: usize = crate::electric_710::LCD_BYTES;
 
 pub struct Bus<'a> {
     spi: Spi<'a, Async>,
@@ -41,6 +45,14 @@ impl<'a> Bus<'a> {
     }
 
     /// Writes the state of every segment.
+    #[cfg(model = "electric_710")]
+    pub async fn write_segments(&mut self, segments: &[u8; SEGMENT_BYTES]) {
+        let mut frame = crate::electric_710::ht1621_frame(segments);
+        self.spi.transfer_in_place_async(&mut frame).await.unwrap();
+        self.spi.flush_async().await.unwrap();
+    }
+
+    #[cfg(not(model = "electric_710"))]
     pub async fn write_segments(&mut self, segments: &[u8; SEGMENT_BYTES]) {
         let mut display_data = [0u8; 32];
         display_data[0] = 0xA0;

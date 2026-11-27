@@ -38,6 +38,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=FREEFALL_DEV_API");
     println!("cargo:rustc-check-cfg=cfg(dev_api)");
     println!("cargo:rustc-check-cfg=cfg(freefall_sim)");
+    // Electric models: the heater relay output is off unless explicitly enabled.
+    println!("cargo:rerun-if-env-changed=FREEFALL_HEATER_ENABLE");
+    println!("cargo:rustc-check-cfg=cfg(heater_enable)");
+    if env::var("FREEFALL_HEATER_ENABLE").is_ok_and(|s| s == "1") {
+        println!("cargo:rustc-cfg=heater_enable");
+    }
     if env::var("FREEFALL_DEV_API").is_ok_and(|s| !s.is_empty()) {
         println!("cargo:rustc-cfg=dev_api");
     }
