@@ -250,6 +250,8 @@ impl ApiDeviceConfig {
                 password,
             )?,
             mdns_hostname: device_config::mdns_hostname(&self.mdns_hostname)?,
+            // Not exposed over HTTP (it holds a password); set over BLE.
+            mqtt: current.mqtt,
         })
     }
 }

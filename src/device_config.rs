@@ -382,6 +382,56 @@ pub fn mdns_hostname(name: &str) -> Result<FixedStr<63>, ConfigError> {
     Ok(hostname)
 }
 
+/// MQTT broker the smoker reports to (doc/contract.md). An empty host means "use the
+/// broker compiled into the firmware, if any".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MqttBroker {
+    /// IPv4 address (no DNS on the device yet).
+    pub host: FixedStr<64>,
+    pub port: u16,
+    pub user: FixedStr<32>,
+    pub password: FixedStr<64>,
+}
+
+impl Default for MqttBroker {
+    fn default() -> Self {
+        MqttBroker {
+            host: FixedStr::try_from("").unwrap(),
+            port: 1883,
+            user: FixedStr::try_from("").unwrap(),
+            password: FixedStr::try_from("").unwrap(),
+        }
+    }
+}
+
+impl MqttBroker {
+    /// Checked constructor: host must be a dotted IPv4 address or empty.
+    pub fn new(host: &str, port: u16, user: &str, password: &str) -> Result<Self, ConfigError> {
+        if !host.is_empty() && parse_ipv4(host).is_none() {
+            return Err("MQTT host must be an IPv4 address like 192.168.1.10");
+        }
+        if port == 0 {
+            return Err("MQTT port must not be 0");
+        }
+        Ok(MqttBroker {
+            host: FixedStr::try_from(host).map_err(|_| "MQTT host too long")?,
+            port,
+            user: FixedStr::try_from(user).map_err(|_| "MQTT user too long (32 max)")?,
+            password: FixedStr::try_from(password).map_err(|_| "MQTT password too long (64 max)")?,
+        })
+    }
+}
+
+/// Parses `a.b.c.d`.
+pub fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut parts = s.split('.');
+    for o in out.iter_mut() {
+        *o = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
 #[derive(Clone)]
 pub struct DeviceConfig {
     pub pid_config: PIDConfig,
@@ -394,6 +444,7 @@ pub struct DeviceConfig {
     pub temp_unit: TemperatureUnit,
     pub wifi_config: WifiConfig,
     pub mdns_hostname: FixedStr<63>,
+    pub mqtt: MqttBroker,
 }
 
 impl Default for DeviceConfig {
@@ -439,6 +490,7 @@ impl Default for DeviceConfig {
                 _ => WifiConfig::default(),
             },
             mdns_hostname: MODEL_DEFAULTS.mdns_hostname.try_into().unwrap(),
+            mqtt: MqttBroker::default(),
         }
     }
 }

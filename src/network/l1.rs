@@ -5,7 +5,7 @@ use heapless::Vec as HeaplessVec;
 
 use core::net::Ipv4Addr;
 
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_net::{Config as NetConfig, Ipv4Cidr, StaticConfigV4};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex as AsyncMutex;
@@ -190,11 +190,20 @@ pub async fn init(
             info!("[wifi] connecting to '{}'", wifi_config.ssid.as_str());
 
             if !station_connect(controller).await {
+                // A 710 with BLE setup retries its network instead of opening the AP.
+                #[cfg(all(model = "electric_710", feature = "ble"))]
                 info!(
-                    "[wifi] couldn't connect within {}s, falling back to AP mode",
+                    "[wifi] couldn't connect within {}s, retrying",
                     STATION_CONNECT_TIMEOUT.as_secs()
                 );
-                *wifi_config = device_config::WifiConfig::default();
+                #[cfg(not(all(model = "electric_710", feature = "ble")))]
+                {
+                    info!(
+                        "[wifi] couldn't connect within {}s, falling back to AP mode",
+                        STATION_CONNECT_TIMEOUT.as_secs()
+                    );
+                    *wifi_config = device_config::WifiConfig::default();
+                }
                 return Err(());
             }
             Ok((
@@ -236,6 +245,9 @@ pub async fn init(
     }
 }
 
+/// Last station RSSI in dBm, sampled every 10 s while connected; 0 = unknown.
+pub static WIFI_RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
 /// L1 maintance task
 /// Returns when the whole network stack needs to be restarted due to a configuration change
 /// The new network configuration is returned to the parent thread.
@@ -246,10 +258,11 @@ pub async fn run(
 ) -> device_config::WifiConfig {
     loop {
         // Wait for a wifi event
-        let event = select3(
+        let event = select4(
             wait_for_station_disconnect(controller, wifi_config.mode),
             wait_for_config_change(config_rx, wifi_config),
             WIFI_SCAN_REQUEST.wait(),
+            Timer::after(Duration::from_secs(10)),
         )
         .await;
 
@@ -258,30 +271,44 @@ pub async fn run(
             // When we disconnected from the configured station, initially try to reconnect.
             // If we cannot reconnect withtin the STATION_CONNECT_TIMEOUT, return a default WiFi configuration
             // to trigger a full reinitialization of the network stack in fallback AP mode.
-            Either3::First(()) => {
+            Either4::First(()) => {
                 info!("[wifi] disconnected, reconnecting");
                 if station_connect(controller).await {
                     info!("[wifi] reconnected");
                 } else {
-                    info!(
-                        "[wifi] couldn't reconnect within {}s, falling back to AP mode",
-                        STATION_CONNECT_TIMEOUT.as_secs()
-                    );
-                    return device_config::WifiConfig::default();
+                    WIFI_RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
+                    // A 710 with BLE setup keeps retrying its network (a smoker in a weak
+                    // spot drops out now and then); wrong credentials are fixed over BLE.
+                    #[cfg(all(model = "electric_710", feature = "ble"))]
+                    {
+                        info!(
+                            "[wifi] couldn't reconnect within {}s, restarting the network to retry",
+                            STATION_CONNECT_TIMEOUT.as_secs()
+                        );
+                        return wifi_config;
+                    }
+                    #[cfg(not(all(model = "electric_710", feature = "ble")))]
+                    {
+                        info!(
+                            "[wifi] couldn't reconnect within {}s, falling back to AP mode",
+                            STATION_CONNECT_TIMEOUT.as_secs()
+                        );
+                        return device_config::WifiConfig::default();
+                    }
                 }
             }
 
             // WiFi Config Change Event:
             // When the WiFi configuration changes, return from the l1 maintenance task with
             // the new configuration to trigger a fully reinit of the network stack.
-            Either3::Second(new_wifi_config) => {
+            Either4::Second(new_wifi_config) => {
                 return new_wifi_config;
             }
 
             // WiFi Scan Request Event:
             // The wifi_scan endpoint has requested a network scan. Trigger the scan and return the top
             // WIFI_SCAN_MAX_RESULTS results through the WIFI_SCAN_RESULT signal.
-            Either3::Third(()) => {
+            Either4::Third(()) => {
                 info!("[wifi] Starting WiFi netowrk scan");
                 WIFI_SCAN_RESULT.signal(filter_scan_results(
                     controller
@@ -293,6 +320,15 @@ pub async fn run(
                         )
                         .await,
                 ));
+            }
+
+            // Periodic RSSI sample for telemetry.
+            Either4::Fourth(()) => {
+                if wifi_config.mode == device_config::WifiMode::Station && controller.is_connected() {
+                    if let Ok(rssi) = controller.rssi() {
+                        WIFI_RSSI.store(rssi, core::sync::atomic::Ordering::Relaxed);
+                    }
+                }
             }
         }
     }

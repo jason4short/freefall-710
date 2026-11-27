@@ -17,7 +17,7 @@ use log::{error, info};
 
 use crate::device_config::{
     ConfigError, DEVICE_CONFIG, DeviceConfig, FeedbackCombine, FeedbackSourceConfig, PIDConfig,
-    TemperatureUnit, ThermistorCalCurvePoint, ThermistorCalibration, ThermocoupleCalibration,
+    MqttBroker, TemperatureUnit, ThermistorCalCurvePoint, ThermistorCalibration, ThermocoupleCalibration,
     WifiConfig, WifiMode, mdns_hostname,
 };
 use crate::shared_flash;
@@ -128,6 +128,11 @@ impl DeviceConfig {
         );
 
         write_str(nvs, R1_KEY_MDNS_HOSTNAME, self.mdns_hostname.as_str());
+
+        write_str(nvs, R1_KEY_MQTT_HOST, self.mqtt.host.as_str());
+        write_str(nvs, R1_KEY_MQTT_PORT, &alloc::format!("{}", self.mqtt.port));
+        write_str(nvs, R1_KEY_MQTT_USER, self.mqtt.user.as_str());
+        write_str(nvs, R1_KEY_MQTT_PWD, self.mqtt.password.as_str());
 
         // Write accumulated flag bits
         flags.write(nvs, R1_KEY_FLAGS);
@@ -255,6 +260,7 @@ impl DeviceConfig {
             },
             wifi_config,
             mdns_hostname,
+            mqtt: defaults.mqtt,
         }
     }
 
@@ -372,6 +378,7 @@ impl DeviceConfig {
             },
             wifi_config,
             mdns_hostname,
+            mqtt: read_mqtt(nvs, defaults.mqtt),
         }
     }
 
@@ -606,6 +613,21 @@ const R1_KEY_FB_COMBINE: &Key = &Key::from_str("fb_comb");
 const R1_KEY_WIFI_SSID: &Key = &Key::from_str("wifi_ssid");
 const R1_KEY_WIFI_PWD: &Key = &Key::from_str("wifi_pwd");
 const R1_KEY_MDNS_HOSTNAME: &Key = &Key::from_str("mdns_host");
+// Added without a revision bump: absent keys read as the defaults.
+const R1_KEY_MQTT_HOST: &Key = &Key::from_str("mqtt_host");
+const R1_KEY_MQTT_PORT: &Key = &Key::from_str("mqtt_port");
+const R1_KEY_MQTT_USER: &Key = &Key::from_str("mqtt_user");
+const R1_KEY_MQTT_PWD: &Key = &Key::from_str("mqtt_pwd");
+
+fn read_mqtt(nvs: &mut shared_flash::FlashNvs, default: MqttBroker) -> MqttBroker {
+    let Some(host) = read_str(nvs, R1_KEY_MQTT_HOST) else {
+        return default;
+    };
+    let port = read_str(nvs, R1_KEY_MQTT_PORT).and_then(|p| p.parse().ok()).unwrap_or(default.port);
+    let user = read_str(nvs, R1_KEY_MQTT_USER).unwrap_or_default();
+    let password = read_str(nvs, R1_KEY_MQTT_PWD).unwrap_or_default();
+    or_default("MQTT broker", MqttBroker::new(&host, port, &user, &password), default)
+}
 
 fn r1_read_thermistor_cals(
     nvs: &mut shared_flash::FlashNvs,

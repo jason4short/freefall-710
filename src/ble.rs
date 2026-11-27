@@ -7,7 +7,10 @@
 //! happened as short text.
 //!
 //! UUIDs: service `f00df710-0000-4c6f-9e1e-6d6173746572`, characteristics
-//! `...0001` ssid, `...0002` password (write only), `...0003` apply, `...0004` status.
+//! `...0001` ssid, `...0002` password (write only), `...0003` apply, `...0004` status,
+//! `...0005` MQTT broker `a.b.c.d[:port]`, `...0006` MQTT user, `...0007` MQTT
+//! password (write only). Apply changes WiFi if an ssid was written and the broker
+//! if a host was written; either can be sent alone.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -21,7 +24,7 @@ use esp_radio::ble::controller::BleConnector;
 use log::{info, warn};
 use trouble_host::prelude::*;
 
-use crate::device_config::{self, WifiConfig, WifiMode};
+use crate::device_config::{self, MqttBroker, WifiConfig, WifiMode};
 
 /// How long after a Connect key press the phone may apply new settings.
 pub const SETUP_WINDOW: Duration = Duration::from_secs(5 * 60);
@@ -47,6 +50,12 @@ struct SetupService {
     apply: u8,
     #[characteristic(uuid = "f00df710-0004-4c6f-9e1e-6d6173746572", read, notify)]
     status: heapless::Vec<u8, 64>,
+    #[characteristic(uuid = "f00df710-0005-4c6f-9e1e-6d6173746572", read, write)]
+    mqtt_host: heapless::Vec<u8, 32>,
+    #[characteristic(uuid = "f00df710-0006-4c6f-9e1e-6d6173746572", read, write)]
+    mqtt_user: heapless::Vec<u8, 32>,
+    #[characteristic(uuid = "f00df710-0007-4c6f-9e1e-6d6173746572", write)]
+    mqtt_password: heapless::Vec<u8, 64>,
 }
 
 fn text<const N: usize>(s: &str) -> heapless::Vec<u8, N> {
@@ -65,24 +74,50 @@ pub fn new_wifi(ssid: &[u8], password: &[u8]) -> Result<WifiConfig, &'static str
     WifiConfig::new(WifiMode::Station, ssid, password)
 }
 
+/// Parses `a.b.c.d[:port]` plus user and password into broker settings.
+pub fn new_broker(host: &[u8], user: &[u8], password: &[u8]) -> Result<MqttBroker, &'static str> {
+    let host = core::str::from_utf8(host).map_err(|_| "broker not utf-8")?;
+    let (addr, port) = match host.split_once(':') {
+        Some((a, p)) => (a, p.parse().map_err(|_| "bad broker port")?),
+        None => (host, 1883),
+    };
+    let user = core::str::from_utf8(user).map_err(|_| "user not utf-8")?;
+    let password = core::str::from_utf8(password).map_err(|_| "password not utf-8")?;
+    MqttBroker::new(addr, port, user, password)
+}
+
 async fn apply(server: &Server<'_>) -> &'static str {
     if !setup_allowed(Instant::now().as_secs() as u32, CONNECT_PRESSED_S.load(Ordering::Relaxed)) {
         return "press Connect on the smoker, then apply";
     }
     let ssid = server.get(&server.setup.ssid).unwrap_or_default();
     let password = server.get(&server.setup.password).unwrap_or_default();
-    let wifi = match new_wifi(&ssid, &password) {
-        Ok(w) => w,
-        Err(e) => return e,
-    };
+    let host = server.get(&server.setup.mqtt_host).unwrap_or_default();
     let Some(mut config) = device_config::DEVICE_CONFIG.anon_receiver().try_get() else {
         return "config not ready";
     };
-    config.wifi_config = wifi;
+    if ssid.is_empty() && host.is_empty() {
+        return "nothing to apply: write ssid and/or broker first";
+    }
+    if !ssid.is_empty() {
+        config.wifi_config = match new_wifi(&ssid, &password) {
+            Ok(w) => w,
+            Err(e) => return e,
+        };
+    }
+    if !host.is_empty() {
+        let user = server.get(&server.setup.mqtt_user).unwrap_or_default();
+        let mqtt_password = server.get(&server.setup.mqtt_password).unwrap_or_default();
+        config.mqtt = match new_broker(&host, &user, &mqtt_password) {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+    }
     crate::network::http::config::DEVICE_CONFIG_UPDATE.dyn_sender().send(config).await;
-    // Don't keep the password readable in the GATT table.
+    // Don't keep passwords readable in the GATT table.
     let _ = server.set(&server.setup.password, &heapless::Vec::new());
-    info!("[ble] new WiFi settings applied");
+    let _ = server.set(&server.setup.mqtt_password, &heapless::Vec::new());
+    info!("[ble] new settings applied");
     "applied; joining network"
 }
 

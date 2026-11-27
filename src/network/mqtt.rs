@@ -4,9 +4,9 @@
 //! last will (`status` = `offline`), QoS 0 publishes (retained telemetry),
 //! one QoS 0 subscription to `set/#`, and keepalive pings.
 //!
-//! The broker comes from the build environment for now (`MQTT_HOST` as an IPv4
-//! address, optional `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS`). With no `MQTT_HOST`
-//! the client stays idle. BLE provisioning will replace this with stored settings.
+//! The broker comes from the stored device config (set over BLE). If that has no
+//! host, the build environment's `MQTT_HOST` (IPv4), `MQTT_PORT`, `MQTT_USER` and
+//! `MQTT_PASS` are used. With neither, the client waits. A config change reconnects.
 
 use alloc::format;
 use alloc::string::String;
@@ -324,6 +324,10 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
             None => String::from("[]"),
         }),
         ("unit", String::from(if fahrenheit { "F" } else { "C" })),
+        ("rssi", match crate::network::l1::WIFI_RSSI.load(Ordering::Relaxed) {
+            0 => String::from("null"),
+            r => format!("{r}"),
+        }),
     ];
     const PROBES: [&str; 4] = ["probe/1", "probe/2", "probe/3", "probe/4"];
     for (topic, t) in PROBES.iter().zip(state.probe_temp) {
@@ -332,25 +336,33 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
     out
 }
 
+#[derive(PartialEq)]
 struct Broker {
     addr: IpAddress,
     port: u16,
-    user: Option<&'static str>,
-    pass: Option<&'static str>,
+    user: Option<String>,
+    pass: Option<String>,
 }
 
-fn broker_from_build() -> Option<Broker> {
-    let host = option_env!("MQTT_HOST").filter(|h| !h.is_empty())?;
-    let mut octets = [0u8; 4];
-    let mut parts = host.split('.');
-    for o in octets.iter_mut() {
-        *o = parts.next()?.parse().ok()?;
+/// The broker to use now: the stored one, else the one compiled in.
+fn current_broker() -> Option<Broker> {
+    let some = |s: &str| (!s.is_empty()).then(|| String::from(s));
+    if let Some(cfg) = crate::device_config::DEVICE_CONFIG.anon_receiver().try_get()
+        && let Some(o) = crate::device_config::parse_ipv4(cfg.mqtt.host.as_str())
+    {
+        return Some(Broker {
+            addr: IpAddress::v4(o[0], o[1], o[2], o[3]),
+            port: cfg.mqtt.port,
+            user: some(cfg.mqtt.user.as_str()),
+            pass: some(cfg.mqtt.password.as_str()),
+        });
     }
+    let o = crate::device_config::parse_ipv4(option_env!("MQTT_HOST")?)?;
     Some(Broker {
-        addr: IpAddress::v4(octets[0], octets[1], octets[2], octets[3]),
+        addr: IpAddress::v4(o[0], o[1], o[2], o[3]),
         port: option_env!("MQTT_PORT").and_then(|p| p.parse().ok()).unwrap_or(1883),
-        user: option_env!("MQTT_USER").filter(|s| !s.is_empty()),
-        pass: option_env!("MQTT_PASS").filter(|s| !s.is_empty()),
+        user: option_env!("MQTT_USER").and_then(some),
+        pass: option_env!("MQTT_PASS").and_then(some),
     })
 }
 
@@ -362,6 +374,7 @@ enum SessionEnd {
     Io,
     Closed,
     Protocol,
+    BrokerChanged,
 }
 
 async fn send(sock: &mut TcpSocket<'_>, bytes: &[u8]) -> Result<(), SessionEnd> {
@@ -401,7 +414,7 @@ static CURRENT_TUNING: embassy_sync::blocking_mutex::Mutex<
 async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Result<(), SessionEnd> {
     let topic = |t: &str| format!("{ROOT}/{t}");
     sock.connect((b.addr, b.port)).await.map_err(|_| SessionEnd::Connect)?;
-    send(sock, &codec::connect(client_id, b.user, b.pass, &topic("status"), b"offline", KEEPALIVE_S)).await?;
+    send(sock, &codec::connect(client_id, b.user.as_deref(), b.pass.as_deref(), &topic("status"), b"offline", KEEPALIVE_S)).await?;
 
     let mut inbuf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 256];
@@ -475,6 +488,9 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
 
         if last_tele.elapsed() >= TELEMETRY_EVERY {
             last_tele = Instant::now();
+            if current_broker().as_ref() != Some(b) {
+                return Err(SessionEnd::BrokerChanged);
+            }
             let state = DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
             let status = HEATER_STATUS.lock(|s| *s.borrow());
             let fahrenheit = context().fahrenheit;
@@ -503,11 +519,6 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
 /// Runs forever inside the network task. Never awaits the stack's config-up
 /// signal (l3/mdns own that waker); polls it instead.
 pub async fn run(stack: Stack<'_>) -> ! {
-    let Some(broker) = broker_from_build() else {
-        info!("[mqtt] no MQTT_HOST in this build; client idle");
-        core::future::pending::<()>().await;
-        unreachable!()
-    };
     let mac = esp_hal::efuse::base_mac_address();
     let m = mac.as_bytes();
     let client_id = format!("freefall710-{:02x}{:02x}{:02x}", m[3], m[4], m[5]);
@@ -518,6 +529,10 @@ pub async fn run(stack: Stack<'_>) -> ! {
         while !stack.is_config_up() {
             Timer::after(Duration::from_secs(1)).await;
         }
+        let Some(broker) = current_broker() else {
+            Timer::after(Duration::from_secs(5)).await;
+            continue;
+        };
         let mut sock = TcpSocket::new(stack, &mut rx, &mut tx);
         sock.set_timeout(Some(Duration::from_secs(KEEPALIVE_S as u64 + 30)));
         let started = Instant::now();
