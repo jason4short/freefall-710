@@ -63,7 +63,7 @@ ELF="${RELEASE_DIR}/freefall_fw_${FREEFALL_MODEL}"
 IMAGE="${ELF}.ota.bin"
 
 echo "Building release firmware for ${FREEFALL_MODEL}..."
-cargo build --release
+if [ "$FREEFALL_MODEL" = "electric_710" ]; then cargo build --release --features ble; else cargo build --release; fi
 # Cargo writes every model to the same path, so keep a per-model copy.
 cp "${RELEASE_DIR}/freefall_fw" "$ELF"
 

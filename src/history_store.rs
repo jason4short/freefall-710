@@ -45,7 +45,12 @@ use crate::device_state::DeviceState;
 // At initial 5 second interval, 760 samples = ~1 hour of history before buffer fills.
 // Each time the buffer fills, interval doubles, and data is decimated to make more room.
 // At max 60 second interval, 760 samples = 12 hours of history
+#[cfg(not(model = "electric_710"))]
 pub const CAPACITY: usize = 760;
+// The 710 also runs BLE, which needs the static RAM; MQTT clients keep their own
+// long history, so the on-device buffer covers ~6 h at the 60 s interval.
+#[cfg(model = "electric_710")]
+pub const CAPACITY: usize = 384;
 
 /// Sampling interval ladder. Each fill of the buffer halves the effective
 /// sample count and advances the interval; once at MAX we stop decimating

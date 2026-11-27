@@ -35,6 +35,10 @@ fn main() {
     println!("cargo:rustc-cfg=model=\"{model}\"");
     println!("cargo:rustc-env=MODEL={model}");
     println!("cargo:rustc-env=HW_MODEL_NAME={hw_model_name}");
+    // The 710's phone setup is BLE; say so if a 710 image is built without it.
+    if model == "electric_710" && env::var("CARGO_FEATURE_BLE").is_err() {
+        println!("cargo:warning=electric_710 built without `--features ble`: no Bluetooth setup in this image");
+    }
     println!("cargo:rerun-if-env-changed=FREEFALL_DEV_API");
     println!("cargo:rustc-check-cfg=cfg(dev_api)");
     println!("cargo:rustc-check-cfg=cfg(freefall_sim)");

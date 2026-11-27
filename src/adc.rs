@@ -290,6 +290,11 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                         if !matches!(parsed_data.button_state, ButtonState::None) {
                             crate::heater::LOCAL_ARMED.store(true, core::sync::atomic::Ordering::Relaxed);
                         }
+                        #[cfg(all(model = "electric_710", feature = "ble"))]
+                        if matches!(parsed_data.button_state, ButtonState::Connect) {
+                            crate::ble::CONNECT_PRESSED_S
+                                .store((Instant::now().as_secs() as u32).max(1), core::sync::atomic::Ordering::Relaxed);
+                        }
 
                         // Generate button update events
                         let timeout = if !button_timeout

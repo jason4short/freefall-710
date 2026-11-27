@@ -130,6 +130,10 @@ pub async fn run(spawner: Spawner) -> ! {
     // Configure network stack
     let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, Default::default())
         .expect("Failed to initialize Wi-Fi controller");
+    // 710: BLE for WiFi setup from the phone, alongside WiFi (coex).
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    let ble_connector = esp_radio::ble::controller::BleConnector::new(peripherals.BT, Default::default())
+        .expect("Failed to initialize BLE controller");
     let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
@@ -253,6 +257,8 @@ pub async fn run(spawner: Spawner) -> ! {
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
     spawner.spawn(network::network_task(wifi_controller, interfaces, seed).unwrap());
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    spawner.spawn(crate::ble::ble_task(ble_connector).unwrap());
 
     // After an OTA, confirm the new firmware once healthy or roll back on timeout.
     spawner.spawn(ota::boot_check_task().unwrap());

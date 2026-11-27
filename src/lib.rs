@@ -7,6 +7,8 @@ pub mod buzzer;
 pub mod electric_710;
 #[cfg(model = "electric_710")]
 pub mod diag_710;
+#[cfg(all(model = "electric_710", feature = "ble"))]
+pub mod ble;
 pub mod encoder;
 pub mod fan;
 pub mod heater;

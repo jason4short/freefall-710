@@ -1,3 +1,19 @@
+## BLE setup (implemented, `src/ble.rs`, build with `--features ble`)
+
+Advertises as `FreeFall710-XXXX`. One GATT service, no pairing:
+
+| UUID | Name | Access | Content |
+|---|---|---|---|
+| `f00df710-0000-4c6f-9e1e-6d6173746572` | service | | |
+| `f00df710-0001-4c6f-9e1e-6d6173746572` | ssid | read, write | UTF-8, ≤ 32 bytes |
+| `f00df710-0002-4c6f-9e1e-6d6173746572` | password | write only | UTF-8, ≤ 64 bytes (cleared after apply) |
+| `f00df710-0003-4c6f-9e1e-6d6173746572` | apply | write | `0x01` saves and joins the network |
+| `f00df710-0004-4c6f-9e1e-6d6173746572` | status | read, notify | short text result |
+
+Apply only works within 5 minutes of a press of the **Connect** key (Down) on the
+smoker; otherwise status reads "press Connect on the smoker, then apply". The
+broker address is still a build setting; BLE does not set it yet.
+
 # FreeFall 710 device contract (MQTT)
 
 The interface between the smoker firmware and its clients: the iOS app
