@@ -128,7 +128,20 @@ pub async fn run(spawner: Spawner) -> ! {
         .replace(ota::OtaContext::new(flash, peripherals.SHA));
 
     // Configure network stack
-    let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, Default::default())
+    // 710: WiFi and BLE share a ~98 KB heap, so trim the WiFi driver's buffers
+    // (defaults: 10 static RX at ~1.6 KB each, 32 dynamic RX/TX, AMPDU on) to what a
+    // few hundred bytes a second of telemetry needs. Country US, not the driver's CN.
+    #[cfg(model = "electric_710")]
+    let wifi_config = esp_radio::wifi::ControllerConfig::default()
+        .with_static_rx_buf_num(5)
+        .with_dynamic_rx_buf_num(16)
+        .with_dynamic_tx_buf_num(16)
+        .with_ampdu_rx_enable(false)
+        .with_ampdu_tx_enable(false)
+        .with_country_info(esp_radio::wifi::CountryInfo::from(*b"US"));
+    #[cfg(not(model = "electric_710"))]
+    let wifi_config = Default::default();
+    let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, wifi_config)
         .expect("Failed to initialize Wi-Fi controller");
     // 710: BLE for WiFi setup from the phone, alongside WiFi (coex).
     #[cfg(all(model = "electric_710", feature = "ble"))]
