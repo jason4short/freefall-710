@@ -1,9 +1,13 @@
 //! Heating element control for electric smokers (Masterbuilt 710).
 //!
 //! The 710 switches its element through a single-pole mechanical relay on the
-//! power board (RY1), so control is on/off with a minimum time between
-//! switches to protect the relay contacts. Safety trips ignore that minimum
-//! and open the relay immediately.
+//! power board (RY1), so power is set by time proportioning: a PID computes a
+//! duty every step, and the relay is on for that share of a fixed window, with a
+//! minimum on and off time to protect the contacts. Safety trips ignore that
+//! minimum and open the relay immediately.
+//!
+//! Gains were chosen on the thermal bench (`tools/thermal_bench.html`) against a
+//! guessed oven model; refit them from a logged cook.
 //!
 //! The decision logic ([`HeaterLogic`]) is pure and independent of the board,
 //! so its safety behaviour is unit tested on the host. [`HeaterRelay`] is the
@@ -21,10 +25,43 @@ pub const MAX_SET_TEMP_C: f32 = 135.0;
 pub const MIN_SET_TEMP_C: f32 = 37.8;
 /// Chamber temperature that latches an over-temperature fault (~300 F).
 pub const OVERTEMP_TRIP_C: f32 = 149.0;
-/// Turn on when this far below the setpoint.
-pub const HYSTERESIS_C: f32 = 1.5;
-/// Minimum time between relay switches in normal regulation.
-pub const MIN_SWITCH_INTERVAL_MS: u64 = 30_000;
+/// Minimum time between relay switches in normal regulation (also the shortest
+/// on or off pulse inside a window).
+pub const MIN_SWITCH_INTERVAL_MS: u64 = 10_000;
+/// Time-proportioning window.
+pub const WINDOW_MS: u64 = 120_000;
+
+/// PID gains and the feed-forward model. Duty is 0.0..=1.0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PidTuning {
+    /// Duty per degree C of error.
+    pub kp: f32,
+    /// Duty per degree C of error per second.
+    pub ki: f32,
+    /// Duty per degree C per second of chamber rise (derivative on measurement).
+    pub kd: f32,
+    /// Feed-forward: element power, heat loss of the empty oven and the outside
+    /// air it is assumed to sit in. Duty to hold a setpoint is
+    /// `loss * (set - ambient) / power`, scaled by `ff_scale`.
+    pub ff_power_w: f32,
+    pub ff_loss_w_per_c: f32,
+    pub ff_ambient_c: f32,
+    /// Below 1 on purpose: a model that overestimates the loss overshoots, one
+    /// that underestimates it only warms up a little slower (thermal bench).
+    pub ff_scale: f32,
+}
+
+/// 3 %/F, 0.1 %/F per minute, no derivative; feed-forward from an 800 W element
+/// losing 5 W/C into 21 C air, scaled by 0.8. All of these are bench guesses.
+pub const DEFAULT_TUNING: PidTuning = PidTuning {
+    kp: 0.03 * 1.8,
+    ki: 0.001 * 1.8 / 60.0,
+    kd: 0.0,
+    ff_power_w: 800.0,
+    ff_loss_w_per_c: 5.0,
+    ff_ambient_c: 21.0,
+    ff_scale: 0.8,
+};
 /// A reading older than this counts as no reading.
 pub const SENSOR_STALE_MS: u64 = 10_000;
 /// Heating continuously for this long must raise the temperature by at least
@@ -65,7 +102,9 @@ pub enum HeaterReason {
     NoSetpoint,
     NoReading,
     DoorOpen,
+    /// Relay on for this part of the window.
     BelowSetpoint,
+    /// Relay off for the rest of the window.
     AtSetpoint,
     /// Wants to switch but the relay's minimum interval hasn't passed.
     Holding,
@@ -83,6 +122,13 @@ pub struct HeaterLogic {
     fault: Option<HeaterFault>,
     /// When the current continuous heating run started, and the temperature then.
     heating_since: Option<(u64, f32)>,
+    tuning: PidTuning,
+    /// Integral term, in duty.
+    integral: f32,
+    /// Previous chamber reading and its time, for the derivative and dt.
+    last_pid: Option<(u64, f32)>,
+    window_start_ms: u64,
+    duty: f32,
 }
 
 impl Default for HeaterLogic {
@@ -93,20 +139,78 @@ impl Default for HeaterLogic {
 
 impl HeaterLogic {
     pub const fn new() -> Self {
-        Self { relay_on: false, last_switch_ms: None, fault: None, heating_since: None }
+        Self::with_tuning(DEFAULT_TUNING)
+    }
+
+    pub const fn with_tuning(tuning: PidTuning) -> Self {
+        Self {
+            relay_on: false,
+            last_switch_ms: None,
+            fault: None,
+            heating_since: None,
+            tuning,
+            integral: 0.0,
+            last_pid: None,
+            window_start_ms: 0,
+            duty: 0.0,
+        }
     }
 
     pub fn fault(&self) -> Option<HeaterFault> {
         self.fault
     }
 
+    /// Duty the PID last asked for, 0.0..=1.0 (0 while off, faulted or the door is open).
+    pub fn duty(&self) -> f32 {
+        self.duty
+    }
+
+    pub fn set_tuning(&mut self, tuning: PidTuning) {
+        self.tuning = tuning;
+    }
+
+    /// Forgets the controller's history (integral, derivative, window).
+    fn reset_pid(&mut self) {
+        self.integral = 0.0;
+        self.last_pid = None;
+        self.duty = 0.0;
+    }
+
+    /// One PID update. Conditional integration (anti-windup): the integral only
+    /// moves when the output is not saturated, or when the error would bring it
+    /// back out of saturation.
+    fn pid(&mut self, temp: f32, set: f32, now_ms: u64) -> f32 {
+        let t = self.tuning;
+        let err = set - temp;
+        let (dt, rate) = match self.last_pid {
+            Some((at, prev)) if now_ms > at => {
+                let dt = ((now_ms - at) as f32 / 1000.0).min(5.0);
+                (dt, (temp - prev) / ((now_ms - at) as f32 / 1000.0))
+            }
+            _ => (0.0, 0.0),
+        };
+        self.last_pid = Some((now_ms, temp));
+        let ff = if t.ff_power_w > 0.0 {
+            (t.ff_scale * t.ff_loss_w_per_c * (set - t.ff_ambient_c) / t.ff_power_w).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let unsat = ff + t.kp * err + self.integral;
+        if (unsat < 1.0 || err < 0.0) && (unsat > 0.0 || err > 0.0) {
+            self.integral = (self.integral + t.ki * err * dt).clamp(-1.0, 1.0);
+        }
+        (ff + t.kp * err + self.integral - t.kd * rate).clamp(0.0, 1.0)
+    }
+
     pub fn step(&mut self, i: HeaterInputs) -> HeaterDecision {
         // Turning the smoker off is the only way to clear a latched fault.
         if !i.power_on {
             self.fault = None;
+            self.reset_pid();
             return self.force(false, HeaterReason::Off, i.now_ms);
         }
         if let Some(f) = self.fault {
+            self.reset_pid();
             return self.force(false, HeaterReason::Faulted(f), i.now_ms);
         }
 
@@ -126,9 +230,14 @@ impl HeaterLogic {
             return self.trip(HeaterFault::OverTemp, i.now_ms);
         }
         if !i.door_closed {
+            // Hold the integral; drop the derivative history so the cold air
+            // rushing in doesn't kick the output when the door closes.
+            self.last_pid = None;
+            self.duty = 0.0;
             return self.force(false, HeaterReason::DoorOpen, i.now_ms);
         }
         let Some(set) = i.set_temp_c.filter(|s| s.is_finite()) else {
+            self.reset_pid();
             return self.force(false, HeaterReason::NoSetpoint, i.now_ms);
         };
         let set = set.clamp(MIN_SET_TEMP_C, MAX_SET_TEMP_C);
@@ -144,8 +253,18 @@ impl HeaterLogic {
             self.heating_since = Some((i.now_ms, temp));
         }
 
-        // Regulation: hysteresis band, rate-limited by the relay interval.
-        let want = if self.relay_on { temp < set } else { temp < set - HYSTERESIS_C };
+        // Regulation: time-proportioned PID, rate-limited by the relay interval.
+        self.duty = self.pid(temp, set, i.now_ms);
+        if i.now_ms.saturating_sub(self.window_start_ms) >= WINDOW_MS {
+            self.window_start_ms = i.now_ms;
+        }
+        let mut on_ms = (self.duty * WINDOW_MS as f32) as u64;
+        if on_ms < MIN_SWITCH_INTERVAL_MS {
+            on_ms = 0;
+        } else if WINDOW_MS - on_ms < MIN_SWITCH_INTERVAL_MS {
+            on_ms = WINDOW_MS;
+        }
+        let want = i.now_ms - self.window_start_ms < on_ms;
         let reason = if want { HeaterReason::BelowSetpoint } else { HeaterReason::AtSetpoint };
         if want == self.relay_on {
             self.track_run(i.now_ms, temp);
@@ -284,15 +403,32 @@ mod tests {
     }
 
     #[freefall_test::test]
-    fn heats_when_cold_and_stops_at_setpoint() {
+    fn heats_flat_out_when_cold_and_rests_when_hot() {
         let mut h = HeaterLogic::new();
-        assert!(h.step(cooking(25.0, 0)).relay_on);
-        let d = h.step(cooking(110.0, 60 * S));
+        let d = h.step(cooking(25.0, 0));
+        assert_eq!(d, HeaterDecision { relay_on: true, reason: HeaterReason::BelowSetpoint });
+        assert_eq!(h.duty(), 1.0);
+        // Well above the setpoint: no duty, relay off once the interval allows.
+        let d = h.step(cooking(125.0, 60 * S));
         assert_eq!(d, HeaterDecision { relay_on: false, reason: HeaterReason::AtSetpoint });
-        // Inside the hysteresis band: stays off.
-        assert!(!h.step(cooking(109.0, 120 * S)).relay_on);
-        // Below the band: back on.
-        assert!(h.step(cooking(108.0, 180 * S)).relay_on);
+        assert_eq!(h.duty(), 0.0);
+    }
+
+    #[freefall_test::test]
+    fn holds_a_partial_duty_at_the_setpoint() {
+        // At the setpoint the feed-forward alone sets the duty; over one window the
+        // relay is on for about that share of it.
+        let mut h = HeaterLogic::new();
+        let mut on_s = 0;
+        for t in 0..(WINDOW_MS / S) {
+            if h.step(cooking(110.0, t * S)).relay_on {
+                on_s += 1;
+            }
+        }
+        let ff = DEFAULT_TUNING.ff_scale * DEFAULT_TUNING.ff_loss_w_per_c * (110.0 - 21.0)
+            / DEFAULT_TUNING.ff_power_w;
+        let expect = (ff * (WINDOW_MS / S) as f32) as i64;
+        assert!((on_s as i64 - expect).abs() <= 2, "on {on_s} s, expected ~{expect} s");
     }
 
     #[freefall_test::test]
@@ -307,11 +443,12 @@ mod tests {
     fn regulation_respects_the_relay_interval() {
         let mut h = HeaterLogic::new();
         assert!(h.step(cooking(25.0, 0)).relay_on);
-        let d = h.step(cooking(111.0, 10 * S));
+        let d = h.step(cooking(130.0, 5 * S));
         assert_eq!(d, HeaterDecision { relay_on: true, reason: HeaterReason::Holding });
-        assert!(!h.step(cooking(111.0, 30 * S)).relay_on);
-        let d = h.step(cooking(100.0, 40 * S));
+        assert!(!h.step(cooking(130.0, MIN_SWITCH_INTERVAL_MS)).relay_on);
+        let d = h.step(cooking(25.0, MIN_SWITCH_INTERVAL_MS + 5 * S));
         assert_eq!(d, HeaterDecision { relay_on: false, reason: HeaterReason::Holding });
+        assert!(h.step(cooking(25.0, 2 * MIN_SWITCH_INTERVAL_MS)).relay_on);
     }
 
     #[freefall_test::test]
@@ -324,9 +461,92 @@ mod tests {
 
     #[freefall_test::test]
     fn setpoint_is_clamped_to_the_stock_range() {
+        // A 500 F request regulates exactly like 275 F.
+        let mut a = HeaterLogic::new();
+        let mut b = HeaterLogic::new();
+        for t in 0..300 {
+            let temp = 120.0 + t as f32 * 0.05;
+            let da = a.step(HeaterInputs { set_temp_c: Some(260.0), ..cooking(temp, t * S) });
+            let db = b.step(HeaterInputs { set_temp_c: Some(MAX_SET_TEMP_C), ..cooking(temp, t * S) });
+            assert_eq!(da, db);
+            assert_eq!(a.duty(), b.duty());
+        }
+    }
+
+    #[freefall_test::test]
+    fn integral_does_not_wind_up_during_a_long_warmup() {
         let mut h = HeaterLogic::new();
-        let hot = HeaterInputs { set_temp_c: Some(260.0), ..cooking(136.0, 0) };
-        assert!(!h.step(hot).relay_on, "heated above 275 F");
+        // An hour at full power, warming slowly (the runaway check would trip on a
+        // flat reading), still far enough below the setpoint to stay saturated.
+        for t in 0..3600 {
+            h.step(cooking(25.0 + t as f32 * 0.02, t * S));
+        }
+        // Reaching the setpoint after an hour flat out: the duty is the
+        // feed-forward, not a stored-up integral that would overshoot.
+        h.step(cooking(110.0, 3600 * S));
+        let ff = DEFAULT_TUNING.ff_scale * DEFAULT_TUNING.ff_loss_w_per_c * (110.0 - 21.0)
+            / DEFAULT_TUNING.ff_power_w;
+        assert!((h.duty() - ff).abs() < 0.02, "duty {} vs ff {ff}", h.duty());
+    }
+
+    #[freefall_test::test]
+    fn integral_removes_a_steady_error() {
+        let mut h = HeaterLogic::new();
+        h.step(cooking(108.0, 0));
+        let first = h.duty();
+        for t in 1..1800 {
+            h.step(cooking(108.0, t * S));
+        }
+        assert!(h.duty() > first + 0.05, "duty {} stayed near {first}", h.duty());
+    }
+
+    /// Element and cabinet as on the thermal bench: 800 W into a 400 J/K element,
+    /// 15 W/K to a 9 kJ/K cabinet losing 5 W/K to 21 C air, 15 s sensor lag.
+    struct Oven {
+        element: f32,
+        cabinet: f32,
+        sensor: f32,
+    }
+
+    impl Oven {
+        fn step(&mut self, on: bool, dt: f32) {
+            let q = 15.0 * (self.element - self.cabinet);
+            self.element += ((if on { 800.0 } else { 0.0 }) - q) / 400.0 * dt;
+            self.cabinet += (q - 5.0 * (self.cabinet - 21.0)) / 9000.0 * dt;
+            self.sensor += (self.cabinet - self.sensor) * dt / 15.0;
+        }
+    }
+
+    #[freefall_test::test]
+    fn closed_loop_warms_up_and_holds_225f() {
+        let set = 107.2; // 225 F
+        let mut oven = Oven { element: 21.0, cabinet: 21.0, sensor: 21.0 };
+        let mut h = HeaterLogic::new();
+        let mut on = false;
+        let (mut switches, mut settled_at, mut worst) = (0, None, 0.0f32);
+        for t in 0..(4 * 3600) {
+            let d = h.step(HeaterInputs { set_temp_c: Some(set), ..cooking(oven.sensor, t * S) });
+            assert!(d.reason != HeaterReason::Faulted(HeaterFault::NoTempRise));
+            if d.relay_on != on {
+                switches += 1;
+                on = d.relay_on;
+            }
+            for _ in 0..10 {
+                oven.step(on, 0.1);
+            }
+            if settled_at.is_none() && (oven.cabinet - set).abs() < 1.5 {
+                settled_at = Some(t);
+            }
+            if let Some(s0) = settled_at
+                && t > s0 + 600
+            {
+                worst = worst.max((oven.cabinet - set).abs());
+            }
+        }
+        let settled = settled_at.expect("never reached 225 F");
+        assert!(settled < 45 * 60, "took {} min to warm up", settled / 60);
+        assert!(worst < 2.0, "strayed {worst} C after settling");
+        assert!(switches < 4 * 70, "{switches} relay switches in 4 h");
     }
 
     #[freefall_test::test]
