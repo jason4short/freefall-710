@@ -399,7 +399,7 @@ pub static CHAMBER_SAMPLE: embassy_sync::blocking_mutex::Mutex<
 /// state through the fan duty signal (0 or 100) so the UI and API show it.
 #[cfg(model = "electric_710")]
 #[embassy_executor::task]
-pub async fn heater_task(relay: &'static mut HeaterRelay<'static>) {
+pub async fn heater_task(relay: &'static mut HeaterRelay<'static>, mut wdt: esp_hal::rtc_cntl::Rwdt) {
     use embassy_time::{Duration, Instant, Timer};
 
     let mut logic = HeaterLogic::new();
@@ -409,6 +409,7 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>) {
     }
     loop {
         Timer::after(Duration::from_secs(1)).await;
+        wdt.feed();
         if let Some(t) = TUNING_UPDATE.try_take() {
             info!("heater: new PID gains {:?}", t);
             logic.set_tuning(t);

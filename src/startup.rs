@@ -264,8 +264,15 @@ pub async fn run(spawner: Spawner) -> ! {
 
     #[cfg(not(model = "electric_710"))]
     spawner.spawn(fan::fan_control_task(fan_ctrl).unwrap());
+    // Hardware watchdog for the heater: the heater task feeds it every second; if it
+    // stalls for 5 s the chip resets and the relay drops out (GPIO14 pull-down).
     #[cfg(model = "electric_710")]
-    spawner.spawn(heater::heater_task(heater_relay).unwrap());
+    {
+        let mut rtc = esp_hal::rtc_cntl::Rtc::new(peripherals.LPWR);
+        rtc.rwdt.set_timeout(esp_hal::rtc_cntl::RwdtStage::Stage0, esp_hal::time::Duration::from_secs(5));
+        rtc.rwdt.enable();
+        spawner.spawn(heater::heater_task(heater_relay, rtc.rwdt).unwrap());
+    }
     spawner.spawn(ui::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
