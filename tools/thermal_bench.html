@@ -137,7 +137,7 @@ canvas{display:block;width:100%}
     <fieldset>
       <legend>Planned PID tuning</legend>
       <label class="row">Kp, duty per °F of error <output id="kpOut"></output><input id="kp" type="range" min="0.5" max="8" step="0.25"></label>
-      <label class="row">Ki, duty per °F per minute <output id="kiOut"></output><input id="ki" type="range" min="0" max="0.5" step="0.01"></label>
+      <label class="row">Ki, duty per °F per minute <output id="kiOut"></output><input id="ki" type="range" min="0" max="1" step="0.01"></label>
       <label class="row">Kd, duty per °F/min of rise <output id="kdOut"></output><input id="kd" type="range" min="0" max="20" step="0.5"></label>
       <label class="row">Relay window <output id="winOut"></output><input id="win" type="range" min="30" max="300" step="10"></label>
       <label class="row">Minimum on or off time <output id="minOut"></output><input id="minon" type="range" min="2" max="30" step="1"></label>
@@ -150,7 +150,7 @@ canvas{display:block;width:100%}
       <label class="row">Heat loss (insulation) <output id="uaOut"></output><input id="ua" type="range" min="3" max="9" step="0.25"></label>
       <label class="row">Outside air <output id="ambOut"></output><input id="amb" type="range" min="20" max="100" step="5"></label>
       <label class="row">Controller's model error <output id="errOut"></output><input id="err" type="range" min="-30" max="30" step="1"></label>
-      <p class="hint">Model error is how wrong the firmware's idea of the empty oven's heat loss is. It skews feed-forward and the food estimate.</p>
+      <p class="hint">Model error is how wrong the food estimator's idea of the empty oven's heat loss is. (Feed-forward uses the firmware's fixed constants.)</p>
     </fieldset>
   </aside>
 
@@ -186,9 +186,9 @@ canvas{display:block;width:100%}
 
     <div class="notes">
       <p><b>Stock 3.2.00 PID</b> follows the decompiled firmware: integer °F, 1 °C sensor steps, an 8 s smoothed reading, gains 120/100/40, recomputed once per 200 s window, full heat below setpoint while the door is open, and the integral frozen for 10 min after a door opening that loses more than 50 °F.</p>
-      <p><b>FreeFall today</b> is <code>heater.rs</code> as committed: 1.5 °C hysteresis, 30 s minimum between switches, heat off with the door open, latched trips for over-temperature (149 °C), lost sensor and no temperature rise.</p>
-      <p><b>FreeFall planned</b> keeps those safety rules and replaces the on/off band with a time-proportioned PID recomputed every second, with anti-windup and optional feed-forward.</p>
-      <p><b>The oven model is a guess,</b> sized from the 710's behavior in the logged cook: a 400 J/K element coupled at 15 W/K to a 9 kJ/K cabinet, losing 5 W/K to outside air (45 W/K more with the door open). Food is a two-layer lump (surface and core) with optional surface evaporation for the stall. Replace these with numbers fitted from a real cook before trusting any tuning.</p>
+      <p><b>FreeFall 710 PID</b> is <code>heater.rs</code> as shipped: a time-proportioned PID recomputed every second on a 120 s window with a 10 s minimum pulse, derivative on a 30 s smoothed rise rate, anti-windup and the firmware's feed-forward. Defaults Kp 3, Ki 0.35, Kd 5 reached 225 °F on the real smoker with no overshoot. Same safety trips: heat off with the door open, latched over-temperature (149 °C), lost sensor and no temperature rise.</p>
+      <p><b>FreeFall early</b> is the first firmware's on/off band (1.5 °C hysteresis, 30 s minimum between switches), kept for comparison.</p>
+      <p><b>The oven model is fitted to a real heat test</b> (<code>tools/tuning/fit_oven.py</code>, 1 °C RMS): an 804 J/K element coupled at only 4.5 W/K to a 4.8 kJ/K cabinet, a 75 s sensor lag, and heat loss raised to 5.75 W/K to match the 225 °F runs (40 W/K more with the door open). The slow element is why a full-power warm-up coasts past the setpoint and why the derivative matters. Food is a two-layer lump (surface and core) with optional surface evaporation for the stall.</p>
     </div>
   </section>
 </main>
@@ -201,8 +201,13 @@ const C2F=c=>c*1.8+32, F2C=f=>(f-32)/1.8, clamp=(x,a,b)=>Math.min(b,Math.max(a,x
 const LB=0.4536;
 
 // ---------- parameters ----------
-const M={P:800,Ua:5,UaDoor:45,Ce:400,Ge:15,Cc:9000,tauS:15,ambF:70,noise:0.25,err:0};
-const T={kp:2,ki:0.1,kd:0,win:120,minOn:10,ff:true};
+// Oven fitted to the first real heat test (2026-11-27, 1 C RMS), heat loss x1.35 to
+// match the 225 F runs: tools/tuning/fit_oven.py.
+const M={P:800,Ua:5.75,UaDoor:40,Ce:804,Ge:4.5,Cc:4775,tauS:75,ambF:62,noise:0.25,err:0};
+// Firmware defaults (heater.rs DEFAULT_TUNING), verified on the oven.
+const T={kp:3,ki:0.35,kd:5,rateTau:30,win:120,minOn:10,ff:true};
+// Firmware feed-forward constants: 0.9 x 4.3 W/C x (set - 21 C) / 800 W.
+const FF={scale:0.9,loss:4.3,ambC:21,P:800};
 const SCEN={
   empty:{food:0,stall:false,target:165,doorEvery:0},
   chicken:{food:4,stall:false,target:165,doorEvery:0},
@@ -283,7 +288,7 @@ class Stock{
 }
 
 class FreeFall{
-  constructor(kind){this.kind=kind;this.name=kind==="bang"?"FreeFall today (on/off)":"FreeFall planned (PID)";this.reset()}
+  constructor(kind){this.kind=kind;this.name=kind==="bang"?"FreeFall early (on/off)":"FreeFall 710 PID";this.reset()}
   reset(){Object.assign(this,{fault:null,relay:false,lastSw:-1e9,heatSince:null,sample:null,sub:[],I:0,winStart:0,duty:0,
     pvPrev:null,reason:"Starting",n:0})}
   tick(t,raw,svF,door){
@@ -317,9 +322,12 @@ class FreeFall{
   }
   pidWant(t,temp,sv){
     const kp=T.kp/100*1.8, ki=T.ki/100*1.8/60, kd=T.kd/100*1.8;
-    const e=sv-temp, rate=this.pvPrev===null?0:(temp-this.pvPrev)*60;
+    const e=sv-temp, raw=this.pvPrev===null?0:(temp-this.pvPrev)*60;
+    // Rise rate smoothed over T.rateTau seconds (1 s steps), as in the firmware.
+    this.rate=(this.rate??0)+(raw-(this.rate??0))/Math.max(1,T.rateTau);
+    const rate=this.rate;
     this.pvPrev=temp;
-    const ff=T.ff?clamp(est.uaNom()*(sv-ambC())/M.P,0,1):0;
+    const ff=T.ff?clamp(FF.scale*FF.loss*(sv-FF.ambC)/FF.P,0,1):0;
     const u0=ff+kp*e+this.I;
     if((u0<1||e<0)&&(u0>0||e>0))this.I=clamp(this.I+ki*e,-1,1);
     this.duty=clamp(ff+kp*e+this.I-kd*rate,0,1);
