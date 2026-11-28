@@ -1,3 +1,4 @@
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
@@ -60,8 +61,13 @@ pub async fn buzzer_task(
         })
         .unwrap();
 
+    let mut pending = None;
     loop {
-        match BUZZ_CMD.wait().await {
+        let cmd = match pending.take() {
+            Some(cmd) => cmd,
+            None => BUZZ_CMD.wait().await,
+        };
+        match cmd {
             BuzzerCommand::Idle => {
                 let _ = channel.set_duty(0);
             }
@@ -70,17 +76,27 @@ pub async fn buzzer_task(
             }
             BuzzerCommand::BeepOnce(duration) => {
                 let _ = channel.set_duty(50);
-                Timer::after(duration).await;
+                if let Either::Second(next) = select(Timer::after(duration), BUZZ_CMD.wait()).await {
+                    pending = Some(next);
+                }
                 let _ = channel.set_duty(0);
             }
-            BuzzerCommand::BeepContinuous(period_on, period_off) => {
-                while !BUZZ_CMD.signaled() {
-                    let _ = channel.set_duty(50);
-                    Timer::after(period_on).await;
+            BuzzerCommand::BeepContinuous(period_on, period_off) => loop {
+                let _ = channel.set_duty(50);
+                if let Either::Second(next) = select(Timer::after(period_on), BUZZ_CMD.wait()).await
+                {
                     let _ = channel.set_duty(0);
-                    Timer::after(period_off).await;
+                    pending = Some(next);
+                    break;
                 }
-            }
+                let _ = channel.set_duty(0);
+                if let Either::Second(next) =
+                    select(Timer::after(period_off), BUZZ_CMD.wait()).await
+                {
+                    pending = Some(next);
+                    break;
+                }
+            },
         }
     }
 }

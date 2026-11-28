@@ -108,6 +108,10 @@ const ANIM_END: u64 = 10_000;
 /// Probe alarm re-arms this far under the target (5 F).
 const REARM_C: f32 = 5.0 / 1.8;
 const MAX_TIMER_MIN: u16 = 99 * 60 + 59;
+/// How long `on_inputs` ignores stale `power_on` while waiting for `device_state`
+/// to process a panel-initiated power change.
+const POWER_SYNC_MS: u64 = 1_000;
+const POWER_ON_BEEP_MS: u32 = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -163,6 +167,8 @@ pub struct Panel {
     alarm_sounding: bool,
     pair_until: u64,
     disconnected_since: Option<u64>,
+    /// Panel-initiated power change waiting for `device_state` to catch up.
+    pending_power: Option<(bool, u64)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -293,6 +299,7 @@ impl Panel {
             alarm_sounding: false,
             pair_until: 0,
             disconnected_since: None,
+            pending_power: None,
         }
     }
 
@@ -419,6 +426,7 @@ impl Panel {
                 match key {
                     Key::Power => {
                         let _ = cmds.push(Cmd::Power(false));
+                        self.pending_power = Some((false, now));
                         self.turn_off(&mut cmds);
                     }
                     Key::Connect => {
@@ -445,12 +453,16 @@ impl Panel {
         if !self.on {
             if key == Key::Power {
                 let _ = cmds.push(Cmd::Power(true));
-                self.power_on(now);
+                self.pending_power = Some((true, now));
+                self.power_on(now, cmds);
             }
             return;
         }
         if self.alarm_active() && key != Key::Power {
             self.silence(cmds);
+            if self.mode != Mode::Idle {
+                self.edit_since = now;
+            }
             return;
         }
         // In an editor, any key saves first. The editor's own key (and Power)
@@ -494,12 +506,13 @@ impl Panel {
         }
     }
 
-    fn power_on(&mut self, now: u64) {
+    fn power_on(&mut self, now: u64, cmds: &mut Cmds) {
         self.on = true;
         self.mode = Mode::Idle;
         self.go_page(Page::Chamber, now);
         self.message = None;
         self.start_animation(now);
+        let _ = cmds.push(Cmd::Beep(POWER_ON_BEEP_MS));
     }
 
     pub fn on_knob(&mut self, up: bool, interval_ms: u32, now: u64) -> Cmds {
@@ -509,6 +522,9 @@ impl Panel {
         }
         if self.alarm_active() {
             self.silence(&mut cmds);
+            if self.mode != Mode::Idle {
+                self.edit_since = now;
+            }
             return cmds;
         }
         let f = self.f();
@@ -555,12 +571,19 @@ impl Panel {
         } else if self.disconnected_since.is_none() {
             self.disconnected_since = Some(now);
         }
-        if inp.power_on && !self.on {
-            self.power_on(now);
-        } else if !inp.power_on && self.on {
-            self.turn_off(&mut cmds);
+        if let Some((target, since)) = self.pending_power
+            && (inp.power_on == target || now.saturating_sub(since) >= POWER_SYNC_MS)
+        {
+            self.pending_power = None;
         }
-        if self.on && inp.door_open != was.door_open {
+        if self.pending_power.is_none() {
+            if inp.power_on && !self.on {
+                self.power_on(now, &mut cmds);
+            } else if !inp.power_on && self.on {
+                self.turn_off(&mut cmds);
+            }
+        }
+        if self.on && inp.door_open != was.door_open && !self.alarm_sounding {
             let _ = cmds.push(Cmd::Beep(50));
         }
         if let Mode::EditProbe(p, _) = self.mode
@@ -853,7 +876,7 @@ mod tests {
         assert!(cmds.is_empty(), "the skipping press powered on: {cmds:?}");
         assert!(!p.frame(1_200).1);
         // The next press acts.
-        assert_eq!(press(&mut p, Key::Power, 2_000).as_slice(), &[Cmd::Power(true)]);
+        assert_eq!(press(&mut p, Key::Power, 2_000).as_slice(), &[Cmd::Power(true), Cmd::Beep(POWER_ON_BEEP_MS)]);
         // And the power-on animation is skippable by the knob too.
         assert!(p.on_knob(true, 500, 2_500).is_empty());
         assert_eq!(p.mode(), Mode::Idle);
@@ -864,7 +887,7 @@ mod tests {
         let mut p = Panel::new(0);
         p.tick(ANIM_END);
         let cmds = press(&mut p, Key::Power, 20_000);
-        assert_eq!(cmds.as_slice(), &[Cmd::Power(true)]);
+        assert_eq!(cmds.as_slice(), &[Cmd::Power(true), Cmd::Beep(POWER_ON_BEEP_MS)]);
         assert!(p.is_on());
         assert_eq!(text_of(&p.frame(20_100 + 5_500).0), norm([' ', '7', '1', '0']));
     }
@@ -1143,5 +1166,40 @@ mod tests {
         assert_eq!(hours_minutes(90), [' ', '1', '3', '0']);
         assert_eq!(hours_minutes(12 * 60 + 5), ['1', '2', '0', '5']);
         assert_eq!(number(-5), [' ', ' ', '-', '5']);
+    }
+
+    #[freefall_test::test]
+    fn stale_inputs_do_not_revert_panel_power_changes() {
+        let mut p = Panel::new(0);
+        p.tick(ANIM_END);
+        // Power on from the panel while device_state still reports off.
+        let cmds = press(&mut p, Key::Power, 20_000);
+        assert_eq!(cmds.as_slice(), &[Cmd::Power(true), Cmd::Beep(POWER_ON_BEEP_MS)]);
+        assert!(p.is_on());
+        assert!(p.on_inputs(Inputs::off(), 20_150).is_empty());
+        assert!(p.is_on(), "stale off input turned panel back off");
+
+        // Once device_state catches up, a later app power-off takes effect.
+        p.on_inputs(cooking(), 20_200);
+        p.on_inputs(Inputs::off(), 20_250);
+        assert!(!p.is_on());
+
+        // Same for turning off from the panel while device_state still reports on.
+        p.on_inputs(cooking(), 30_000);
+        p.tick(30_000 + ANIM_END);
+        p.on_key(Key::Power, KeyEvent::Down, 50_000);
+        assert_eq!(p.on_key(Key::Power, KeyEvent::Hold, 53_000).as_slice(), &[Cmd::Power(false)]);
+        assert!(!p.is_on());
+        assert!(p.on_inputs(cooking(), 53_050).is_empty());
+        assert!(!p.is_on(), "stale on input turned panel back on");
+    }
+
+    #[freefall_test::test]
+    fn door_change_during_alarm_does_not_interrupt_the_buzzer() {
+        let (mut p, now) = on_panel();
+        p.on_inputs(Inputs { timer: Some((1_000, now)), ..cooking() }, now);
+        assert_eq!(p.tick(now + 1_000).as_slice(), &[Cmd::Alarm(true)]);
+        let cmds = p.on_inputs(Inputs { timer: Some((1_000, now)), door_open: true, ..cooking() }, now + 1_100);
+        assert!(!cmds.iter().any(|c| matches!(c, Cmd::Beep(_))), "{cmds:?}");
     }
 }

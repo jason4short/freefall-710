@@ -478,7 +478,7 @@ impl Default for DeviceConfig {
             feedback_source: FeedbackSourceConfig::default(),
 
             lid_switch_enable: true,
-            display_auto_cycle: true,
+            display_auto_cycle: !cfg!(model = "electric_710"),
             temp_unit: TemperatureUnit::Fahrenheit,
             wifi_config: match (option_env!("DEFAULT_SSID"), option_env!("DEFAULT_PASSWORD")) {
                 (Some(ssid), Some(password)) if !ssid.is_empty() && !password.is_empty() => {

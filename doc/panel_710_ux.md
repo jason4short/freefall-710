@@ -43,12 +43,12 @@ Keys: Left = Temp, Right = Timer, Up = Probe, Down = Connect, Center = Power.
 
 | # | Change | Notes |
 |---|---|---|
-| K1 | **Auto-cycle off.** Change the default `display_auto_cycle` to `false`. | Stored config: clear or set it once on the installed unit. |
+| K1 | **Auto-cycle off.** The 710 panel has no auto-cycle; `display_auto_cycle` also defaults to `false` on the 710. | The stored flag is ignored by the 710 panel. |
 | K2 | **Chamber page alternates** reading 5 s (TEMP steady) / setpoint 2 s (TEMP blinking), or ` OFF` if no setpoint. | |
 | K3 | **Knob on the chamber page sets the setpoint directly.** The first detent shows the setpoint, or the remembered/default value if none is set. Saves **2 s after the last detent**; Power or Temp saves at once. Below the minimum → ` OFF`; saving OFF clears the setpoint. | Replaces the Temp editor. |
 | K4 | **Knob steps 1 / 5 / 10°** by detent interval: ≥150 ms / 55–149 ms / <55 ms. 5 and 10 snap to multiples. | `ui.rs temp_increment`; also used for probe targets. |
 | K5 | **Setpoint range 100–275 °F** (38–135 °C) in the UI *and* HTTP/MQTT, matching what `heater.rs` obeys. | `ui.rs set_temp_range`, `control.rs SET_TEMP_RANGE_C` + MQTT command path. Today 400 is accepted and silently clamped to 275. |
-| K6 | **Temp key**: on a probe or timer page → chamber page. On the chamber page → flash the setpoint (or ` OFF`) for 2 s, read-only. | |
+| K6 | **Temp key**: on a probe or timer page → chamber page. On the chamber page → flash the setpoint for 2 s; with no setpoint, resume the last one (and flash it). | |
 | K7 | **Probe key cycles views**: first press → first plugged probe; then 1→2→3→4→1 whether plugged or not. Unplugged = ` -- `. MPn lit. | No editor on the Probe key. |
 | K8 | **Knob on a probe page edits that probe's target** (MPn blinks). Saves after **5 s** or on a Probe press, and stays on that probe. Below 100 °F → ` OFF` = clear the target. Range **100–210 °F**. Nothing happens on an unplugged probe. | |
 | K9 | **Probe page alternates** reading 5 s (MPn steady) / target 2 s (MPn blinking) when a target is set. | |

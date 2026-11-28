@@ -172,7 +172,7 @@ pub async fn run(spawner: Spawner) -> ! {
 
     // 710 GS1621 LCD, bit-banged by stock on CS=4 / WR=16 / DATA=17, backlight 13.
     // Same protocol as the Gravity panel, so the SPI driver applies: WR is the clock.
-    // The glass's segment map differs from the Gravity's and is not decoded yet.
+    // The 710 glass (font, cells, icons) is decoded in electric_710.rs.
     #[cfg(model = "electric_710")]
     let lcd_display = ui::Display::new(
         peripherals.SPI3.into(),

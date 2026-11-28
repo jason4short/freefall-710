@@ -20,9 +20,9 @@ use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 use log::{error, info};
 
 /// Highest setpoint accepted (275 F, the stock controller's maximum).
-pub const MAX_SET_TEMP_C: f32 = 135.0;
+pub const MAX_SET_TEMP_C: f32 = crate::thermistor::degrees_f_to_c(275.0);
 /// Lowest setpoint accepted (100 F, the stock controller's minimum).
-pub const MIN_SET_TEMP_C: f32 = 37.8;
+pub const MIN_SET_TEMP_C: f32 = crate::thermistor::degrees_f_to_c(100.0);
 /// Chamber temperature that latches an over-temperature fault (~300 F).
 pub const OVERTEMP_TRIP_C: f32 = 149.0;
 /// Minimum time between relay switches in normal regulation (also the shortest
@@ -148,6 +148,10 @@ pub struct HeaterLogic {
     /// Smoothed rise rate, C/s.
     rate: f32,
     window_start_ms: u64,
+    /// True once a regulation window is active; cleared whenever regulation is
+    /// paused (off, fault, door open, no reading/setpoint) so resuming starts a
+    /// fresh window immediately.
+    window_active: bool,
     duty: f32,
     /// Last P, I, D and feed-forward contributions, in duty.
     terms: PidTerms,
@@ -186,6 +190,7 @@ impl HeaterLogic {
             last_pid: None,
             rate: 0.0,
             window_start_ms: 0,
+            window_active: false,
             duty: 0.0,
             terms: PidTerms { p: 0.0, i: 0.0, d: 0.0, ff: 0.0 },
             missing_since: None,
@@ -258,10 +263,12 @@ impl HeaterLogic {
         if !i.power_on {
             self.fault = None;
             self.missing_since = None;
+            self.window_active = false;
             self.reset_pid();
             return self.force(false, HeaterReason::Off, i.now_ms);
         }
         if let Some(f) = self.fault {
+            self.window_active = false;
             self.reset_pid();
             return self.force(false, HeaterReason::Faulted(f), i.now_ms);
         }
@@ -273,6 +280,7 @@ impl HeaterLogic {
 
         // Immediate trips: these never wait for the relay interval.
         let Some(temp) = temp else {
+            self.window_active = false;
             if self.relay_on {
                 let since = *self.missing_since.get_or_insert(i.now_ms);
                 if i.now_ms.saturating_sub(since) >= SENSOR_LOST_DEBOUNCE_MS {
@@ -285,17 +293,20 @@ impl HeaterLogic {
         };
         self.missing_since = None;
         if temp >= OVERTEMP_TRIP_C {
+            self.window_active = false;
             return self.trip(HeaterFault::OverTemp, i.now_ms);
         }
         if !i.door_closed {
             // Hold the integral; drop the derivative history so the cold air
             // rushing in doesn't kick the output when the door closes.
+            self.window_active = false;
             self.last_pid = None;
             self.rate = 0.0;
             self.duty = 0.0;
             return self.force(false, HeaterReason::DoorOpen, i.now_ms);
         }
         let Some(set) = i.set_temp_c.filter(|s| s.is_finite()) else {
+            self.window_active = false;
             self.reset_pid();
             return self.force(false, HeaterReason::NoSetpoint, i.now_ms);
         };
@@ -307,6 +318,7 @@ impl HeaterLogic {
             && i.now_ms.saturating_sub(since) >= RUNAWAY_WINDOW_MS
         {
             if temp - start_temp < RUNAWAY_MIN_RISE_C && set - temp > RUNAWAY_GAP_C {
+                self.window_active = false;
                 return self.trip(HeaterFault::NoTempRise, i.now_ms);
             }
             self.heating_since = Some((i.now_ms, temp));
@@ -314,8 +326,9 @@ impl HeaterLogic {
 
         // Regulation: time-proportioned PID, rate-limited by the relay interval.
         self.duty = self.pid(temp, set, i.now_ms);
-        if i.now_ms.saturating_sub(self.window_start_ms) >= WINDOW_MS {
+        if !self.window_active || i.now_ms.saturating_sub(self.window_start_ms) >= WINDOW_MS {
             self.window_start_ms = i.now_ms;
+            self.window_active = true;
         }
         let mut on_ms = (self.duty * WINDOW_MS as f32) as u64;
         if on_ms < MIN_SWITCH_INTERVAL_MS {
@@ -323,7 +336,7 @@ impl HeaterLogic {
         } else if WINDOW_MS - on_ms < MIN_SWITCH_INTERVAL_MS {
             on_ms = WINDOW_MS;
         }
-        let want = i.now_ms - self.window_start_ms < on_ms;
+        let want = i.now_ms.saturating_sub(self.window_start_ms) < on_ms;
         let reason = if want { HeaterReason::BelowSetpoint } else { HeaterReason::AtSetpoint };
         if want == self.relay_on {
             self.track_run(i.now_ms, temp);
@@ -437,16 +450,53 @@ pub static CHAMBER_SAMPLE: embassy_sync::blocking_mutex::Mutex<
 #[cfg(model = "electric_710")]
 #[embassy_executor::task]
 pub async fn heater_task(relay: &'static mut HeaterRelay<'static>, mut wdt: esp_hal::rtc_cntl::Rwdt) {
+    use embassy_futures::select::{Either, select};
     use embassy_time::{Duration, Instant, Timer};
 
     let mut logic = HeaterLogic::new();
     let mut last_reason = None;
+    // A real receiver so power, setpoint and door changes act at once; without a
+    // free receiver slot fall back to the once-a-second step.
+    let mut state_rx = crate::device_state::DEVICE_STATE_CHANGE.receiver();
+    if state_rx.is_none() {
+        error!("heater: no free device-state receiver; stepping once a second only");
+    }
+    let mut last_ctrl: Option<(bool, Option<f32>, bool)> = None;
+    let mut next_tick = Instant::now() + Duration::from_secs(1);
+
     if !OUTPUT_ENABLED {
         info!("heater: output disabled in this build (no cfg heater_enable); relay stays off");
     }
     loop {
-        Timer::after(Duration::from_secs(1)).await;
-        wdt.feed();
+        let woken = match state_rx.as_mut() {
+            Some(rx) => select(Timer::at(next_tick), rx.changed()).await,
+            None => {
+                Timer::at(next_tick).await;
+                Either::First(())
+            }
+        };
+        let read_ctrl = |s: crate::device_state::DeviceState| {
+            (s.power_on, s.set_temp, s.lid_state == crate::DoorState::Closed)
+        };
+        let (power_on, set_temp_c, door_closed) = match &woken {
+            Either::First(()) => {
+                wdt.feed();
+                next_tick = Instant::now() + Duration::from_secs(1);
+                crate::device_state::DEVICE_STATE_CHANGE
+                    .anon_receiver()
+                    .try_get()
+                    .map_or((false, None, true), read_ctrl)
+            }
+            Either::Second(s) => {
+                let ctrl = read_ctrl(*s);
+                if last_ctrl == Some(ctrl) {
+                    continue;
+                }
+                ctrl
+            }
+        };
+        last_ctrl = Some((power_on, set_temp_c, door_closed));
+
         if let Some(t) = TUNING_UPDATE.try_take() {
             info!("heater: new PID gains {:?}", t);
             logic.set_tuning(t);
@@ -456,12 +506,6 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>, mut wdt: esp_
             .try_get()
             .map(|c| c.lid_switch_enable)
             .unwrap_or(true);
-        let (power_on, set_temp_c, door_closed) = crate::device_state::DEVICE_STATE_CHANGE
-            .anon_receiver()
-            .try_get()
-            .map_or((false, None, true), |s| {
-                (s.power_on, s.set_temp, s.lid_state == crate::DoorState::Closed)
-            });
         let decision = logic.step(HeaterInputs {
             power_on,
             set_temp_c,
@@ -776,5 +820,24 @@ mod tests {
             temp += 0.5;
             t += 10 * S;
         }
+    }
+
+    #[freefall_test::test]
+    fn stock_fahrenheit_endpoints_fit_within_the_c_bounds() {
+        let min_f_in_c = (100.0 - 32.0) / 1.8;
+        let max_f_in_c = (275.0 - 32.0) / 1.8;
+        assert!((MIN_SET_TEMP_C..=MAX_SET_TEMP_C).contains(&min_f_in_c));
+        assert!((MIN_SET_TEMP_C..=MAX_SET_TEMP_C).contains(&max_f_in_c));
+    }
+
+    #[freefall_test::test]
+    fn resuming_after_door_open_starts_a_fresh_window() {
+        let mut h = HeaterLogic::new();
+        // Hold near setpoint (partial duty ~0.4) from t=0 to t=5s, then open the door
+        // until t=90s (past the ~48s on-time of the old window).
+        assert!(h.step(cooking(110.0, 0)).relay_on);
+        assert!(!h.step(HeaterInputs { door_closed: false, ..cooking(110.0, 5 * S) }).relay_on);
+        let d = h.step(cooking(110.0, 90 * S));
+        assert!(d.relay_on, "fresh window should energize immediately: {d:?}");
     }
 }

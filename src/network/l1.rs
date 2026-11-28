@@ -261,8 +261,11 @@ pub static NETWORK_KICK: embassy_sync::signal::Signal<CriticalSectionRawMutex, (
 /// packet from it restarts the network stack; after `WATCHDOG_REBOOT_AFTER`
 /// restarts in a row with no recovery, and only while the smoker is off, the
 /// chip reboots (a reboot always comes up with the heater off).
+#[cfg(all(model = "electric_710", feature = "ble"))]
 const WATCHDOG_SILENCE_S: u32 = 180;
+#[cfg(all(model = "electric_710", feature = "ble"))]
 const WATCHDOG_REBOOT_AFTER: u32 = 3;
+#[cfg(all(model = "electric_710", feature = "ble"))]
 static WATCHDOG_RESTARTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Last station RSSI in dBm, sampled every 10 s while connected; 0 = unknown.

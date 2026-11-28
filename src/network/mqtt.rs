@@ -525,25 +525,27 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
                     last.clear(); // publish everything fresh
                 }
                 codec::PUBLISH => {
+                    let mut send_action = Action::None;
                     let reply = codec::publish_parts(flags, &inbuf[body.clone()]).and_then(|(t, payload)| {
                         let name = t.strip_prefix(ROOT)?.strip_prefix("/set/")?;
                         let (action, ack) = handle_command(name, payload, &context());
                         info!("[mqtt] set/{name} -> {:?}", action);
-                        match action {
-                            Action::SetTemp(c) => {
-                                let _ = SERVER_DEVICE_STATE_UPDATE.try_send(ServerDeviceStateUpdate::SetTemp(c));
-                            }
-                            Action::Power(on) => {
-                                let _ = SERVER_DEVICE_STATE_UPDATE.try_send(ServerDeviceStateUpdate::Power(on));
-                            }
-                            Action::Tuning(t) => {
-                                CURRENT_TUNING.lock(|c| c.replace(t));
-                                heater::TUNING_UPDATE.signal(t);
-                            }
-                            Action::None => {}
-                        }
+                        send_action = action;
                         Some(ack)
                     });
+                    match send_action {
+                        Action::SetTemp(c) => {
+                            SERVER_DEVICE_STATE_UPDATE.send(ServerDeviceStateUpdate::SetTemp(c)).await;
+                        }
+                        Action::Power(on) => {
+                            SERVER_DEVICE_STATE_UPDATE.send(ServerDeviceStateUpdate::Power(on)).await;
+                        }
+                        Action::Tuning(t) => {
+                            CURRENT_TUNING.lock(|c| c.replace(t));
+                            heater::TUNING_UPDATE.signal(t);
+                        }
+                        Action::None => {}
+                    }
                     if let Some(ack) = reply {
                         send(sock, &codec::publish(&topic("ack"), ack.as_bytes(), false)).await?;
                         last_tx = Instant::now();

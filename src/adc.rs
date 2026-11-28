@@ -276,15 +276,18 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
         match embassy_time::with_timeout(Duration::from_millis(10), adc_uart.read_async(&mut buf))
             .await
         {
-            Ok(adc_rslt) => {
-                // Ignore RX errors; only accumulate bytes on a successful read
-                if adc_rslt.is_ok() && buf_pos < adc_mesg_raw.len() {
-                    adc_mesg_raw[buf_pos] = buf[0];
-                    buf_pos += 1;
+            Ok(Ok(_)) => {
+                // Re-sync on the header byte if starting a fresh frame, and reset
+                // immediately after 16 bytes so back-to-back frames still decode.
+                if buf_pos == 0 && buf[0] != 0xe1 {
+                    continue;
+                }
+                adc_mesg_raw[buf_pos] = buf[0];
+                buf_pos += 1;
 
-                    if buf_pos == adc_mesg_raw.len()
-                        && let Some(parsed_data) = parse_adc_data(&adc_mesg_raw)
-                    {
+                if buf_pos == adc_mesg_raw.len() {
+                    buf_pos = 0;
+                    if let Some(parsed_data) = parse_adc_data(&adc_mesg_raw) {
                         RAW_CHANNELS.lock(|raw| raw.replace(Some(parsed_data.channel_values)));
                         #[cfg(model = "electric_710")]
                         if !matches!(parsed_data.button_state, ButtonState::None) {
@@ -440,8 +443,8 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                     }
                 }
             }
-            Err(_) => {
-                // Timeout error, clear buffer position
+            Ok(Err(_)) | Err(_) => {
+                // RX or timeout error, clear buffer position
                 buf_pos = 0;
             }
         }
