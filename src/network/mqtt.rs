@@ -341,6 +341,9 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
             r => format!("{r}"),
         }),
     ];
+    // Free heap in bytes (diagnostic: WiFi drops out when the driver can't allocate).
+    #[cfg(not(freefall_sim))]
+    out.push(("heap", format!("{}", esp_alloc::HEAP.free())));
     const PROBES: [&str; 4] = ["probe/1", "probe/2", "probe/3", "probe/4"];
     for (topic, t) in PROBES.iter().zip(state.probe_temp) {
         out.push((topic, temp(t)));

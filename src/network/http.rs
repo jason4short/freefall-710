@@ -94,7 +94,13 @@ const CORS_PREFLIGHT: Option<[(&str, &str); 4]> = match CORS_ALLOW_ORIGIN {
 };
 
 // Number of concurrent HTTP connections supported, each one needs it's own "thread"
+// 710: each connection holds ~5 KB of heap; with WiFi + BLE the heap ran ~89 %
+// full and WiFi dropped out twice in the first installed hour. Three is plenty
+// for the app plus an update.
+#[cfg(not(model = "electric_710"))]
 pub const MAX_CONNECTIONS: usize = 6;
+#[cfg(model = "electric_710")]
+pub const MAX_CONNECTIONS: usize = 3;
 
 static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
     start_read_request: Duration::from_secs(5),
@@ -123,6 +129,21 @@ pub(crate) enum ConnectionState {
     WifiScan(HeaplessVec<l1::WifiScanResult, { l1::WIFI_SCAN_MAX_RESULTS }>),
 }
 
+#[cfg(model = "electric_710")]
+pub async fn run(net_stack: Stack<'_>) {
+    const _: () = assert!(
+        MAX_CONNECTIONS == 3,
+        "Update the pinned locals below to match MAX_CONNECTIONS"
+    );
+    embassy_futures::join::join_array([
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
+        pin!(serve_connection(net_stack)),
+    ])
+    .await;
+}
+
+#[cfg(not(model = "electric_710"))]
 pub async fn run(net_stack: Stack<'_>) {
     const _: () = assert!(
         MAX_CONNECTIONS == 6,
