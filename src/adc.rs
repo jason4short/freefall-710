@@ -244,6 +244,9 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
     let mut prev_ash_door_state = DoorState::Closed;
 
     let button_sender = BUTTON_CHANNEL.sender();
+    // Set while a press is only waking the display (710 fire screen).
+    #[allow(unused_mut)]
+    let mut swallow_press = false;
 
     let mut config_rcvr = device_config::DEVICE_CONFIG.anon_receiver();
 
@@ -315,6 +318,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
 
                         if (timeout || ((prev_button_state != button_state) && !button_timeout))
                             && let Some(button) = Option::<Button>::from(prev_button_state)
+                            && !swallow_press
                         {
                             let event = ButtonEvent {
                                 button,
@@ -329,9 +333,18 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
 
                         if prev_button_state != button_state {
                             if let Some(button) = Option::<Button>::from(button_state) {
-                                button_sender
-                                    .send(ButtonEvent { button, event_type: ButtonEventType::Down })
-                                    .await;
+                                // 710: while the fire screen shows, the first press only
+                                // wakes the display (so a tap can't change the setpoint).
+                                #[cfg(model = "electric_710")]
+                                {
+                                    swallow_press = crate::diag_710::display_asleep();
+                                    crate::diag_710::wake();
+                                }
+                                if !swallow_press {
+                                    button_sender
+                                        .send(ButtonEvent { button, event_type: ButtonEventType::Down })
+                                        .await;
+                                }
                             }
 
                             prev_button_state = button_state;

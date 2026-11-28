@@ -254,9 +254,116 @@ pub fn boot_frame(n: usize) -> Option<([u8; LCD_BYTES], u64)> {
     }
 }
 
+/// Flame heights for the fire screen: 0 = embers, 4 = flames to the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FireLevel {
+    /// Smoker off: a few embers glowing along the bottom.
+    Embers,
+    /// On, element resting.
+    Low,
+    /// Element firing.
+    High,
+}
+
+/// Animated fire across the four cells. Each cell's flame height wanders around a
+/// target set by the level, its neighbours pull it along, and the partly lit top
+/// row flickers. Call [`Fire::frame`] every ~120 ms.
+pub struct Fire {
+    rng: u32,
+    /// Flame height per cell in tenths of a row, 0..=50.
+    heights: [i32; 4],
+}
+
+impl Fire {
+    pub const fn new(seed: u32) -> Self {
+        Fire { rng: seed | 1, heights: [10; 4] }
+    }
+
+    fn next(&mut self) -> u32 {
+        // xorshift32
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x
+    }
+
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo + 1) as u32) as i32
+    }
+
+    pub fn frame(&mut self, level: FireLevel) -> [u8; LCD_BYTES] {
+        let (target, spread) = match level {
+            FireLevel::Embers => (6, 5),
+            FireLevel::Low => (22, 8),
+            FireLevel::High => (40, 10),
+        };
+        let mut buf = [0u8; LCD_BYTES];
+        let old = self.heights;
+        for cell in 0..4usize {
+            let left = old[cell.saturating_sub(1)];
+            let right = old[(cell + 1).min(3)];
+            let goal = target + self.range(-spread, spread);
+            let mut h = old[cell] + (goal - old[cell]) / 3 + (left + right - 2 * old[cell]) / 6 + self.range(-4, 4);
+            h = h.clamp(0, 50);
+            self.heights[cell] = h;
+            let full = (h / 10) as usize;
+            let mut glyph = RISE[..full.min(RISE.len())].iter().fold(0u16, |a, r| a | r);
+            // Partly lit next row: each of its segments shows with the fractional chance.
+            if full < RISE.len() {
+                let frac = (h % 10) as u32;
+                let row = RISE[full];
+                for bit in 0..16 {
+                    let m = 1u16 << bit;
+                    if row & m != 0 && self.next() % 10 < frac {
+                        glyph |= m;
+                    }
+                }
+            }
+            place(&mut buf, cell, glyph);
+        }
+        buf
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lit_rows(buf: &[u8; LCD_BYTES], cell: usize) -> usize {
+        let g = buf[4 + 2 * cell] as u16 | (buf[5 + 2 * cell] as u16) << 8;
+        RISE.iter().rposition(|r| g & r != 0).map_or(0, |i| i + 1)
+    }
+
+    #[freefall_test::test]
+    fn fire_height_follows_the_level() {
+        let mut fire = Fire::new(0x710);
+        let mean = |fire: &mut Fire, level| {
+            let mut sum = 0;
+            for _ in 0..200 {
+                let f = fire.frame(level);
+                sum += (0..4).map(|c| lit_rows(&f, c)).sum::<usize>();
+            }
+            sum as f32 / 800.0
+        };
+        let embers = mean(&mut fire, FireLevel::Embers);
+        let low = mean(&mut fire, FireLevel::Low);
+        let high = mean(&mut fire, FireLevel::High);
+        assert!(embers < 1.6, "embers {embers}");
+        assert!(low > embers + 0.8 && high > low + 0.8, "{embers} {low} {high}");
+        // Only the character cells are drawn, never the icons.
+        let f = fire.frame(FireLevel::High);
+        assert!(f[..4].iter().chain(&f[12..]).all(|&b| b == 0));
+    }
+
+    #[freefall_test::test]
+    fn fire_flickers() {
+        let mut fire = Fire::new(1);
+        let a = fire.frame(FireLevel::Low);
+        let changed = (0..20).any(|_| fire.frame(FireLevel::Low) != a);
+        assert!(changed);
+    }
 
     #[freefall_test::test]
     fn segment_map_covers_every_bit_once() {

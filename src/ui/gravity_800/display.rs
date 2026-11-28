@@ -113,6 +113,13 @@ impl<'a> Display<'a> {
         self.bus.write_command([0x80, 0x60]); // LCD ON
     }
 
+    /// Writes a raw segment frame with the backlight on (fire screen).
+    #[cfg(model = "electric_710")]
+    async fn show_raw(&mut self, frame: &[u8; SEGMENT_BYTES]) {
+        self.backlight_pin.set_level(BACKLIGHT_ON);
+        self.bus.write_segments(frame).await;
+    }
+
     /// Plays the startup animation (electric_710::boot_frame) with the backlight on.
     #[cfg(model = "electric_710")]
     async fn boot_animation(&mut self) {
@@ -541,8 +548,36 @@ pub async fn display_task(mut display: Display<'static>) {
     let mut last_blink_time = Instant::now();
     let mut blink_cnt = 0u8;
     let mut ui_state = UIState::idle();
+    #[cfg(model = "electric_710")]
+    let mut fire = crate::electric_710::Fire::new(0x0710_f1e);
+    #[cfg(model = "electric_710")]
+    let mut next_fire = Instant::now();
 
     loop {
+        // 710: the fire screen shows when the panel is left alone and diagnostics
+        // are off; it animates at ~8 frames a second.
+        #[cfg(model = "electric_710")]
+        {
+            let diag = crate::diag_710::DIAG_TEXT.lock(|t| t.borrow().is_some());
+            if !diag && crate::diag_710::display_asleep() {
+                if let Ok(s) = embassy_time::with_deadline(next_fire, UI_STATE.wait()).await {
+                    ui_state = s;
+                }
+                next_fire = Instant::now() + Duration::from_millis(120);
+                let power_on = crate::device_state::DEVICE_STATE_CHANGE
+                    .anon_receiver()
+                    .try_get()
+                    .is_some_and(|s| s.power_on);
+                let relay = crate::heater::HEATER_STATUS.lock(|s| s.borrow().relay_on);
+                let level = match (power_on, relay) {
+                    (_, true) => crate::electric_710::FireLevel::High,
+                    (true, false) => crate::electric_710::FireLevel::Low,
+                    (false, false) => crate::electric_710::FireLevel::Embers,
+                };
+                display.show_raw(&fire.frame(level)).await;
+                continue;
+            }
+        }
         let new_state = embassy_time::with_deadline(
             last_blink_time + Duration::from_millis(250),
             UI_STATE.wait(),

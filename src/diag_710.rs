@@ -14,6 +14,22 @@ use log::info;
 
 use crate::electric_710::{PanelKeys, chamber_channel, decode_keys, probe_channels, raw_to_c};
 
+/// When a key or the knob was last used (seconds since boot). The fire screen
+/// shows whenever the panel has been left alone for [`WAKE_TIME_S`].
+pub static LAST_INPUT_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub const WAKE_TIME_S: u32 = 10;
+
+/// True while the fire screen is showing (no input for a while).
+pub fn display_asleep() -> bool {
+    let now = Instant::now().as_secs() as u32;
+    now.saturating_sub(LAST_INPUT_S.load(Ordering::Relaxed)) > WAKE_TIME_S
+}
+
+/// Marks panel input: the normal display comes back for [`WAKE_TIME_S`].
+pub fn wake() {
+    LAST_INPUT_S.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
+}
+
 /// Text the display shows instead of the normal UI while diagnostics are on.
 pub static DIAG_TEXT: Mutex<CriticalSectionRawMutex, RefCell<Option<[char; 4]>>> =
     Mutex::new(RefCell::new(None));
@@ -156,6 +172,7 @@ pub async fn diag_task() {
         let d = detents();
         if d != last_detents {
             last_input = now;
+            wake();
             if active {
                 // One page per detent, so a quick spin moves several pages.
                 page = (page as i32 + (d - last_detents)).rem_euclid(PAGES.len() as i32) as usize;
