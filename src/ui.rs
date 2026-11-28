@@ -11,16 +11,23 @@ use crate::device_state::DeviceState;
 use crate::encoder::{EncoderEvent, EncoderEventType};
 use crate::thermistor::degrees_c_to_unit;
 
-#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 mod gravity_800;
 #[cfg(model = "gravity_xt")]
 mod gravity_xt;
+// The 710 has its own panel (keys, knob-direct setpoints, no fire screen): the
+// logic is in `panel_710`, the tasks in `ui/electric_710.rs`.
+#[cfg(model = "electric_710")]
+mod electric_710;
 
-#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
+#[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
 pub use gravity_800::{Display, display_task, ui_task};
+#[cfg(model = "electric_710")]
+pub use electric_710::{Display, display_task, ui_task};
 #[cfg(model = "gravity_xt")]
 pub use gravity_xt::{BusPins, Display, DisplayPins, display_task, ui_task};
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 fn timer_increment(interval: Duration) -> HalDuration {
     match interval.as_millis() as u32 {
         300.. => HalDuration::from_minutes(1),
@@ -33,6 +40,7 @@ fn timer_increment(interval: Duration) -> HalDuration {
     }
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 fn temp_increment(event: EncoderEvent) -> i16 {
     (match event.interval.as_millis() as u32 {
         300.. => 1i16,
@@ -48,6 +56,7 @@ fn temp_increment(event: EncoderEvent) -> i16 {
     })
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 /// `thermistor::SET_TEMP_RANGE_C` in whole degrees of `unit`.
 fn set_temp_range(unit: TemperatureUnit) -> core::ops::RangeInclusive<u16> {
     match unit {
@@ -56,6 +65,7 @@ fn set_temp_range(unit: TemperatureUnit) -> core::ops::RangeInclusive<u16> {
     }
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 /// Convert set temperature in degrees C converted to target unit,
 /// clamped to the supported temperature range.
 fn set_temp_to_unit(temp_c: f32, unit: TemperatureUnit) -> u16 {
@@ -64,12 +74,14 @@ fn set_temp_to_unit(temp_c: f32, unit: TemperatureUnit) -> u16 {
     (libm::roundf(temp) as i32).clamp(*range.start() as i32, *range.end() as i32) as u16
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 /// Moves a value in the setpoint editor by `step`, stopping at the limits.
 fn step_set_temp(value: u16, step: i16, unit: TemperatureUnit) -> u16 {
     let range = set_temp_range(unit);
     (value as i32 + step as i32).clamp(*range.start() as i32, *range.end() as i32) as u16
 }
 
+#[cfg_attr(model = "electric_710", allow(dead_code, reason = "used by the Gravity panels"))]
 /// Where the probe setpoint editor starts for `probe`, in `unit`: its current
 /// setpoint, or failing that its current reading, or failing that a typical
 /// target.

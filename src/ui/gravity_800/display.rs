@@ -13,7 +13,6 @@ use super::bus::{Bus, SEGMENT_BYTES};
 use super::render;
 use super::state::{UI_STATE, UIState};
 
-#[cfg_attr(model = "electric_710", allow(dead_code, reason = "710 uses electric_710::FONT"))]
 mod lcd_segments;
 
 /// Backlight drive level for "on". Active low on every panel, the 710 included
@@ -61,7 +60,6 @@ pub struct Display<'a> {
     probe: [SegmentState; 4],
 }
 
-#[cfg_attr(model = "electric_710", allow(dead_code, reason = "710 uses electric_710::place"))]
 fn or_byte_vec(a: &mut [u8; SEGMENT_BYTES], b: &[u8; SEGMENT_BYTES]) {
     for i in 0..SEGMENT_BYTES {
         a[i] |= b[i];
@@ -113,44 +111,6 @@ impl<'a> Display<'a> {
         self.bus.write_command([0x80, 0x60]); // LCD ON
     }
 
-    /// Writes a raw segment frame with the backlight on (fire screen).
-    #[cfg(model = "electric_710")]
-    async fn show_raw(&mut self, frame: &[u8; SEGMENT_BYTES]) {
-        self.backlight_pin.set_level(BACKLIGHT_ON);
-        self.bus.write_segments(frame).await;
-    }
-
-    /// Plays the startup animation (electric_710::boot_frame) with the backlight on.
-    #[cfg(model = "electric_710")]
-    async fn boot_animation(&mut self) {
-        self.backlight_pin.set_level(BACKLIGHT_ON);
-        info!("[lcd] boot animation start");
-        let mut n = 0;
-        while let Some((frame, hold_ms)) = crate::electric_710::boot_frame(n) {
-            self.bus.write_segments(&frame).await;
-            embassy_time::Timer::after_millis(hold_ms).await;
-            n += 1;
-        }
-        info!("[lcd] boot animation done ({n} frames)");
-    }
-
-    /// 710 glass: four 16-segment characters from the stock font. Icons are known by
-    /// bit (electric_710::ICONS) but not by meaning yet, so none are lit.
-    #[cfg(model = "electric_710")]
-    fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; SEGMENT_BYTES] {
-        let mut bytes = [0u8; SEGMENT_BYTES];
-        for (i, &(ch, state)) in self.characters.iter().enumerate() {
-            if state.is_on(blink_on, blink_fast_on)
-                && let Some(g) = crate::electric_710::glyph(ch)
-            {
-                // characters[0] is the rightmost; the 710's cell 3 is the rightmost.
-                crate::electric_710::place(&mut bytes, 3 - i, g);
-            }
-        }
-        bytes
-    }
-
-    #[cfg(not(model = "electric_710"))]
     fn to_byte_vec(&self, blink_on: bool, blink_fast_on: bool) -> [u8; SEGMENT_BYTES] {
         let mut bytes = [0u8; SEGMENT_BYTES];
 
@@ -543,41 +503,10 @@ impl<'a> Display<'a> {
 #[embassy_executor::task]
 pub async fn display_task(mut display: Display<'static>) {
     display.init();
-    #[cfg(model = "electric_710")]
-    display.boot_animation().await;
     let mut last_blink_time = Instant::now();
     let mut blink_cnt = 0u8;
     let mut ui_state = UIState::idle();
-    #[cfg(model = "electric_710")]
-    let mut fire = crate::electric_710::Fire::new(0x0710_f1e);
-    #[cfg(model = "electric_710")]
-    let mut next_fire = Instant::now();
-
     loop {
-        // 710: the fire screen shows when the panel is left alone and diagnostics
-        // are off; it animates at ~8 frames a second.
-        #[cfg(model = "electric_710")]
-        {
-            let diag = crate::diag_710::DIAG_TEXT.lock(|t| t.borrow().is_some());
-            if !diag && crate::diag_710::display_asleep() {
-                if let Ok(s) = embassy_time::with_deadline(next_fire, UI_STATE.wait()).await {
-                    ui_state = s;
-                }
-                next_fire = Instant::now() + Duration::from_millis(120);
-                let power_on = crate::device_state::DEVICE_STATE_CHANGE
-                    .anon_receiver()
-                    .try_get()
-                    .is_some_and(|s| s.power_on);
-                let relay = crate::heater::HEATER_STATUS.lock(|s| s.borrow().relay_on);
-                let level = match (power_on, relay) {
-                    (_, true) => crate::electric_710::FireLevel::High,
-                    (true, false) => crate::electric_710::FireLevel::Low,
-                    (false, false) => crate::electric_710::FireLevel::Embers,
-                };
-                display.show_raw(&fire.frame(level)).await;
-                continue;
-            }
-        }
         let new_state = embassy_time::with_deadline(
             last_blink_time + Duration::from_millis(250),
             UI_STATE.wait(),
@@ -593,13 +522,6 @@ pub async fn display_task(mut display: Display<'static>) {
             }
         };
         render::render(&ui_state, &mut display);
-        // 710 diagnostic mode takes over the glass while it is on.
-        #[cfg(model = "electric_710")]
-        if let Some(text) = crate::diag_710::DIAG_TEXT.lock(|t| *t.borrow()) {
-            display.clear();
-            display.set_backlight(true);
-            display.set_characters(text, [false; 4]);
-        }
         display.update(blink_cnt >= 2, (blink_cnt & 1) == 1).await;
     }
 }

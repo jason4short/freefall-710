@@ -274,3 +274,40 @@ fn sensor_readings_update_the_pit_temperature() {
     task.run();
     assert_eq!(device_state().current_temp, None);
 }
+
+#[freefall_test::test]
+fn probe_target_survives_a_short_dropout() {
+    let hold = embassy_time::Duration::from_secs(10);
+    let mut state = DeviceState::idle();
+    let mut since = [None; 4];
+    let t0 = embassy_time::Instant::from_secs(100);
+    state.probe_set_temp[0] = Some(74.0);
+    apply_probe_readings(&mut state, &mut since, &[Some(60.0), None, None, None], t0, hold);
+    assert_eq!(state.probe_set_temp[0], Some(74.0));
+
+    // Unplugged for 9 s: target kept, reading gone.
+    let t = |s: u64| t0 + embassy_time::Duration::from_secs(s);
+    apply_probe_readings(&mut state, &mut since, &[None; 4], t(1), hold);
+    apply_probe_readings(&mut state, &mut since, &[None; 4], t(9), hold);
+    assert_eq!(state.probe_temp[0], None);
+    assert_eq!(state.probe_set_temp[0], Some(74.0));
+
+    // Back in: the clock restarts, so another short dropout is fine too.
+    apply_probe_readings(&mut state, &mut since, &[Some(61.0), None, None, None], t(10), hold);
+    apply_probe_readings(&mut state, &mut since, &[None; 4], t(15), hold);
+    apply_probe_readings(&mut state, &mut since, &[None; 4], t(24), hold);
+    assert_eq!(state.probe_set_temp[0], Some(74.0));
+
+    // Out for the full hold: target dropped.
+    apply_probe_readings(&mut state, &mut since, &[None; 4], t(25), hold);
+    assert_eq!(state.probe_set_temp[0], None);
+}
+
+#[freefall_test::test]
+fn without_a_hold_a_dropout_clears_the_target_at_once() {
+    let mut state = DeviceState::idle();
+    let mut since = [None; 4];
+    state.probe_set_temp[2] = Some(70.0);
+    apply_probe_readings(&mut state, &mut since, &[None; 4], embassy_time::Instant::from_secs(5), embassy_time::Duration::from_secs(0));
+    assert_eq!(state.probe_set_temp[2], None);
+}

@@ -503,6 +503,21 @@ pub async fn device_config_task(
     // Requires locking shared flash object if OTA write is writing image
     let new_config_rcvr = http_config::DEVICE_CONFIG_UPDATE.receiver();
     loop {
+        // The 710 also stores its last setpoint here, one small entry at a time.
+        #[cfg(model = "electric_710")]
+        let config = match embassy_futures::select::select(
+            new_config_rcvr.receive(),
+            crate::device_state::LAST_SET_SAVE.wait(),
+        )
+        .await
+        {
+            embassy_futures::select::Either::First(config) => config,
+            embassy_futures::select::Either::Second(c) => {
+                crate::nvs::write_last_set_c(flash.lock().await.nvs(), c);
+                continue;
+            }
+        };
+        #[cfg(not(model = "electric_710"))]
         let config = new_config_rcvr.receive().await;
         {
             let mut f = flash.lock().await;

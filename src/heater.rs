@@ -78,6 +78,10 @@ pub const DEFAULT_TUNING: PidTuning = PidTuning {
 };
 /// A reading older than this counts as no reading.
 pub const SENSOR_STALE_MS: u64 = 10_000;
+/// While the relay is on, the reading must stay missing this long before
+/// [`HeaterFault::SensorLost`] latches; a single dropped frame mustn't end a cook.
+/// The relay holds its state meanwhile.
+pub const SENSOR_LOST_DEBOUNCE_MS: u64 = 5_000;
 /// Heating continuously for this long must raise the temperature by at least
 /// [`RUNAWAY_MIN_RISE_C`], or the element, relay or sensor has failed.
 pub const RUNAWAY_WINDOW_MS: u64 = 20 * 60 * 1000;
@@ -147,6 +151,8 @@ pub struct HeaterLogic {
     duty: f32,
     /// Last P, I, D and feed-forward contributions, in duty.
     terms: PidTerms,
+    /// When the chamber reading went missing while heating (SensorLost debounce).
+    missing_since: Option<u64>,
 }
 
 /// The parts of the last PID output, for telemetry.
@@ -182,6 +188,7 @@ impl HeaterLogic {
             window_start_ms: 0,
             duty: 0.0,
             terms: PidTerms { p: 0.0, i: 0.0, d: 0.0, ff: 0.0 },
+            missing_since: None,
         }
     }
 
@@ -250,6 +257,7 @@ impl HeaterLogic {
         // Turning the smoker off is the only way to clear a latched fault.
         if !i.power_on {
             self.fault = None;
+            self.missing_since = None;
             self.reset_pid();
             return self.force(false, HeaterReason::Off, i.now_ms);
         }
@@ -266,10 +274,16 @@ impl HeaterLogic {
         // Immediate trips: these never wait for the relay interval.
         let Some(temp) = temp else {
             if self.relay_on {
-                return self.trip(HeaterFault::SensorLost, i.now_ms);
+                let since = *self.missing_since.get_or_insert(i.now_ms);
+                if i.now_ms.saturating_sub(since) >= SENSOR_LOST_DEBOUNCE_MS {
+                    return self.trip(HeaterFault::SensorLost, i.now_ms);
+                }
+                return HeaterDecision { relay_on: true, reason: HeaterReason::NoReading };
             }
+            self.missing_since = None;
             return self.force(false, HeaterReason::NoReading, i.now_ms);
         };
+        self.missing_since = None;
         if temp >= OVERTEMP_TRIP_C {
             return self.trip(HeaterFault::OverTemp, i.now_ms);
         }
@@ -673,22 +687,55 @@ mod tests {
         assert!(h.step(cooking(25.0, 200 * S)).relay_on, "power cycle did not clear fault");
     }
 
+    /// Steps once a second with no usable reading from `from_ms`; returns the
+    /// first decision that isn't a held relay, or the last one.
+    fn missing_for(h: &mut HeaterLogic, from_ms: u64, secs: u64, bad: impl Fn(u64) -> HeaterInputs) -> HeaterDecision {
+        let mut d = h.step(bad(from_ms));
+        for k in 1..=secs {
+            d = h.step(bad(from_ms + k * S));
+            if !d.relay_on {
+                break;
+            }
+        }
+        d
+    }
+
     #[freefall_test::test]
-    fn lost_or_stale_reading_while_heating_trips() {
+    fn lost_or_stale_reading_while_heating_trips_after_the_debounce() {
         let mut h = HeaterLogic::new();
         assert!(h.step(cooking(25.0, 0)).relay_on);
+        // Missing: the relay holds for the debounce, then SensorLost latches.
         let d = h.step(HeaterInputs { chamber: None, ..cooking(25.0, S) });
+        assert_eq!(d, HeaterDecision { relay_on: true, reason: HeaterReason::NoReading });
+        let d = missing_for(&mut h, 2 * S, 10, |t| HeaterInputs { chamber: None, ..cooking(25.0, t) });
         assert_eq!(d.reason, HeaterReason::Faulted(HeaterFault::SensorLost));
 
         let mut h = HeaterLogic::new();
         assert!(h.step(cooking(25.0, 0)).relay_on);
-        let stale = HeaterInputs { chamber: Some((25.0, 0)), ..cooking(25.0, SENSOR_STALE_MS + S) };
-        assert_eq!(h.step(stale).reason, HeaterReason::Faulted(HeaterFault::SensorLost));
+        let d = missing_for(&mut h, SENSOR_STALE_MS + S, 10, |t| HeaterInputs { chamber: Some((25.0, 0)), ..cooking(25.0, t) });
+        assert_eq!(d.reason, HeaterReason::Faulted(HeaterFault::SensorLost));
 
         let mut h = HeaterLogic::new();
         assert!(h.step(cooking(25.0, 0)).relay_on);
-        let nan = HeaterInputs { chamber: Some((f32::NAN, S)), ..cooking(25.0, S) };
-        assert_eq!(h.step(nan).reason, HeaterReason::Faulted(HeaterFault::SensorLost));
+        let d = missing_for(&mut h, S, 10, |t| HeaterInputs { chamber: Some((f32::NAN, t)), ..cooking(25.0, t) });
+        assert_eq!(d.reason, HeaterReason::Faulted(HeaterFault::SensorLost));
+    }
+
+    #[freefall_test::test]
+    fn a_short_dropout_while_heating_does_not_trip() {
+        let mut h = HeaterLogic::new();
+        assert!(h.step(cooking(25.0, 0)).relay_on);
+        for t in 1..=4 {
+            let d = h.step(HeaterInputs { chamber: None, ..cooking(25.0, t * S) });
+            assert!(d.relay_on && d.reason == HeaterReason::NoReading, "{d:?} at {t} s");
+        }
+        // Back before the debounce ran out: regulation carries on, and a later
+        // dropout gets a fresh debounce.
+        assert!(h.step(cooking(25.0, 5 * S)).relay_on);
+        for t in 6..=9 {
+            assert!(h.step(HeaterInputs { chamber: None, ..cooking(25.0, t * S) }).relay_on);
+        }
+        assert_eq!(h.fault(), None);
     }
 
     #[freefall_test::test]

@@ -126,6 +126,11 @@ pub async fn run(spawner: Spawner) -> ! {
         PT_MEM.init([0; PARTITION_TABLE_MAX_LEN]),
     )));
     device_config::DeviceConfig::initialize(flash.lock().await.nvs());
+    #[cfg(model = "electric_710")]
+    {
+        let c = crate::nvs::read_last_set_c(flash.lock().await.nvs(), device_state::DEFAULT_SET_TEMP_C);
+        device_state::LAST_SET_TEMP_C.lock(|cell| cell.set(c));
+    }
 
     ota::OTA
         .lock()
@@ -244,8 +249,7 @@ pub async fn run(spawner: Spawner) -> ! {
     spawner.spawn(adc::adc_task(peripherals.UART1.into(), peripherals.GPIO33.into()).unwrap());
     #[cfg(model = "electric_710")]
     spawner.spawn(adc::bench_log_task().unwrap());
-    #[cfg(model = "electric_710")]
-    spawner.spawn(crate::diag_710::diag_task().unwrap());
+    // (710: the triple-press diagnostic mode is no longer spawned; diag_710.rs is kept for bench builds.)
 
     #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150"))]
     spawner.spawn(buzzer::buzzer_task(peripherals.LEDC, peripherals.GPIO16.into()).unwrap());

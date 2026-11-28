@@ -185,98 +185,69 @@ pub mod seg {
     pub const M: u16 = 0x0200;
 }
 
-/// The outline of the whole four-cell display, clockwise from the top left.
-const PERIMETER: [(usize, u16); 20] = {
+/// What each icon bit (`ICONS[k]`) shows on the glass. Heat (k = 8, stock icon 9)
+/// is confirmed from the stock firmware (`FUN_400dfca4(.., 9)`); the rest assume
+/// stock numbered the icons in glass order, left to right then top to bottom.
+/// Verify with a one-bit lamp test.
+pub mod icon {
+    pub const CYCLE: usize = 0; // circular arrows, top left; unused
+    pub const TIME: usize = 1;
+    pub const TEMP: usize = 2;
+    pub const MP1: usize = 3; // MP2..MP4 follow
+    pub const COLON: usize = 7;
+    pub const HEAT: usize = 8;
+    pub const PHONE: usize = 9;
+}
+
+/// Lights icon `k` (an [`icon`] index) in the buffer.
+pub fn set_icon(buf: &mut [u8; LCD_BYTES], k: usize) {
+    if let Some(&(byte, mask)) = ICONS.get(k) {
+        buf[byte] |= mask;
+    }
+}
+
+/// The five levels of a cell, bottom to top, along six columns: bottom bar,
+/// lower segment, middle bar, upper segment, top bar.
+const RISE_PATHS: [[u16; 5]; 6] = {
     use seg::*;
     [
-        (0, A1), (0, A2), (1, A1), (1, A2), (2, A1), (2, A2), (3, A1), (3, A2),
-        (3, B), (3, C),
-        (3, D2), (3, D1), (2, D2), (2, D1), (1, D2), (1, D1), (0, D2), (0, D1),
-        (0, E), (0, F),
+        [D1, E, G1, F, A1],
+        [D1, K, G1, H, A1],
+        [D1, L, G1, I, A1],
+        [D2, L, G2, I, A2],
+        [D2, M, G2, J, A2],
+        [D2, C, G2, B, A2],
     ]
 };
 
-/// Rows of segments from the bottom of a cell to the top, for the rising-heat fill.
-const RISE: [u16; 5] = {
-    use seg::*;
-    [D1 | D2, E | C | K | L | M, G1 | G2, F | B | H | I | J, A1 | A2]
+/// The sixth level: the icon above the left and right half of each cell.
+const ICON_ABOVE: [[usize; 2]; 4] = {
+    use icon::*;
+    [[TIME, TIME], [TEMP, MP1], [MP1 + 1, MP1 + 1], [MP1 + 2, MP1 + 3]]
 };
 
-const COMET_LAPS: usize = 2;
-const COMET_TAIL: usize = 4;
-
-/// Startup animation. A glowing ember laps the outline twice, heat rises row by row
-/// until every segment and icon is lit (a full lamp test, handy at bring-up), drains
-/// away top first, and then "710" reads out. Returns frame `n` and how long to hold
-/// it in milliseconds, or `None` after the last frame. About 3.5 s in all.
-pub fn boot_frame(n: usize) -> Option<([u8; LCD_BYTES], u64)> {
-    let mut buf = [0u8; LCD_BYTES];
-    let fill = |buf: &mut [u8; LCD_BYTES], rows: &[u16]| {
-        let g = rows.iter().fold(0, |a, r| a | r);
-        for cell in 0..4 {
-            place(buf, cell, g);
-        }
-    };
-
-    let comet = PERIMETER.len() * COMET_LAPS;
-    if n < comet {
-        for k in 0..COMET_TAIL.min(n + 1) {
-            let (cell, s) = PERIMETER[(n - k) % PERIMETER.len()];
-            place(&mut buf, cell, s);
-        }
-        return Some((buf, 35));
-    }
-    let n = n - comet;
-    if n < RISE.len() {
-        fill(&mut buf, &RISE[..=n]);
-        if n == RISE.len() - 1 {
-            for (byte, mask) in ICONS {
-                buf[byte] |= mask;
-            }
-            return Some((buf, 700));
-        }
-        return Some((buf, 110));
-    }
-    let n = n - RISE.len();
-    if n < RISE.len() {
-        // Drain from the top; the last step is a blank frame.
-        fill(&mut buf, &RISE[..RISE.len() - 1 - n]);
-        return Some((buf, 70));
-    }
-    match n - RISE.len() {
-        0 => {
-            for (cell, ch) in [(1, '7'), (2, '1'), (3, '0')] {
-                place(&mut buf, cell, glyph(ch).unwrap_or(0));
-            }
-            Some((buf, 1000))
-        }
-        _ => None,
-    }
+#[derive(Clone, Copy)]
+struct Flame {
+    cell: u8,
+    path: u8,
+    /// Level the flame is on, 0..=5 (5 = the icon above).
+    step: u8,
+    /// Levels it lives for before burning out, 3..=6.
+    life: u8,
 }
 
-/// Flame heights for the fire screen: 0 = embers, 4 = flames to the top.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FireLevel {
-    /// Smoker off: a few embers glowing along the bottom.
-    Embers,
-    /// On, element resting.
-    Low,
-    /// Element firing.
-    High,
-}
-
-/// Animated fire across the four cells. Each cell's flame height wanders around a
-/// target set by the level, its neighbours pull it along, and the partly lit top
-/// row flickers. Call [`Fire::frame`] every ~120 ms.
-pub struct Fire {
+/// Rising fire for the startup animations. Each cell's bottom bar flickers, and
+/// flame pieces spawn there and climb one level per frame through all six levels
+/// (bottom bar, lower segment, middle bar, upper segment, top bar, icon above),
+/// most burning out before the top. Call [`RisingFire::frame`] every ~120 ms.
+pub struct RisingFire {
     rng: u32,
-    /// Flame height per cell in tenths of a row, 0..=50.
-    heights: [i32; 4],
+    flames: heapless::Vec<Flame, 32>,
 }
 
-impl Fire {
+impl RisingFire {
     pub const fn new(seed: u32) -> Self {
-        Fire { rng: seed | 1, heights: [10; 4] }
+        RisingFire { rng: seed | 1, flames: heapless::Vec::new() }
     }
 
     fn next(&mut self) -> u32 {
@@ -289,40 +260,41 @@ impl Fire {
         x
     }
 
-    fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next() % (hi - lo + 1) as u32) as i32
+    fn chance(&mut self, percent: u32) -> bool {
+        self.next() % 100 < percent
     }
 
-    pub fn frame(&mut self, level: FireLevel) -> [u8; LCD_BYTES] {
-        let (target, spread) = match level {
-            FireLevel::Embers => (6, 5),
-            FireLevel::Low => (22, 8),
-            FireLevel::High => (40, 10),
-        };
-        let mut buf = [0u8; LCD_BYTES];
-        let old = self.heights;
-        for cell in 0..4usize {
-            let left = old[cell.saturating_sub(1)];
-            let right = old[(cell + 1).min(3)];
-            let goal = target + self.range(-spread, spread);
-            let mut h = old[cell] + (goal - old[cell]) / 3 + (left + right - 2 * old[cell]) / 6 + self.range(-4, 4);
-            h = h.clamp(0, 50);
-            self.heights[cell] = h;
-            let full = (h / 10) as usize;
-            let mut glyph = RISE[..full.min(RISE.len())].iter().fold(0u16, |a, r| a | r);
-            // Partly lit next row: each of its segments shows with the fractional chance.
-            if full < RISE.len() {
-                let frac = (h % 10) as u32;
-                let row = RISE[full];
-                for bit in 0..16 {
-                    let m = 1u16 << bit;
-                    if row & m != 0 && self.next() % 10 < frac {
-                        glyph |= m;
-                    }
-                }
+    pub fn frame(&mut self) -> [u8; LCD_BYTES] {
+        for cell in 0..4u8 {
+            if self.chance(45) {
+                let r = self.next() % 100;
+                let life = if r < 12 { 6 } else if r < 35 { 5 } else if r < 65 { 4 } else { 3 };
+                let path = (self.next() % RISE_PATHS.len() as u32) as u8;
+                let _ = self.flames.push(Flame { cell, path, step: 0, life });
             }
-            place(&mut buf, cell, glyph);
         }
+        let mut buf = [0u8; LCD_BYTES];
+        for cell in 0..4 {
+            let mut g = 0;
+            if self.chance(70) {
+                g |= seg::D1;
+            }
+            if self.chance(70) {
+                g |= seg::D2;
+            }
+            place(&mut buf, cell, g);
+        }
+        for f in self.flames.iter_mut() {
+            let path = &RISE_PATHS[f.path as usize];
+            if (f.step as usize) < path.len() {
+                place(&mut buf, f.cell as usize, path[f.step as usize]);
+            } else {
+                let side = if path[4] == seg::A1 { 0 } else { 1 };
+                set_icon(&mut buf, ICON_ABOVE[f.cell as usize][side]);
+            }
+            f.step += 1;
+        }
+        self.flames.retain(|f| f.step < f.life);
         buf
     }
 }
@@ -331,38 +303,32 @@ impl Fire {
 mod tests {
     use super::*;
 
-    fn lit_rows(buf: &[u8; LCD_BYTES], cell: usize) -> usize {
-        let g = buf[4 + 2 * cell] as u16 | (buf[5 + 2 * cell] as u16) << 8;
-        RISE.iter().rposition(|r| g & r != 0).map_or(0, |i| i + 1)
-    }
-
     #[freefall_test::test]
-    fn fire_height_follows_the_level() {
-        let mut fire = Fire::new(0x710);
-        let mean = |fire: &mut Fire, level| {
-            let mut sum = 0;
-            for _ in 0..200 {
-                let f = fire.frame(level);
-                sum += (0..4).map(|c| lit_rows(&f, c)).sum::<usize>();
+    fn rising_fire_climbs_from_the_bottom() {
+        let mut fire = RisingFire::new(0x710);
+        let level_of = |g: u16, lvl: usize| RISE_PATHS.iter().any(|p| g & p[lvl] != 0);
+        let mut seen = [0usize; 5];
+        let mut icons = 0;
+        for _ in 0..400 {
+            let f = fire.frame();
+            for cell in 0..4 {
+                let g = f[4 + 2 * cell] as u16 | (f[5 + 2 * cell] as u16) << 8;
+                for (lvl, n) in seen.iter_mut().enumerate() {
+                    if level_of(g, lvl) {
+                        *n += 1;
+                    }
+                }
             }
-            sum as f32 / 800.0
-        };
-        let embers = mean(&mut fire, FireLevel::Embers);
-        let low = mean(&mut fire, FireLevel::Low);
-        let high = mean(&mut fire, FireLevel::High);
-        assert!(embers < 1.6, "embers {embers}");
-        assert!(low > embers + 0.8 && high > low + 0.8, "{embers} {low} {high}");
-        // Only the character cells are drawn, never the icons.
-        let f = fire.frame(FireLevel::High);
-        assert!(f[..4].iter().chain(&f[12..]).all(|&b| b == 0));
-    }
-
-    #[freefall_test::test]
-    fn fire_flickers() {
-        let mut fire = Fire::new(1);
-        let a = fire.frame(FireLevel::Low);
-        let changed = (0..20).any(|_| fire.frame(FireLevel::Low) != a);
-        assert!(changed);
+            if ICONS.iter().any(|&(b, m)| f[b] & m != 0) {
+                icons += 1;
+            }
+            // Never the circular-arrows icon.
+            let (b, m) = ICONS[icon::CYCLE];
+            assert_eq!(f[b] & m, 0);
+        }
+        // Denser at the bottom than at the top, and it does reach the icon row.
+        assert!(seen[0] > seen[2] && seen[2] > seen[4] && seen[4] > 0, "{seen:?}");
+        assert!(icons > 0);
     }
 
     #[freefall_test::test]
@@ -371,28 +337,13 @@ mod tests {
         let all = [A1, A2, B, C, D1, D2, E, F, G1, G2, H, I, J, K, L, M];
         assert_eq!(all.iter().fold(0u32, |a, &s| a + s.count_ones()), 16);
         assert_eq!(all.iter().fold(0, |a, &s| a | s), 0xffff);
-        assert_eq!(RISE.iter().fold(0, |a, &s| a | s), 0xffff);
+        // Together the rising-fire paths cover every segment.
+        let covered = RISE_PATHS.iter().flatten().fold(0, |a, &s| a | s);
+        assert_eq!(covered, 0xffff);
         // Spot checks against the stock font.
         assert_eq!(glyph('-'), Some(G1 | G2));
         assert_eq!(glyph('1'), Some(B | C));
         assert_eq!(glyph('L'), Some(F | E | D1 | D2));
-    }
-
-    #[freefall_test::test]
-    fn boot_animation_ends_and_lamp_tests_everything() {
-        let mut n = 0;
-        let mut total_ms = 0;
-        let mut lamp_test = false;
-        while let Some((buf, ms)) = boot_frame(n) {
-            total_ms += ms;
-            let cells_full = (0..4).all(|c| buf[4 + 2 * c] == 0xff && buf[5 + 2 * c] == 0xff);
-            let icons_on = ICONS.iter().all(|&(b, m)| buf[b] & m != 0);
-            lamp_test |= cells_full && icons_on;
-            n += 1;
-            assert!(n < 200, "animation never ends");
-        }
-        assert!(lamp_test, "no frame lights every segment and icon");
-        assert!((2000..=5000).contains(&total_ms), "{total_ms} ms");
     }
 
     #[freefall_test::test]

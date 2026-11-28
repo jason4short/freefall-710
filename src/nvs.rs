@@ -698,6 +698,27 @@ impl NvsFlags {
     }
 }
 
+/// The last setpoint used (C), kept apart from the device configuration so a new
+/// setpoint writes one small entry instead of the whole configuration.
+const KEY_LAST_SET: &Key = &Key::from_str("last_set");
+
+/// The stored last setpoint, or `default` if none is stored or it is outside the
+/// heater's range.
+pub fn read_last_set_c(nvs: &mut shared_flash::FlashNvs, default: f32) -> f32 {
+    let c = read_f32(nvs, KEY_LAST_SET, default);
+    if c.is_finite() && (crate::heater::MIN_SET_TEMP_C..=crate::heater::MAX_SET_TEMP_C).contains(&c) {
+        c
+    } else {
+        default
+    }
+}
+
+pub fn write_last_set_c(nvs: &mut shared_flash::FlashNvs, c: f32) {
+    if let Err(e) = nvs_set_primitive::<u32>(nvs, NAMESPACE, KEY_LAST_SET, c.to_bits()) {
+        error!("Failed to write {KEY_LAST_SET:?} to NVS: {e:?}");
+    }
+}
+
 // NVS has no native float type, so f32 is stored as its raw u32 bit pattern.
 fn read_f32(nvs: &mut shared_flash::FlashNvs, key: &Key, default: f32) -> f32 {
     match nvs.get::<u32>(NAMESPACE, key) {

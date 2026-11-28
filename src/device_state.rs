@@ -1,6 +1,6 @@
 use embassy_futures::select::{Either6, select6};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch};
-use embassy_time::Instant;
+use embassy_time::{Duration, Instant};
 use esp_hal::time::{Duration as HalDuration, Instant as HalInstant};
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -19,6 +19,64 @@ use crate::{
 use crate::lid_switch;
 
 pub static DEVICE_STATE_CHANGE: Watch<CriticalSectionRawMutex, DeviceState, 2> = Watch::new();
+
+/// How long a probe may read nothing before its target is dropped. On the 710 a
+/// loose jack shouldn't silently lose the target; other models drop it at once.
+pub const PROBE_TARGET_HOLD: Duration = if cfg!(model = "electric_710") {
+    Duration::from_secs(10)
+} else {
+    Duration::from_secs(0)
+};
+
+/// The setpoint used last, in C. The 710 resumes it on power-on and the panel
+/// starts its setpoint editor there. Loaded from NVS at boot (`nvs::read_last_set_c`)
+/// and saved through [`LAST_SET_SAVE`] when it changes.
+pub static LAST_SET_TEMP_C: embassy_sync::blocking_mutex::Mutex<CriticalSectionRawMutex, core::cell::Cell<f32>> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(DEFAULT_SET_TEMP_C));
+/// Out-of-the-box setpoint: 225 F.
+pub const DEFAULT_SET_TEMP_C: f32 = (225.0 - 32.0) / 1.8;
+/// New last-setpoint values for the config task to write to NVS.
+pub static LAST_SET_SAVE: embassy_sync::signal::Signal<CriticalSectionRawMutex, f32> =
+    embassy_sync::signal::Signal::new();
+
+pub fn last_set_temp_c() -> f32 {
+    LAST_SET_TEMP_C.lock(|c| c.get())
+}
+
+/// Remembers a confirmed setpoint (710), saving it when it actually changed.
+fn remember_set_temp(temp: Option<f32>) {
+    if !cfg!(model = "electric_710") {
+        return;
+    }
+    if let Some(c) = temp
+        && (c - last_set_temp_c()).abs() > 0.05
+    {
+        LAST_SET_TEMP_C.lock(|cell| cell.set(c));
+        LAST_SET_SAVE.signal(c);
+    }
+}
+
+/// A new set of probe readings. A probe that reads nothing keeps its target for
+/// `hold` (tracked in `missing_since`), then loses it.
+fn apply_probe_readings(
+    state: &mut DeviceState,
+    missing_since: &mut [Option<Instant>; 4],
+    temps: &[Option<f32>; 4],
+    now: Instant,
+    hold: Duration,
+) {
+    for (probe, temp) in temps.iter().enumerate() {
+        state.probe_temp[probe] = *temp;
+        if temp.is_some() {
+            missing_since[probe] = None;
+        } else {
+            let since = *missing_since[probe].get_or_insert(now);
+            if now - since >= hold {
+                state.probe_set_temp[probe] = None;
+            }
+        }
+    }
+}
 
 // Combine the readings from selected temperature sensors to compute current
 // temperature. Returns `None` only when none of the enabled sources have a valid reading.
@@ -113,6 +171,13 @@ impl DeviceState {
     }
 }
 
+/// 710: powering on heats to the last setpoint (225 F out of the box).
+fn resume_set_temp(state: &mut DeviceState) {
+    if cfg!(model = "electric_710") {
+        state.set_temp = Some(last_set_temp_c());
+    }
+}
+
 #[embassy_executor::task]
 pub async fn device_state_task() {
     let state_update_sender = DEVICE_STATE_CHANGE.sender();
@@ -120,6 +185,7 @@ pub async fn device_state_task() {
     let server_state_update = control::SERVER_DEVICE_STATE_UPDATE.receiver();
     let mut state = DeviceState::idle();
     let mut last_sample_time = Instant::now();
+    let mut probe_missing_since: [Option<Instant>; 4] = [None; 4];
     let mut sample_interval = history_store::current_interval();
 
     let feedback_source = || {
@@ -158,12 +224,13 @@ pub async fn device_state_task() {
                 );
             }
             Either6::Second(probe_temps) => {
-                for (probe, temp) in probe_temps.iter().enumerate() {
-                    state.probe_temp[probe] = *temp;
-                    if temp.is_none() {
-                        state.probe_set_temp[probe] = None;
-                    }
-                }
+                apply_probe_readings(
+                    &mut state,
+                    &mut probe_missing_since,
+                    &probe_temps,
+                    Instant::now(),
+                    PROBE_TARGET_HOLD,
+                );
                 state.current_temp = resolve_current_temp(
                     &feedback_source(),
                     state.thermocouple_temp,
@@ -187,6 +254,7 @@ pub async fn device_state_task() {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
                         record_now = true;
+                        resume_set_temp(&mut state);
                     } else if !on && state.power_on {
                         // Powering off:
                         // - Clear history
@@ -204,6 +272,7 @@ pub async fn device_state_task() {
                 ui::UIDeviceStateUpdate::SetTemp(temp) => {
                     if temp.is_none() || state.power_on {
                         state.set_temp = temp;
+                        remember_set_temp(temp);
                         record_now = true;
                     }
                 }
@@ -236,6 +305,7 @@ pub async fn device_state_task() {
                     if on && !state.power_on {
                         // Powering on, record a sample immediately
                         record_now = true;
+                        resume_set_temp(&mut state);
                     } else if !on && state.power_on {
                         // Powering off:
                         // - Clear history
@@ -253,6 +323,7 @@ pub async fn device_state_task() {
                 control::ServerDeviceStateUpdate::SetTemp(temp) => {
                     if temp.is_none() || state.power_on {
                         state.set_temp = temp;
+                        remember_set_temp(temp);
                         record_now = true;
                     }
                 }

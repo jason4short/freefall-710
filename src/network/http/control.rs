@@ -210,6 +210,19 @@ pub(crate) async fn handle_control_post(
         .with_headers(CORS_ORIGIN);
     }
 
+    // 710: the chamber setpoint must be one the heater will actually hold
+    // (100-275 F); it used to accept up to 800 F and clamp silently.
+    #[cfg(model = "electric_710")]
+    if matches!(control.set_temp_c, OptionalField::Value(t)
+        if !(crate::heater::MIN_SET_TEMP_C..=crate::heater::MAX_SET_TEMP_C).contains(&t))
+    {
+        return picoserve::response::Response::new(
+            StatusCode::BAD_REQUEST,
+            "Set temperature out of range, must be between 100F and 275F",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+
     let sender = SERVER_DEVICE_STATE_UPDATE.sender();
 
     match control.power_on {

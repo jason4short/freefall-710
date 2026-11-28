@@ -14,6 +14,7 @@ pub mod fan;
 pub mod heater;
 #[cfg(any(model = "gravity_560", model = "gravity_800", model = "gravity_1150", model = "electric_710"))]
 pub mod lid_switch;
+pub mod panel_710;
 pub mod thermistor;
 pub mod thermocouple;
 
