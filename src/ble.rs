@@ -134,6 +134,13 @@ async fn serve(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketP
                     Ok(reply) => reply.send().await,
                     Err(e) => warn!("[ble] reply failed: {:?}", e),
                 }
+                if applied && server.get(&server.setup.apply).unwrap_or(0) == 2 {
+                    // Reconnect: rebuild the network with the current settings.
+                    crate::network::l1::NETWORK_KICK.signal(());
+                    let status = text("reconnecting");
+                    let _ = server.set(&server.setup.status, &status);
+                    let _ = server.setup.status.notify(conn, &status).await;
+                }
                 if applied && server.get(&server.setup.apply).unwrap_or(0) == 1 {
                     let result = apply(server).await;
                     let status = text(result);

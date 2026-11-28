@@ -25,6 +25,18 @@ use crate::heater::{self, HEATER_STATUS, HeaterFault, PidTuning};
 use crate::network::http::control::{SERVER_DEVICE_STATE_UPDATE, ServerDeviceStateUpdate};
 
 pub const ROOT: &str = "masterbuilt/710";
+
+/// When a packet last arrived from the broker (seconds since boot), 0 = never.
+/// The link watchdog in `l1` uses it as proof the network really works.
+pub static LAST_RX_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// A session with no packet from the broker for this long is dead (pings go out
+/// every 30 s, so a live broker always answers well within it).
+const RX_SILENCE_LIMIT: Duration = Duration::from_secs(90);
+
+/// Whether a broker is configured (stored or compiled in).
+pub fn broker_configured() -> bool {
+    current_broker().is_some()
+}
 const KEEPALIVE_S: u16 = 60;
 const PING_EVERY: Duration = Duration::from_secs(30);
 const FULL_REPUBLISH_EVERY: Duration = Duration::from_secs(60);
@@ -473,6 +485,8 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
     let mut last: Vec<(&'static str, String)> = Vec::new();
     let mut last_full = Instant::now();
     let mut last_tx = Instant::now();
+    let mut last_ping = Instant::now();
+    let mut last_rx = Instant::now();
     let mut last_tele = Instant::MIN;
     let started = Instant::now();
 
@@ -488,6 +502,8 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
         }
 
         while let Some((kind, flags, body, used)) = codec::parse(&inbuf).map_err(|_| SessionEnd::Protocol)? {
+            last_rx = Instant::now();
+            LAST_RX_S.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
             match kind {
                 codec::CONNACK => {
                     let rc = inbuf.get(body.start + 1).copied().unwrap_or(0xff);
@@ -564,10 +580,17 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
             last = now;
         }
 
-        if last_tx.elapsed() >= PING_EVERY {
+        // Ping on a fixed cadence (not only when idle): the answers are how both this
+        // session and the link watchdog know the broker is really reachable.
+        if last_ping.elapsed() >= PING_EVERY {
             send(sock, &codec::pingreq()).await?;
-            last_tx = Instant::now();
+            last_ping = Instant::now();
+            last_tx = last_ping;
         }
+        if last_rx.elapsed() >= RX_SILENCE_LIMIT {
+            return Err(SessionEnd::Closed);
+        }
+        let _ = last_tx;
     }
 }
 

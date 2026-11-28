@@ -245,6 +245,18 @@ pub async fn init(
     }
 }
 
+/// Forces the network stack to restart now (BLE "reconnect" command).
+pub static NETWORK_KICK: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> =
+    embassy_sync::signal::Signal::new();
+
+/// Link watchdog (710 with BLE): with a broker configured, this long without a
+/// packet from it restarts the network stack; after `WATCHDOG_REBOOT_AFTER`
+/// restarts in a row with no recovery, and only while the smoker is off, the
+/// chip reboots (a reboot always comes up with the heater off).
+const WATCHDOG_SILENCE_S: u32 = 180;
+const WATCHDOG_REBOOT_AFTER: u32 = 3;
+static WATCHDOG_RESTARTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Last station RSSI in dBm, sampled every 10 s while connected; 0 = unknown.
 pub static WIFI_RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
@@ -256,13 +268,15 @@ pub async fn run(
     config_rx: &mut Receiver<'_, CriticalSectionRawMutex, device_config::DeviceConfig, 1>,
     wifi_config: device_config::WifiConfig,
 ) -> device_config::WifiConfig {
+    #[allow(unused_variables)]
+    let started_s = embassy_time::Instant::now().as_secs() as u32;
     loop {
         // Wait for a wifi event
         let event = select4(
             wait_for_station_disconnect(controller, wifi_config.mode),
             wait_for_config_change(config_rx, wifi_config),
             WIFI_SCAN_REQUEST.wait(),
-            Timer::after(Duration::from_secs(10)),
+            select(Timer::after(Duration::from_secs(10)), NETWORK_KICK.wait()),
         )
         .await;
 
@@ -322,11 +336,38 @@ pub async fn run(
                 ));
             }
 
-            // Periodic RSSI sample for telemetry.
-            Either4::Fourth(()) => {
+            // Reconnect requested (BLE): rebuild the network stack.
+            Either4::Fourth(Either::Second(())) => {
+                info!("[wifi] reconnect requested");
+                return wifi_config;
+            }
+
+            // Periodic RSSI sample for telemetry, and the link watchdog.
+            Either4::Fourth(Either::First(())) => {
                 if wifi_config.mode == device_config::WifiMode::Station && controller.is_connected() {
                     if let Ok(rssi) = controller.rssi() {
                         WIFI_RSSI.store(rssi, core::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                #[cfg(all(model = "electric_710", feature = "ble"))]
+                if wifi_config.mode == device_config::WifiMode::Station && crate::network::mqtt::broker_configured() {
+                    use core::sync::atomic::Ordering::Relaxed;
+                    let now = embassy_time::Instant::now().as_secs() as u32;
+                    let last_rx = crate::network::mqtt::LAST_RX_S.load(Relaxed).max(started_s);
+                    if now.saturating_sub(last_rx) < 60 {
+                        WATCHDOG_RESTARTS.store(0, Relaxed);
+                    } else if now.saturating_sub(last_rx) > WATCHDOG_SILENCE_S {
+                        let restarts = WATCHDOG_RESTARTS.fetch_add(1, Relaxed) + 1;
+                        let powered = crate::device_state::DEVICE_STATE_CHANGE
+                            .anon_receiver()
+                            .try_get()
+                            .is_some_and(|s| s.power_on);
+                        if restarts > WATCHDOG_REBOOT_AFTER && !powered {
+                            error!("[wifi] network dead after {} restarts, rebooting", restarts - 1);
+                            esp_hal::system::software_reset();
+                        }
+                        info!("[wifi] no broker contact for {}s, restarting the network (#{restarts})", now - last_rx);
+                        return wifi_config;
                     }
                 }
             }
