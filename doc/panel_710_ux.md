@@ -85,5 +85,5 @@ Keys: Left = Temp, Right = Timer, Up = Probe, Down = Connect, Center = Power.
 
 ## Still open, not UI
 
-* Overnight Wi-Fi/MQTT dropouts of 35–70 min (watcher log 2026-11-27/28): reconnect path in `network.rs`, link watchdog.
+* Wi-Fi dropouts that never recover (2026-11-28). Mitigated: BLE advertises only in the setup window, modem sleep with coex, driver reset on each failed connect, reboot after 5 failed connects while off, flash event log on MQTT `netlog`. Root cause still to confirm from `netlog`.
 * Icon map verification (D5).

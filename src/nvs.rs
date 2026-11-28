@@ -702,6 +702,28 @@ impl NvsFlags {
 /// setpoint writes one small entry instead of the whole configuration.
 const KEY_LAST_SET: &Key = &Key::from_str("last_set");
 
+/// Network event log (`network::diag` NETLOG), entries joined with '|'.
+const KEY_NETLOG: &Key = &Key::from_str("netlog");
+/// Boots since the log began.
+const KEY_BOOTS: &Key = &Key::from_str("boots");
+
+pub fn read_netlog(nvs: &mut shared_flash::FlashNvs) -> Option<String> {
+    read_str(nvs, KEY_NETLOG)
+}
+
+pub fn write_netlog(nvs: &mut shared_flash::FlashNvs, text: &str) {
+    write_str(nvs, KEY_NETLOG, text);
+}
+
+/// Counts this boot and returns its number.
+pub fn bump_boot_count(nvs: &mut shared_flash::FlashNvs) -> u32 {
+    let n = nvs.get::<u32>(NAMESPACE, KEY_BOOTS).unwrap_or(0).wrapping_add(1);
+    if let Err(e) = nvs_set_primitive::<u32>(nvs, NAMESPACE, KEY_BOOTS, n) {
+        error!("Failed to write {KEY_BOOTS:?} to NVS: {e:?}");
+    }
+    n
+}
+
 /// The stored last setpoint, or `default` if none is stored or it is outside the
 /// heater's range.
 pub fn read_last_set_c(nvs: &mut shared_flash::FlashNvs, default: f32) -> f32 {

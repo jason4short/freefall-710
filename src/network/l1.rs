@@ -163,6 +163,26 @@ async fn wait_for_config_change(
     }
 }
 
+/// Forces the WiFi driver through a full stop/start on the next `init`. `set_config`
+/// only restarts the driver when the mode changes, so a stuck station would stay
+/// stuck across network rebuilds; switching briefly to a hidden, locked access
+/// point makes the next station config a mode change. The AP exists only until
+/// `init` runs again, moments later.
+#[cfg(all(model = "electric_710", feature = "ble"))]
+pub fn cycle_driver(controller: &mut WifiController<'static>) {
+    let cfg = WifiConfig::AccessPoint(
+        AccessPointConfig::default()
+            .with_ssid("ff710-reset")
+            .with_ssid_hidden(true)
+            .with_auth_method(AuthenticationMethod::Wpa2Personal)
+            .with_password(AllocString::from("q7Vx2mKp9LrT4wZs8NcB"))
+            .with_max_connections(1),
+    );
+    if let Err(e) = controller.set_config(&cfg) {
+        info!("[wifi] driver cycle failed: {:?}", e);
+    }
+}
+
 /// Initialize or reinitialize L1 WiFi network stack
 /// Returns network interface structures used to start upper layer threads
 pub async fn init(
@@ -197,7 +217,7 @@ pub async fn init(
             info!("[wifi] connecting to '{}'", wifi_config.ssid.as_str());
 
             if !station_connect(controller).await {
-                super::diag::CONNECT_FAILS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                super::diag::record_connect_fail();
                 // A 710 with BLE setup retries its network instead of opening the AP.
                 #[cfg(all(model = "electric_710", feature = "ble"))]
                 info!(
@@ -302,6 +322,7 @@ pub async fn run(
                     info!("[wifi] reconnected");
                 } else {
                     WIFI_RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
+                    super::diag::record_connect_fail();
                     // A 710 with BLE setup keeps retrying its network (a smoker in a weak
                     // spot drops out now and then); wrong credentials are fixed over BLE.
                     #[cfg(all(model = "electric_710", feature = "ble"))]
@@ -376,9 +397,12 @@ pub async fn run(
                             .is_some_and(|s| s.power_on);
                         if restarts > WATCHDOG_REBOOT_AFTER && !powered {
                             error!("[wifi] network dead after {} restarts, rebooting", restarts - 1);
+                            super::diag::log_event(true, format_args!("reboot: no broker, {} restarts", restarts - 1));
+                            Timer::after(Duration::from_secs(2)).await; // let the log reach flash
                             esp_hal::system::software_reset();
                         }
                         info!("[wifi] no broker contact for {}s, restarting the network (#{restarts})", now - last_rx);
+                        super::diag::log_event(false, format_args!("wd restart #{restarts}"));
                         return wifi_config;
                     }
                 }

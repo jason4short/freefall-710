@@ -527,5 +527,31 @@ pub async fn device_config_task(
     }
 }
 
+/// Saves the network event log to flash. Writes are coalesced to one per 10
+/// minutes unless one is urgent (about to reboot), to spare the flash.
+#[cfg(model = "electric_710")]
+#[embassy_executor::task]
+pub async fn netlog_task(flash: &'static Mutex<CriticalSectionRawMutex, SharedFlash<'static>>) -> ! {
+    use crate::network::diag::{NETLOG_SAVE, netlog_text};
+    use embassy_futures::select::{Either, select};
+    use embassy_time::{Duration, Instant, Timer};
+    const SPACING: Duration = Duration::from_secs(10 * 60);
+    let mut last_write: Option<Instant> = None;
+    loop {
+        let mut urgent = NETLOG_SAVE.wait().await;
+        if let Some(t) = last_write {
+            while !urgent && Instant::now() < t + SPACING {
+                match select(Timer::at(t + SPACING), NETLOG_SAVE.wait()).await {
+                    Either::First(()) => break,
+                    Either::Second(u) => urgent |= u,
+                }
+            }
+        }
+        let text = netlog_text();
+        crate::nvs::write_netlog(flash.lock().await.nvs(), &text);
+        last_write = Some(Instant::now());
+    }
+}
+
 #[cfg(test)]
 mod tests;

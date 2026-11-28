@@ -130,6 +130,15 @@ pub async fn run(spawner: Spawner) -> ! {
     {
         let c = crate::nvs::read_last_set_c(flash.lock().await.nvs(), device_state::DEFAULT_SET_TEMP_C);
         device_state::LAST_SET_TEMP_C.lock(|cell| cell.set(c));
+        // Network event log: restore it, count this boot, note why we booted.
+        let mut f = flash.lock().await;
+        let boots = crate::nvs::bump_boot_count(f.nvs());
+        network::diag::BOOT_COUNT.store(boots, Ordering::Relaxed);
+        if let Some(text) = crate::nvs::read_netlog(f.nvs()) {
+            network::diag::load_netlog(&text);
+        }
+        drop(f);
+        network::diag::log_event(false, format_args!("boot {:?}", esp_hal::system::reset_reason()));
     }
 
     ota::OTA
@@ -151,8 +160,16 @@ pub async fn run(spawner: Spawner) -> ! {
         .with_country_info(esp_radio::wifi::CountryInfo::from(*b"US"));
     #[cfg(not(model = "electric_710"))]
     let wifi_config = Default::default();
-    let (wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, wifi_config)
+    #[allow(unused_mut)]
+    let (mut wifi_controller, interfaces) = esp_radio::wifi::new(peripherals.WIFI, wifi_config)
         .expect("Failed to initialize Wi-Fi controller");
+    // With BLE sharing the radio, coexistence needs modem sleep: WiFi wakes for
+    // each DTIM beacon and the arbiter fits BLE in between. esp-radio defaults to
+    // no power saving.
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    if let Err(e) = wifi_controller.set_power_saving(esp_radio::wifi::PowerSaveMode::Minimum) {
+        error!("[wifi] couldn't enable modem sleep: {:?}", e);
+    }
     // 710: BLE for WiFi setup from the phone, alongside WiFi (coex).
     #[cfg(all(model = "electric_710", feature = "ble"))]
     let ble_connector = esp_radio::ble::controller::BleConnector::new(peripherals.BT, Default::default())
@@ -284,6 +301,8 @@ pub async fn run(spawner: Spawner) -> ! {
     }
     spawner.spawn(ui::ui_task().unwrap());
     spawner.spawn(device_config::device_config_task(flash).unwrap());
+    #[cfg(model = "electric_710")]
+    spawner.spawn(device_config::netlog_task(flash).unwrap());
     spawner.spawn(device_state::device_state_task().unwrap());
     spawner.spawn(network::network_task(wifi_controller, interfaces, seed).unwrap());
     #[cfg(all(model = "electric_710", feature = "ble"))]

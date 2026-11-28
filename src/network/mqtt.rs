@@ -342,6 +342,7 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
         }),
     ];
     out.push(("net", super::diag::json()));
+    out.push(("netlog", super::diag::netlog_json()));
     // Free heap in bytes (diagnostic: WiFi drops out when the driver can't allocate).
     #[cfg(not(freefall_sim))]
     out.push(("heap", format!("{}", esp_alloc::HEAP.free())));

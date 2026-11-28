@@ -102,11 +102,39 @@ pub async fn network_task(
     let dhcp_waker = FutureWaker::new();
     let mqtt_waker = FutureWaker::new();
 
+    // 710: consecutive failed connects. Each one resets the WiFi driver; after
+    // REBOOT_AFTER_FAILS (~5 min) with the smoker off, reboot, which always brings the
+    // network back. While cooking, keep retrying: the cook doesn't need the network.
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    const REBOOT_AFTER_FAILS: u32 = 5;
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    let mut connect_fails = 0u32;
     loop {
         let (device, net_config) =
             match l1::init(&mut controller, &interfaces, &mut wifi_config).await {
-                Ok((device, net_config)) => (device, net_config),
+                Ok((device, net_config)) => {
+                    #[cfg(all(model = "electric_710", feature = "ble"))]
+                    {
+                        connect_fails = 0;
+                    }
+                    (device, net_config)
+                }
                 Err(_) => {
+                    #[cfg(all(model = "electric_710", feature = "ble"))]
+                    {
+                        connect_fails += 1;
+                        let powered = crate::device_state::DEVICE_STATE_CHANGE
+                            .anon_receiver()
+                            .try_get()
+                            .is_some_and(|s| s.power_on);
+                        if connect_fails >= REBOOT_AFTER_FAILS && !powered {
+                            log::error!("[wifi] {connect_fails} failed connects in a row, rebooting");
+                            diag::log_event(true, format_args!("reboot: {connect_fails} connfails"));
+                            embassy_time::Timer::after(embassy_time::Duration::from_secs(2)).await; // let the log reach flash
+                            esp_hal::system::software_reset();
+                        }
+                        l1::cycle_driver(&mut controller);
+                    }
                     continue;
                 }
             };

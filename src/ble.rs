@@ -18,7 +18,7 @@ use bt_hci::controller::ExternalController;
 // trouble-host 0.6 and its macros use embassy-sync 0.7 by the name `embassy_sync`;
 // shadow the crate's own 0.8 here so the generated code resolves to 0.7.
 use embassy_sync_07 as embassy_sync;
-use embassy_futures::select::select;
+use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use esp_radio::ble::controller::BleConnector;
 use log::{info, warn};
@@ -177,7 +177,8 @@ pub async fn ble_task(connector: BleConnector<'static>) {
             return;
         }
     };
-    let _ = server.set(&server.setup.status, &text("ready; press Connect on the smoker"));
+    let _ = server.set(&server.setup.status, &text("ready; hold Connect on the smoker"));
+    let window_open = || setup_allowed(Instant::now().as_secs() as u32, CONNECT_PRESSED_S.load(Ordering::Relaxed));
 
     let _ = select(
         async {
@@ -199,6 +200,13 @@ pub async fn ble_task(connector: BleConnector<'static>) {
             )
             .unwrap_or(0);
             loop {
+                // Advertise only during the setup window (5 min after a 3 s Connect
+                // hold): BLE shares the radio with WiFi, and constant advertising
+                // costs WiFi airtime; it also hides the setup service otherwise.
+                while !window_open() {
+                    Timer::after(Duration::from_secs(1)).await;
+                }
+                info!("[ble] setup window open, advertising");
                 let advertiser = match peripheral
                     .advertise(
                         &Default::default(),
@@ -213,12 +221,21 @@ pub async fn ble_task(connector: BleConnector<'static>) {
                         continue;
                     }
                 };
-                match advertiser.accept().await.and_then(|c| c.with_attribute_server(&server)) {
-                    Ok(conn) => {
-                        info!("[ble] connected");
-                        serve(&server, &conn).await;
+                let closed = async {
+                    while window_open() {
+                        Timer::after(Duration::from_secs(1)).await;
                     }
-                    Err(e) => warn!("[ble] accept failed: {:?}", e),
+                };
+                match select(advertiser.accept(), closed).await {
+                    Either::First(accepted) => match accepted.and_then(|c| c.with_attribute_server(&server)) {
+                        Ok(conn) => {
+                            info!("[ble] connected");
+                            serve(&server, &conn).await;
+                        }
+                        Err(e) => warn!("[ble] accept failed: {:?}", e),
+                    },
+                    // Dropping the advertiser stops advertising.
+                    Either::Second(()) => info!("[ble] setup window closed, advertising stopped"),
                 }
             }
         },

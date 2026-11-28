@@ -49,10 +49,109 @@ pub fn note(slot: &Text, args: core::fmt::Arguments) {
 pub fn record_disconnect(reason: impl core::fmt::Debug, rssi: i8) {
     WIFI_DISCONNECTS.fetch_add(1, Relaxed);
     note(&LAST_DISCONNECT, format_args!("{reason:?} {rssi}dBm @{}s", uptime_s()));
+    log_event(false, format_args!("disc {reason:?} {rssi}dBm"));
 }
 
 pub fn record_mqtt_end(why: impl core::fmt::Debug) {
     note(&LAST_MQTT_END, format_args!("{why:?} @{}s", uptime_s()));
+    log_event(false, format_args!("mqtt {why:?}"));
+}
+
+/// A station connect attempt that timed out.
+pub fn record_connect_fail() {
+    CONNECT_FAILS.fetch_add(1, Relaxed);
+    log_event(false, format_args!("connfail"));
+}
+
+// ---------------------------------------------------------------------------
+// Event log kept in flash (NVS "netlog"), so a dropout explains itself even
+// after the smoker is unplugged to recover it. Published on MQTT `netlog`.
+
+/// Entries kept, oldest dropped first.
+pub const NETLOG_LEN: usize = 8;
+pub type NetlogEntry = heapless::String<48>;
+pub static NETLOG: Mutex<CriticalSectionRawMutex, RefCell<heapless::Deque<NetlogEntry, NETLOG_LEN>>> =
+    Mutex::new(RefCell::new(heapless::Deque::new()));
+/// Boots since the log began (NVS "boots"), so entries from different boots can
+/// be told apart.
+pub static BOOT_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Asks the flash writer to save the log; `true` = now (about to reboot),
+/// `false` = soon (writes are coalesced to save the flash).
+pub static NETLOG_SAVE: embassy_sync::signal::Signal<CriticalSectionRawMutex, bool> =
+    embassy_sync::signal::Signal::new();
+
+/// Adds "b<boot> <uptime>s <what>" to the log and asks for it to be saved.
+pub fn log_event(urgent: bool, what: core::fmt::Arguments) {
+    let mut entry = NetlogEntry::new();
+    let _ = write!(entry, "b{} {}s ", BOOT_COUNT.load(Relaxed), uptime_s());
+    let mut rest = heapless::String::<64>::new();
+    let _ = rest.write_fmt(what);
+    for c in rest.chars().filter(|c| *c != '"' && *c != '|' && *c != '\\') {
+        if entry.push(c).is_err() {
+            break;
+        }
+    }
+    NETLOG.lock(|log| {
+        let mut log = log.borrow_mut();
+        if log.is_full() {
+            log.pop_front();
+        }
+        let _ = log.push_back(entry);
+    });
+    NETLOG_SAVE.signal(urgent);
+}
+
+/// The log as stored: entries joined with '|'.
+pub fn netlog_text() -> String {
+    NETLOG.lock(|log| {
+        let log = log.borrow();
+        let mut out = String::new();
+        for (i, e) in log.iter().enumerate() {
+            if i > 0 {
+                out.push('|');
+            }
+            out.push_str(e);
+        }
+        out
+    })
+}
+
+/// Restores the log from its stored text.
+pub fn load_netlog(text: &str) {
+    NETLOG.lock(|log| {
+        let mut log = log.borrow_mut();
+        log.clear();
+        for part in text.split('|').filter(|p| !p.is_empty()) {
+            let mut e = NetlogEntry::new();
+            for c in part.chars() {
+                if e.push(c).is_err() {
+                    break;
+                }
+            }
+            if log.is_full() {
+                log.pop_front();
+            }
+            let _ = log.push_back(e);
+        }
+    });
+}
+
+/// JSON array for the `netlog` topic, oldest first.
+pub fn netlog_json() -> String {
+    NETLOG.lock(|log| {
+        let log = log.borrow();
+        let mut out = String::from("[");
+        for (i, e) in log.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(e);
+            out.push('"');
+        }
+        out.push(']');
+        out
+    })
 }
 
 /// JSON for the `net` topic. Uptime is in minutes so the payload changes
@@ -73,4 +172,37 @@ pub fn json() -> String {
         MQTT_SESSIONS.load(Relaxed),
         text(&LAST_MQTT_END),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[freefall_test::test]
+    fn netlog_keeps_the_last_entries_and_round_trips() {
+        BOOT_COUNT.store(7, Relaxed);
+        for i in 0..(NETLOG_LEN + 3) {
+            log_event(false, format_args!("disc Reason{i} -70dBm"));
+        }
+        let text = netlog_text();
+        let parts: alloc::vec::Vec<&str> = text.split('|').collect();
+        assert_eq!(parts.len(), NETLOG_LEN);
+        assert!(parts[0].starts_with("b7 ") && parts[0].ends_with("disc Reason3 -70dBm"), "{}", parts[0]);
+        assert!(parts[NETLOG_LEN - 1].ends_with("Reason10 -70dBm"));
+        // Restored from flash text, it reads back the same.
+        load_netlog(&text);
+        assert_eq!(netlog_text(), text);
+        assert!(NETLOG_SAVE.try_take().is_some(), "no save requested");
+    }
+
+    #[freefall_test::test]
+    fn netlog_entries_stay_valid_json_and_fit() {
+        BOOT_COUNT.store(1, Relaxed);
+        log_event(true, format_args!("mqtt \"quoted\"|pipe\\ and a very long tail that will not fit in the entry"));
+        let json = netlog_json();
+        assert!(json.starts_with("[\"b1 ") && json.ends_with("\"]"), "{json}");
+        assert!(!json[2..json.len() - 2].contains(['"', '|', '\\']), "{json}");
+        assert_eq!(NETLOG_SAVE.try_take(), Some(true));
+        NETLOG.lock(|l| assert!(l.borrow().iter().all(|e| e.len() <= 48)));
+    }
 }
