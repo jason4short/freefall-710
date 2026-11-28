@@ -301,6 +301,8 @@ pub async fn run(
 ) -> device_config::WifiConfig {
     #[allow(unused_variables)]
     let started_s = embassy_time::Instant::now().as_secs() as u32;
+    // A kick that arrived while the stack was (re)starting is already served.
+    NETWORK_KICK.reset();
     loop {
         // Wait for a wifi event
         let event = select4(
@@ -369,8 +371,13 @@ pub async fn run(
             }
 
             // Reconnect requested (BLE): rebuild the network stack.
+            // Reconnect requested (Connect hold on the panel, or BLE "reconnect"):
+            // rebuild the network now, with a full driver restart.
             Either4::Fourth(Either::Second(())) => {
                 info!("[wifi] reconnect requested");
+                super::diag::log_event(false, format_args!("kick"));
+                #[cfg(all(model = "electric_710", feature = "ble"))]
+                cycle_driver(controller);
                 return wifi_config;
             }
 

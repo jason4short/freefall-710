@@ -105,9 +105,12 @@ async fn run(cmds: crate::panel_710::Cmds, state: &DeviceState) {
             Cmd::Alarm(true) => buzzer::beep_continuous(Duration::from_millis(500), Duration::from_millis(500)),
             Cmd::Alarm(false) => buzzer::set_state(false),
             Cmd::OpenPairing => {
+                // The Connect hold opens the BLE setup window and also restarts the
+                // network: the no-unplug fix when the phone icon says it's offline.
                 #[cfg(feature = "ble")]
                 crate::ble::CONNECT_PRESSED_S.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
-                info!("[panel] BLE setup window open");
+                crate::network::l1::NETWORK_KICK.signal(());
+                info!("[panel] BLE setup window open, network restart requested");
             }
         }
     }

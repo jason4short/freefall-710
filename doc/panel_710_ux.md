@@ -65,7 +65,7 @@ Keys: Left = Temp, Right = Timer, Up = Probe, Down = Connect, Center = Power.
 | P2 | **Power-on heats to the remembered setpoint** (button or app). The default is **225 °F**. | Remote power-on still requires `LOCAL_ARMED`. Keep it, since power-on now means heat. |
 | P3 | **Remember the last setpoint in NVS**: write on a confirmed setpoint (not per detent), read at boot, default 225 °F / 107.2 °C. Clearing to OFF doesn't overwrite it. | New NVS key next to the Wi-Fi/broker settings. Optionally publish it (`target/last`) so the app's picker matches. |
 | P4 | **Holding Power** shows HOLD → FOR → OFF (1 s each), off at 3 s. Releasing early cancels with no message. A **tap** shows `HOLD` for the rest of one second. | |
-| P5 | **Connect works like Power**: a tap shows `HOLD`; holding shows HOLD → TO → PAIR and at 3 s opens the 5 min BLE setup window (`ble.rs SETUP_WINDOW`), with the phone icon fast-blinking. | Today *any* Connect press opens the window, invisibly. Move `CONNECT_PRESSED_S` to the 3 s hold. Connect no longer clears values in editors. |
+| P5 | **Connect works like Power**: a tap shows `HOLD`; holding shows HOLD → TO → PAIR and at 3 s opens the 5 min BLE setup window (`ble.rs SETUP_WINDOW`), with the phone icon fast-blinking, **and restarts the network** (driver reset), the no-unplug fix for a dropout. | Today *any* Connect press opens the window, invisibly. Move `CONNECT_PRESSED_S` to the 3 s hold. Connect no longer clears values in editors. |
 
 ## Alarms and states
 
