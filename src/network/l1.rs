@@ -199,8 +199,16 @@ pub async fn init(
 
     match wifi_config.mode {
         device_config::WifiMode::Station => {
+            // Scan every channel and join the strongest AP. The default fast scan
+            // joins the first one it hears, so with a mesh the smoker could stick to a
+            // distant satellite (the driver never roams afterwards). The simulator's
+            // driver mock has no scan method.
+            #[cfg(not(freefall_sim))]
+            let sta = StationConfig::default().with_scan_method(esp_radio::wifi::sta::ScanMethod::AllChannels);
+            #[cfg(freefall_sim)]
+            let sta = StationConfig::default();
             let client_cfg = WifiConfig::Station(
-                StationConfig::default()
+                sta
                     .with_ssid(wifi_config.ssid)
                     .with_auth_method(if wifi_config.password.as_str().is_empty() {
                         AuthenticationMethod::None
