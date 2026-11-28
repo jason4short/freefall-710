@@ -716,7 +716,7 @@ mod tests {
 
     #[freefall_test::test]
     fn pid_gains_convert_from_contract_units() {
-        let (a, ack) = handle_command("pid", br#"{"id":"g","value":{"mode":"pid","kp":3,"ki":0.05,"kd":10}}"#, &ctx());
+        let (a, ack) = handle_command("pid", br#"{"id":"g","value":{"mode":"pid","kp":3,"ki":0.2,"kd":6}}"#, &ctx());
         let Action::Tuning(t) = a else { panic!("{a:?} {ack}") };
         assert!((t.kp - heater::DEFAULT_TUNING.kp).abs() < 1e-6);
         assert!((t.ki - heater::DEFAULT_TUNING.ki).abs() < 1e-9);
