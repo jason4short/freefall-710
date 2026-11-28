@@ -385,8 +385,12 @@ pub async fn run(
                 if wifi_config.mode == device_config::WifiMode::Station && crate::network::mqtt::broker_configured() {
                     use core::sync::atomic::Ordering::Relaxed;
                     let now = embassy_time::Instant::now().as_secs() as u32;
-                    let last_rx = crate::network::mqtt::LAST_RX_S.load(Relaxed).max(started_s);
-                    if now.saturating_sub(last_rx) < 60 {
+                    let heard = crate::network::mqtt::LAST_RX_S.load(Relaxed);
+                    // Silence counts from this rebuild at the earliest, but only real
+                    // broker contact resets the restart count (a rebuild used to reset
+                    // it, so the reboot below could never trigger).
+                    let last_rx = heard.max(started_s);
+                    if heard != 0 && now.saturating_sub(heard) < 60 {
                         WATCHDOG_RESTARTS.store(0, Relaxed);
                     } else if now.saturating_sub(last_rx) > WATCHDOG_SILENCE_S {
                         let restarts = WATCHDOG_RESTARTS.fetch_add(1, Relaxed) + 1;
@@ -403,6 +407,9 @@ pub async fn run(
                         }
                         info!("[wifi] no broker contact for {}s, restarting the network (#{restarts})", now - last_rx);
                         super::diag::log_event(false, format_args!("wd restart #{restarts}"));
+                        // The driver may believe it is connected while nothing gets
+                        // through: make the rebuild restart it too.
+                        cycle_driver(controller);
                         return wifi_config;
                     }
                 }
