@@ -15,6 +15,7 @@ use esp_hal::sha::{Sha, Sha256};
 use esp_storage::FlashStorage;
 use log::{error, info};
 
+#[cfg_attr(model = "electric_710", allow(unused_imports))]
 use crate::device_state;
 use crate::network;
 use crate::shared_flash;
@@ -316,7 +317,20 @@ async fn await_healthy() {
 }
 
 /// Resolve once the device state has reported a thermocouple temperature.
+///
+/// 710: once frames arrive from the front-panel processor instead. That proves
+/// the board, its UART link and the ADC task work without needing a good chamber
+/// sensor: an update must still go through with the sensor unplugged (bench) or
+/// failed (the heater's own sensor checks keep it off).
 async fn await_thermocouple() {
+    #[cfg(model = "electric_710")]
+    loop {
+        if crate::adc::RAW_CHANNELS.lock(|r| r.borrow().is_some()) {
+            return;
+        }
+        Timer::after(Duration::from_millis(250)).await;
+    }
+    #[cfg(not(model = "electric_710"))]
     loop {
         if let Some(state) = device_state::DEVICE_STATE_CHANGE.anon_receiver().try_get()
             && state.thermocouple_temp.is_some()
