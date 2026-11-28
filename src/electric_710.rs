@@ -186,15 +186,16 @@ pub mod seg {
 }
 
 /// What each icon bit (`ICONS[k]`) shows on the glass. Heat (k = 8, stock icon 9)
-/// is confirmed from the stock firmware (`FUN_400dfca4(.., 9)`); the rest assume
-/// stock numbered the icons in glass order, left to right then top to bottom.
-/// Verify with a one-bit lamp test.
+/// is confirmed from the stock firmware (`FUN_400dfca4(.., 9)`); TIME, TEMP and
+/// MP1-4 were confirmed on the glass (2026-11-28, one place later than glass order
+/// suggested). Bits 0 and 1 are the circular arrows and the colon, which is which
+/// unconfirmed (colon assumed at 1); phone at 9 unconfirmed.
 pub mod icon {
-    pub const CYCLE: usize = 0; // circular arrows, top left; unused
-    pub const TIME: usize = 1;
-    pub const TEMP: usize = 2;
-    pub const MP1: usize = 3; // MP2..MP4 follow
-    pub const COLON: usize = 7;
+    pub const CYCLE: usize = 0; // circular arrows, top left; unused (assumed)
+    pub const COLON: usize = 1; // assumed
+    pub const TIME: usize = 2;
+    pub const TEMP: usize = 3;
+    pub const MP1: usize = 4; // MP2..MP4 follow, 5..7
     pub const HEAT: usize = 8;
     pub const PHONE: usize = 9;
 }
