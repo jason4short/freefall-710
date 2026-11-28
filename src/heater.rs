@@ -54,7 +54,7 @@ pub struct PidTuning {
     pub ff_scale: f32,
 }
 
-/// Kp 3 %/F, Ki 0.2 %/F per minute, Kd 6 %/(F/min) on a 30 s smoothed rate.
+/// Kp 3 %/F, Ki 0.35 %/F per minute, Kd 5 %/(F/min) on a 30 s smoothed rate.
 /// Fitted to the first heat test on the real smoker (2026-11-27): the element
 /// stores ~800 J/K behind a ~4.5 W/K coupling and the sensor lags ~75 s, so a
 /// full-power warm-up coasts ~15 F past the point the relay opens. The derivative
@@ -62,11 +62,14 @@ pub struct PidTuning {
 /// Second run (225 F) stalled ~10 F short with Ki 0.05: the oven loses more heat
 /// when hot than the linear fit, so the integral has to carry more; Ki 0.2 and
 /// Kd 6 reach 225 F in ~40 min with ~1 F overshoot in the adjusted model.
+/// Third run (Ki 0.2 / Kd 6) arrived at 222 F with no overshoot but sat 2-3 F
+/// under for 15 min; switched live to Ki 0.35 / Kd 5 it reached 225 F in ~9 min,
+/// no overshoot (model: ~2 F at 150 F, 1 F at 225 F).
 /// Feed-forward: heat loss ~4.3 W/C per 800 W of element, scaled by 0.9.
 pub const DEFAULT_TUNING: PidTuning = PidTuning {
     kp: 0.03 * 1.8,
-    ki: 0.002 * 1.8 / 60.0,
-    kd: 0.06 * 1.8 * 60.0,
+    ki: 0.0035 * 1.8 / 60.0,
+    kd: 0.05 * 1.8 * 60.0,
     rate_filter_s: 30.0,
     ff_power_w: 800.0,
     ff_loss_w_per_c: 4.3,
@@ -587,8 +590,9 @@ mod tests {
     }
 
     /// Element and cabinet fitted to the first real heat test (1 C RMS): 800 W into
-    /// an 804 J/K element, 4.5 W/K to a 4775 J/K cabinet losing 4.26 W/K to 17 C
-    /// air, 75 s sensor lag.
+    /// an 804 J/K element, 4.5 W/K to a 4775 J/K cabinet, 75 s sensor lag. Heat loss
+    /// to 17 C air is the fit's 4.26 W/K x 1.35: the 225 F runs stalled where the
+    /// linear fit didn't, and the higher loss reproduces runs 2 and 3.
     struct Oven {
         element: f32,
         cabinet: f32,
@@ -599,7 +603,7 @@ mod tests {
         fn step(&mut self, on: bool, dt: f32) {
             let q = 4.5 * (self.element - self.cabinet);
             self.element += ((if on { 800.0 } else { 0.0 }) - q) / 804.0 * dt;
-            self.cabinet += (q - 4.26 * (self.cabinet - 17.0)) / 4775.0 * dt;
+            self.cabinet += (q - 5.75 * (self.cabinet - 17.0)) / 4775.0 * dt;
             self.sensor += (self.cabinet - self.sensor) * dt / 75.0;
         }
     }

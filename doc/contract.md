@@ -46,7 +46,7 @@ Publish `{"id": "<client-chosen id>", "value": <value>}` to `set/<name>`:
 |---|---|
 | `set/target` | number, clamped by firmware to 100–275 °F |
 | `set/power` | `true` / `false` |
-| `set/pid` | `{"mode":"pid","kp":3,"ki":0.2,"kd":6}` (any subset; window 120 s and 10 s minimum pulse are fixed in firmware; `onOff` mode refused) |
+| `set/pid` | `{"mode":"pid","kp":3,"ki":0.35,"kd":5}` (any subset; window 120 s and 10 s minimum pulse are fixed in firmware; `onOff` mode refused) |
 
 The smoker answers each command on `ack`:
 `{"id": "<same id>", "ok": true}` or `{"id": "...", "ok": false, "error": "door open"}`.

@@ -32,6 +32,22 @@ pub struct ApiStatusResponse {
     pub power_on: bool,
     pub lid_open: bool,
     pub temp_unit_f: bool,
+    /// 710: what the heater is doing (the app's Direct mode reads this).
+    #[cfg(model = "electric_710")]
+    pub heater: HeaterInfo,
+}
+
+#[cfg(model = "electric_710")]
+#[derive(Clone, Serialize)]
+pub struct HeaterInfo {
+    /// Actual relay drive.
+    pub relay: bool,
+    /// PID output, 0..1.
+    pub duty: f32,
+    /// Latched faults, as on MQTT `errors` (`overTemp`, `sensorLost`, `noTempRise`).
+    pub faults: heapless::Vec<&'static str, 1>,
+    /// Station RSSI in dBm, if known.
+    pub rssi: Option<i32>,
 }
 
 impl From<(DeviceState, bool)> for ApiStatusResponse {
@@ -63,6 +79,20 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
             lid_open: (state.hopper_lid_state == DoorState::Open)
                 || (state.ash_door_state == DoorState::Open),
             temp_unit_f,
+            #[cfg(model = "electric_710")]
+            heater: {
+                let h = crate::heater::HEATER_STATUS.lock(|s| *s.borrow());
+                let mut faults = heapless::Vec::new();
+                if let Some(f) = h.fault {
+                    let _ = faults.push(match f {
+                        crate::heater::HeaterFault::OverTemp => "overTemp",
+                        crate::heater::HeaterFault::SensorLost => "sensorLost",
+                        crate::heater::HeaterFault::NoTempRise => "noTempRise",
+                    });
+                }
+                let rssi = crate::network::l1::WIFI_RSSI.load(core::sync::atomic::Ordering::Relaxed);
+                HeaterInfo { relay: h.relay_on, duty: h.duty, faults, rssi: (rssi != 0).then_some(rssi) }
+            },
         }
     }
 }
