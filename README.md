@@ -1,3 +1,15 @@
+> **This is a fork of [FreeFall 800](https://gitlab.com/prbs23/freefall_800) by prbs23**
+> (GPL-3.0), adding support for the **Masterbuilt 710 WiFi electric smoker** on the
+> `electric_710` branch: heater relay control with a tuned time-proportioning PID and
+> safety trips, the 710's LCD, keys, knob and sensors, MQTT telemetry and commands
+> (with Home Assistant discovery), BLE WiFi setup, a network watchdog and diagnostics.
+> Build with `FREEFALL_MODEL=electric_710 cargo build --release --features ble`; see
+> [`doc/electric_710.md`](doc/electric_710.md) and [`doc/contract.md`](doc/contract.md).
+> The companion iOS app and tools live in
+> [masterbuilt-710](https://github.com/jason4short/masterbuilt-710).
+> All credit for FreeFall itself goes to prbs23 and its contributors; the original
+> README follows.
+
 <h1>FreeFall 800</h1>
 Open source and stand alone firmware for MasterBuilt Gravity 800 and XT charcoal smoker/grills.
 
