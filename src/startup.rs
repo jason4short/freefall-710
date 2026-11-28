@@ -83,6 +83,11 @@ pub async fn run(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
     info!("Embassy initialized!");
+    #[cfg(not(freefall_sim))]
+    network::diag::note(
+        &network::diag::RESET_REASON,
+        format_args!("{:?}", esp_hal::system::reset_reason()),
+    );
 
     // Set up the display first, enabling PSRAM changes the flash cache configuration.
     #[cfg(model = "gravity_xt")]

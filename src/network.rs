@@ -21,6 +21,7 @@ use crate::device_config;
 //use select_woken::ArmWakers;
 
 pub mod dhcp;
+pub mod diag;
 pub mod http;
 pub mod l1;
 pub mod l3;
@@ -183,5 +184,6 @@ pub async fn network_task(
         };
 
         info!("[network] Restarting network processes");
+        diag::NET_RESTARTS.fetch_add(1, Ordering::Relaxed);
     }
 }

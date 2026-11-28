@@ -14,6 +14,7 @@ pub async fn run(net_stack: Stack<'_>, ready: &'static Signal<CriticalSectionRaw
         info!("[server] Waiting for IP address");
         net_stack.wait_config_up().await;
         ready.signal(());
+        super::diag::IP_UPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if let Some(cfg) = net_stack.config_v4() {
             info!("[server] got IP address: {}", cfg.address);
         } else {
@@ -21,6 +22,7 @@ pub async fn run(net_stack: Stack<'_>, ready: &'static Signal<CriticalSectionRaw
         };
 
         net_stack.wait_config_down().await;
+        super::diag::IP_DOWNS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         info!("[server] network went down, retrying in 5 s");
         Timer::after(Duration::from_secs(5)).await;
     }

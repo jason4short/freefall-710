@@ -136,7 +136,14 @@ async fn wait_for_station_disconnect(
         // In AP mode we never need to reconnect, put thread to sleep forever.
         core::future::pending::<()>().await;
     } else {
-        let _ = controller.wait_for_disconnect_async().await;
+        #[cfg(not(freefall_sim))]
+        if let Ok(info) = controller.wait_for_disconnect_async().await {
+            super::diag::record_disconnect(info.reason, info.rssi);
+        }
+        #[cfg(freefall_sim)]
+        if controller.wait_for_disconnect_async().await.is_ok() {
+            super::diag::record_disconnect("sim", 0);
+        }
     }
 }
 
@@ -190,6 +197,7 @@ pub async fn init(
             info!("[wifi] connecting to '{}'", wifi_config.ssid.as_str());
 
             if !station_connect(controller).await {
+                super::diag::CONNECT_FAILS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 // A 710 with BLE setup retries its network instead of opening the AP.
                 #[cfg(all(model = "electric_710", feature = "ble"))]
                 info!(
@@ -358,6 +366,7 @@ pub async fn run(
                         WATCHDOG_RESTARTS.store(0, Relaxed);
                     } else if now.saturating_sub(last_rx) > WATCHDOG_SILENCE_S {
                         let restarts = WATCHDOG_RESTARTS.fetch_add(1, Relaxed) + 1;
+                        super::diag::WATCHDOG_RESTARTS.fetch_add(1, Relaxed);
                         let powered = crate::device_state::DEVICE_STATE_CHANGE
                             .anon_receiver()
                             .try_get()

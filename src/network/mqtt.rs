@@ -341,6 +341,7 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
             r => format!("{r}"),
         }),
     ];
+    out.push(("net", super::diag::json()));
     // Free heap in bytes (diagnostic: WiFi drops out when the driver can't allocate).
     #[cfg(not(freefall_sim))]
     out.push(("heap", format!("{}", esp_alloc::HEAP.free())));
@@ -514,6 +515,7 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
                         return Err(SessionEnd::Refused(rc));
                     }
                     connected = true;
+                    super::diag::MQTT_SESSIONS.fetch_add(1, Ordering::Relaxed);
                     info!("[mqtt] connected as {client_id}");
                     send(sock, &codec::subscribe(1, &topic("set/#"))).await?;
                     let id = client_id.replace('-', "_");
@@ -621,6 +623,9 @@ pub async fn run(stack: Stack<'_>) -> ! {
         let started = Instant::now();
         let end = session(&mut sock, &broker, &client_id).await;
         info!("[mqtt] session ended: {:?}", end);
+        if let Err(e) = &end {
+            super::diag::record_mqtt_end(e);
+        }
         sock.abort();
         let _ = with_timeout(Duration::from_secs(2), sock.flush()).await;
         drop(sock);
