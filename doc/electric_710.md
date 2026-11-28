@@ -51,13 +51,13 @@ Ghidra on the running app (ota_0, build `b6c29bb`, ESP-IDF v4.2; scripts in `re/
 | Heater relay drive | **14**, active high | Code: set from status bit `0x400` every tick (`FUN_400e1cac`). Board: 100 kΩ from IO14 to GND (transistor base pull-down), no direct path to the cables. Drive GPIO14 low first thing at startup (JTAG MTMS, can glitch at reset) | strong (code + meter, 2026-11-27); confirm: Saleae on IO14 goes high with the relay click |
 | LCD backlight | **13**, active low | In the LCD `gpio_config` group. Stock sets it high (off) at boot. Bench 2026-11-27: driving it low lights the backlight | confirmed |
 | Spare output | **12** | configured output, never driven | proven |
-| Door switch | **25** | input, no pull | likely |
+| Door switch | **25** | input, no pull; high = open | confirmed installed 2026-11-27 |
 | Encoder A / B | **18 / 19** | input, pull-up, falling-edge IRQ, ISR handlers attached (`FUN_400deea0`) | proven |
 | Encoder push or button | **5** | input, no pull | likely |
 | Buzzer | **26 + 27** | LEDC ch2/ch3, timer 1, 4 kHz, 14-bit, start at 0 % (`FUN_400df7fc`) | likely |
 | Co-processor UART | **33** (RX only) | UART1, 9600 baud, 2 KB buffer, tag `UartAd` (`FUN_400d71d8`) | proven |
 | Analog input? | **36** (SENSOR_VP) | touched at init with 33 | guess |
-| Chamber sensor, probes 1-4 | via UART1 on 33 | likely from the power board's MCU over CON1 | check CON1 |
+| Chamber sensor, probes 1-4 | via UART1 on 33 | chamber read 62 F installed (2026-11-27); probes untested (none on hand) | chamber confirmed |
 
 **Co-processor: yes.** The app reads a 9600-baud stream on GPIO33 (UART1, tag `UartAd`), like the Gravity's UART ADC on GPIO32. Earlier note, kept for reference: On the Gravity boards a second chip
 reads the probes and buttons and streams them to the ESP32 over UART (`src/adc.rs`).
@@ -165,7 +165,7 @@ Provisional, to confirm on the bench:
 * Knob (encoder 18/19): clockwise = Up (+1 per detent), clean single counts. Bench 2026-11-27.
 * Diagnostic mode (`src/diag_710.rs`): press one key 3x within 2 s. Knob pages
   KEY / CHMB / PRB1-4 / DOOR / KNOB / VER. 3x again or 2 min idle to leave.
-* Door switch polarity (Gravity's `LidSwitch` polarity is assumed).
+* Door switch polarity: high = open, confirmed installed (2026-11-27).
 * Encoder direction; whether GPIO5 is the knob push.
 * Buzzer: stock drives 26 and 27; only 26 is used.
 
