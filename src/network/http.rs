@@ -127,6 +127,49 @@ async fn handle_pid_post(body: heapless::Vec<u8, 256>) -> impl picoserve::respon
         .with_headers(CORS_ORIGIN)
 }
 
+/// POST /api/broker `{"host":"a.b.c.d","port":1883,"user":"..","password":".."}`: the
+/// network twin of the BLE broker setup, with the same rule (only within the setup
+/// window a Connect hold opens), for when BLE isn't reachable.
+#[cfg(all(model = "electric_710", feature = "ble"))]
+#[derive(Deserialize)]
+struct ApiBrokerRequest {
+    host: alloc::string::String,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    user: alloc::string::String,
+    #[serde(default)]
+    password: alloc::string::String,
+}
+
+#[cfg(all(model = "electric_710", feature = "ble"))]
+async fn handle_broker_post(
+    picoserve::extract::Json(req): picoserve::extract::Json<ApiBrokerRequest>,
+) -> impl picoserve::response::IntoResponse {
+    use core::sync::atomic::Ordering;
+    let now = embassy_time::Instant::now().as_secs() as u32;
+    if !crate::ble::setup_allowed(now, crate::ble::CONNECT_PRESSED_S.load(Ordering::Relaxed)) {
+        return picoserve::response::Response::new(
+            StatusCode::FORBIDDEN,
+            "hold Connect on the smoker (PAIR) first",
+        )
+        .with_headers(CORS_ORIGIN);
+    }
+    let host = alloc::format!("{}:{}", req.host, req.port.unwrap_or(1883));
+    let broker = match crate::ble::new_broker(host.as_bytes(), req.user.as_bytes(), req.password.as_bytes()) {
+        Ok(b) => b,
+        Err(e) => return picoserve::response::Response::new(StatusCode::BAD_REQUEST, e).with_headers(CORS_ORIGIN),
+    };
+    let Some(mut config) = crate::device_config::DEVICE_CONFIG.anon_receiver().try_get() else {
+        return picoserve::response::Response::new(StatusCode::SERVICE_UNAVAILABLE, "config not ready")
+            .with_headers(CORS_ORIGIN);
+    };
+    config.mqtt = broker;
+    config::DEVICE_CONFIG_UPDATE.dyn_sender().send(config).await;
+    info!("[http] new MQTT broker {}", req.host.as_str());
+    picoserve::response::Response::new(StatusCode::OK, "applied").with_headers(CORS_ORIGIN)
+}
+
 async fn handle_options() -> impl picoserve::response::IntoResponse {
     picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
 }
@@ -223,6 +266,11 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/wifi_scan",
             get::<&RefCell<ConnectionState>, (), _, _>(wifi_scan::handle_wifi_scan_get),
         );
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    let app = app.route(
+        "/api/broker",
+        post::<&RefCell<ConnectionState>, (), _, _>(handle_broker_post).options(handle_options),
+    );
     #[cfg(model = "electric_710")]
     let app = app.route(
         "/api/pid",
