@@ -395,15 +395,23 @@ pub async fn run(
                     if let Ok(rssi) = controller.rssi() {
                         WIFI_RSSI.store(rssi, core::sync::atomic::Ordering::Relaxed);
                     }
+                    #[cfg(not(freefall_sim))]
+                    if let Ok(ap) = controller.ap_info() {
+                        super::diag::record_ap(ap.bssid, ap.channel);
+                    }
                 }
                 #[cfg(all(model = "electric_710", feature = "ble"))]
                 if wifi_config.mode == device_config::WifiMode::Station && crate::network::mqtt::broker_configured() {
                     use core::sync::atomic::Ordering::Relaxed;
                     let now = embassy_time::Instant::now().as_secs() as u32;
-                    let heard = crate::network::mqtt::LAST_RX_S.load(Relaxed);
+                    // Contact = the broker or the router answered, so a broker that's
+                    // away (laptop asleep) doesn't make the smoker rebuild or reboot.
+                    let heard = crate::network::mqtt::LAST_RX_S
+                        .load(Relaxed)
+                        .max(crate::network::mqtt::GATEWAY_OK_S.load(Relaxed));
                     // Silence counts from this rebuild at the earliest, but only real
-                    // broker contact resets the restart count (a rebuild used to reset
-                    // it, so the reboot below could never trigger).
+                    // contact resets the restart count (a rebuild used to reset it, so
+                    // the reboot below could never trigger).
                     let last_rx = heard.max(started_s);
                     if heard != 0 && now.saturating_sub(heard) < 60 {
                         WATCHDOG_RESTARTS.store(0, Relaxed);
@@ -416,11 +424,11 @@ pub async fn run(
                             .is_some_and(|s| s.power_on);
                         if restarts > WATCHDOG_REBOOT_AFTER && !powered {
                             error!("[wifi] network dead after {} restarts, rebooting", restarts - 1);
-                            super::diag::log_event(true, format_args!("reboot: no broker, {} restarts", restarts - 1));
+                            super::diag::log_event(true, format_args!("reboot: no broker/gw, {} restarts", restarts - 1));
                             Timer::after(Duration::from_secs(2)).await; // let the log reach flash
                             esp_hal::system::software_reset();
                         }
-                        info!("[wifi] no broker contact for {}s, restarting the network (#{restarts})", now - last_rx);
+                        info!("[wifi] no broker or gateway contact for {}s, restarting the network (#{restarts})", now - last_rx);
                         super::diag::log_event(false, format_args!("wd restart #{restarts}"));
                         // The driver may believe it is connected while nothing gets
                         // through: make the rebuild restart it too.

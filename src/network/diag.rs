@@ -30,6 +30,10 @@ type Text = Mutex<CriticalSectionRawMutex, RefCell<heapless::String<48>>>;
 pub static LAST_DISCONNECT: Text = Mutex::new(RefCell::new(heapless::String::new()));
 /// How the last MQTT session ended, and when.
 pub static LAST_MQTT_END: Text = Mutex::new(RefCell::new(heapless::String::new()));
+/// Access point the station is on: BSSID and channel ("" until first sampled).
+pub static AP: Text = Mutex::new(RefCell::new(heapless::String::new()));
+/// Times the station moved to a different access point since boot.
+pub static AP_CHANGES: AtomicU32 = AtomicU32::new(0);
 /// Why the chip last reset.
 pub static RESET_REASON: Text = Mutex::new(RefCell::new(heapless::String::new()));
 
@@ -156,10 +160,35 @@ pub fn netlog_json() -> String {
 
 /// JSON for the `net` topic. Uptime is in minutes so the payload changes
 /// slowly (telemetry is published on change).
+/// Records the current access point, counting a change of BSSID or channel.
+pub fn record_ap(bssid: [u8; 6], channel: u8) {
+    let mut now: heapless::String<48> = heapless::String::new();
+    let b = bssid;
+    let _ = write!(now, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch{}", b[0], b[1], b[2], b[3], b[4], b[5], channel);
+    AP.lock(|s| {
+        let mut s = s.borrow_mut();
+        if *s != now {
+            if !s.is_empty() {
+                AP_CHANGES.fetch_add(1, Relaxed);
+            }
+            *s = now;
+        }
+    });
+}
+
 pub fn json() -> String {
+    // Heap shared with the Wi-Fi/BLE driver: free now and the lowest since boot,
+    // rounded to 256 B so the payload doesn't change every second.
+    #[cfg(not(freefall_sim))]
+    let (heap_free, heap_min) = {
+        let st = esp_alloc::HEAP.stats();
+        ((st.size - st.current_usage) & !0xff, (st.size - st.max_usage) & !0xff)
+    };
+    #[cfg(freefall_sim)]
+    let (heap_free, heap_min) = (0usize, 0usize);
     let text = |slot: &Text| slot.lock(|s| String::from(s.borrow().as_str()));
     format!(
-        "{{\"upMin\":{},\"reset\":\"{}\",\"disc\":{},\"lastDisc\":\"{}\",\"connFail\":{},\"restarts\":{},\"wd\":{},\"ipUp\":{},\"ipDown\":{},\"mqtt\":{},\"lastMqttEnd\":\"{}\"}}",
+        "{{\"upMin\":{},\"reset\":\"{}\",\"disc\":{},\"lastDisc\":\"{}\",\"connFail\":{},\"restarts\":{},\"wd\":{},\"ipUp\":{},\"ipDown\":{},\"mqtt\":{},\"lastMqttEnd\":\"{}\",\"heapFree\":{},\"heapMin\":{},\"ap\":\"{}\",\"apChg\":{},\"rssi\":{}}}",
         uptime_s() / 60,
         text(&RESET_REASON),
         WIFI_DISCONNECTS.load(Relaxed),
@@ -171,6 +200,11 @@ pub fn json() -> String {
         IP_DOWNS.load(Relaxed),
         MQTT_SESSIONS.load(Relaxed),
         text(&LAST_MQTT_END),
+        heap_free,
+        heap_min,
+        text(&AP),
+        AP_CHANGES.load(Relaxed),
+        crate::network::l1::WIFI_RSSI.load(Relaxed),
     )
 }
 

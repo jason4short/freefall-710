@@ -445,6 +445,14 @@ pub static CHAMBER_SAMPLE: embassy_sync::blocking_mutex::Mutex<
     core::cell::RefCell<Option<(f32, u64)>>,
 > = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(None));
 
+/// Seconds since boot when the display task last went round its loop (0 = not yet).
+/// The heater task stops feeding the hardware watchdog if this goes stale, so a
+/// frozen panel resets the chip instead of hanging until someone pulls the plug.
+pub static DISPLAY_BEAT_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Display loop silent this long counts as hung (it normally runs every 40 ms).
+#[cfg(model = "electric_710")]
+const DISPLAY_HUNG_S: u32 = 10;
+
 /// Runs [`HeaterLogic`] once a second and drives the relay. Publishes the relay
 /// state through the fan duty signal (0 or 100) so the UI and API show it.
 #[cfg(model = "electric_710")]
@@ -480,6 +488,16 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>, mut wdt: esp_
         };
         let (power_on, set_temp_c, door_closed) = match &woken {
             Either::First(()) => {
+                let beat = DISPLAY_BEAT_S.load(core::sync::atomic::Ordering::Relaxed);
+                let now_s = Instant::now().as_secs() as u32;
+                if beat != 0 && now_s.saturating_sub(beat) > DISPLAY_HUNG_S {
+                    // Relay off; the unfed watchdog resets the chip within 5 s.
+                    relay.force_off();
+                    error!("heater: display task stalled, letting the watchdog reset the chip");
+                    loop {
+                        Timer::after(Duration::from_secs(1)).await;
+                    }
+                }
                 wdt.feed();
                 next_tick = Instant::now() + Duration::from_secs(1);
                 crate::device_state::DEVICE_STATE_CHANGE

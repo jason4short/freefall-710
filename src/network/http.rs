@@ -116,6 +116,17 @@ static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
 .keep_connection_alive();
 static INDEX_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.min.html.gz"));
 
+/// POST /api/pid: PID gains, as MQTT `set/pid` (710 heater).
+#[cfg(model = "electric_710")]
+async fn handle_pid_post(body: heapless::Vec<u8, 256>) -> impl picoserve::response::IntoResponse {
+    let (ok, ack) = crate::network::mqtt::pid_command(&body);
+    // picoserve's alloc feature is off, so hand it a fixed-size string (acks are short).
+    let mut text = heapless::String::<128>::new();
+    let _ = text.push_str(&ack);
+    picoserve::response::Response::new(if ok { StatusCode::OK } else { StatusCode::BAD_REQUEST }, text)
+        .with_headers(CORS_ORIGIN)
+}
+
 async fn handle_options() -> impl picoserve::response::IntoResponse {
     picoserve::response::Response::empty(StatusCode::OK).with_headers(CORS_PREFLIGHT)
 }
@@ -212,6 +223,11 @@ async fn serve_connection(net_stack: Stack<'_>) {
             "/api/wifi_scan",
             get::<&RefCell<ConnectionState>, (), _, _>(wifi_scan::handle_wifi_scan_get),
         );
+    #[cfg(model = "electric_710")]
+    let app = app.route(
+        "/api/pid",
+        post::<&RefCell<ConnectionState>, (), _, _>(handle_pid_post).options(handle_options),
+    );
     #[cfg(dev_api)]
     let app = app.route(
         "/api/panic",

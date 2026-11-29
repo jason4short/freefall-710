@@ -33,7 +33,7 @@ pub mod mqtt;
 
 // Number of concurrent sockets to support. We need one per supported HTTP connection,
 // plus one for the DHCP server, one for the mDNS responder and one for MQTT
-pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 3;
+pub const NUM_SOCKETS: usize = http::MAX_CONNECTIONS + 4; // + the gateway probe
 
 /// NETWORK_READY signal is triggered when the network successfully connects.
 /// Used as part of OTA boot check following firmware update.
@@ -166,7 +166,7 @@ pub async fn network_task(
             let mut mqtt = pin!(async {
                 #[cfg(model = "electric_710")]
                 if wifi_config.mode == device_config::WifiMode::Station {
-                    mqtt::run(net_stack).await;
+                    select(mqtt::run(net_stack), mqtt::probe_gateway(net_stack)).await;
                 }
                 core::future::pending::<()>().await;
             });

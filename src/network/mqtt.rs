@@ -457,6 +457,65 @@ async fn send(sock: &mut TcpSocket<'_>, bytes: &[u8]) -> Result<(), SessionEnd> 
     Ok(())
 }
 
+/// HTTP twin of MQTT `set/pid` (POST /api/pid, same `{"id","value":{...}}` body and
+/// units), so the app's Direct mode can tune without a broker. Returns whether the
+/// gains were taken, and the ack JSON.
+pub fn pid_command(payload: &[u8]) -> (bool, String) {
+    let (action, ack) = handle_command("pid", payload, &context());
+    if let Action::Tuning(t) = action {
+        info!("[http] set/pid -> {:?}", t);
+        CURRENT_TUNING.lock(|c| c.replace(t));
+        heater::TUNING_UPDATE.signal(t);
+        (true, ack)
+    } else {
+        (false, ack)
+    }
+}
+
+/// Seconds since boot when the router last answered the gateway probe (0 = never).
+pub static GATEWAY_OK_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+const GATEWAY_PROBE_EVERY: Duration = Duration::from_secs(30);
+
+/// Every 30 s, asks the gateway (the router's DNS forwarder) one ordinary DNS query;
+/// any reply proves the router is reachable. Deliberately not a TCP probe of its web
+/// admin port: opening and dropping connections there every 30 s looks like an attack
+/// to router security (Netgear Armor) and can get the smoker blocked.
+pub async fn probe_gateway(stack: Stack<'_>) -> ! {
+    use embassy_net::udp::{PacketMetadata, UdpSocket};
+    // Query id 0x7100, recursion desired, one question: "routerlogin.net" A IN.
+    const QUERY: &[u8] = b"\x71\x00\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0brouterlogin\x03net\x00\x00\x01\x00\x01";
+    let mut rx_meta = [PacketMetadata::EMPTY; 1];
+    let mut tx_meta = [PacketMetadata::EMPTY; 1];
+    let mut rx = [0u8; 256];
+    let mut tx = [0u8; 64];
+    let mut buf = [0u8; 256];
+    let mut sock = UdpSocket::new(stack, &mut rx_meta, &mut rx, &mut tx_meta, &mut tx);
+    let _ = sock.bind(0);
+    loop {
+        Timer::after(GATEWAY_PROBE_EVERY).await;
+        let Some(gw) = stack.config_v4().and_then(|c| c.gateway) else {
+            continue;
+        };
+        if sock.send_to(QUERY, (gw, 53)).await.is_err() {
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut alive = false;
+        while let Ok(Ok((n, _))) = embassy_time::with_deadline(deadline, sock.recv_from(&mut buf)).await {
+            // A reply to our query (QR bit set); its answer doesn't matter.
+            if n >= 4 && buf[0] == 0x71 && buf[1] == 0x00 && buf[2] & 0x80 != 0 {
+                alive = true;
+                break;
+            }
+        }
+        if alive {
+            GATEWAY_OK_S.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
+        } else {
+            info!("[net] gateway {} did not answer DNS", gw);
+        }
+    }
+}
+
 fn context() -> CommandContext {
     let state = DEVICE_STATE_CHANGE.anon_receiver().try_get().unwrap_or_else(DeviceState::idle);
     let fahrenheit = crate::device_config::DEVICE_CONFIG

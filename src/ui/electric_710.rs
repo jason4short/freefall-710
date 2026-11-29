@@ -201,6 +201,7 @@ pub async fn display_task(mut display: Display<'static>) {
     display.init();
     let mut last: Option<([u8; crate::electric_710::LCD_BYTES], bool)> = None;
     loop {
+        crate::heater::DISPLAY_BEAT_S.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
         let shown = with_panel(|p| p.frame(now_ms()));
         if last != Some(shown) {
             let (frame, lit) = shown;
