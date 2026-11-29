@@ -175,6 +175,8 @@ pub mod codec {
 #[derive(Debug, PartialEq)]
 pub enum Action {
     SetTemp(Option<f32>),
+    /// Probe jack 0...3 done temperature in °C, None clears it.
+    SetProbeTarget(u8, Option<f32>),
     Power(bool),
     Tuning(PidTuning),
     None,
@@ -237,6 +239,10 @@ fn ack(id: &str, result: Result<(), &str>) -> String {
 
 /// Turns one `set/<name>` message into an action and its ack. Pure; enforces the
 /// contract's rules (target range, power off, local arm).
+/// Probe done temperatures accepted over MQTT (meat, not chamber, range).
+const MIN_PROBE_TARGET_F: f32 = 90.0;
+const MAX_PROBE_TARGET_F: f32 = 250.0;
+
 pub fn handle_command(name: &str, payload: &[u8], ctx: &CommandContext) -> (Action, String) {
     let id_of = |p: &[u8]| {
         serde_json_core::from_slice::<IdOnly>(p).map(|(c, _)| String::from(c.id)).unwrap_or_default()
@@ -254,6 +260,22 @@ pub fn handle_command(name: &str, payload: &[u8], ctx: &CommandContext) -> (Acti
                     let f = if ctx.fahrenheit { v } else { v * 1.8 + 32.0 };
                     let c = (f.clamp(MIN_TARGET_F, MAX_TARGET_F) - 32.0) / 1.8;
                     (Action::SetTemp(Some(c)), ack(cmd.id, Ok(())))
+                }
+            }
+        }
+        "probe_target/1" | "probe_target/2" | "probe_target/3" | "probe_target/4" => {
+            let jack = name.as_bytes()[name.len() - 1] - b'1';
+            let Ok((cmd, _)) = serde_json_core::from_slice::<NumCmd>(payload) else {
+                return (Action::None, ack(&id_of(payload), Err("bad payload")));
+            };
+            match cmd.value {
+                None | Some(0.0) => (Action::SetProbeTarget(jack, None), ack(cmd.id, Ok(()))),
+                Some(_) if !ctx.power_on => (Action::None, ack(cmd.id, Err("power off"))),
+                Some(v) if !v.is_finite() => (Action::None, ack(cmd.id, Err("bad value"))),
+                Some(v) => {
+                    let f = if ctx.fahrenheit { v } else { v * 1.8 + 32.0 };
+                    let c = (f.clamp(MIN_PROBE_TARGET_F, MAX_PROBE_TARGET_F) - 32.0) / 1.8;
+                    (Action::SetProbeTarget(jack, Some(c)), ack(cmd.id, Ok(())))
                 }
             }
         }
@@ -350,6 +372,11 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
     for (topic, t) in PROBES.iter().zip(state.probe_temp) {
         out.push((topic, temp(t)));
     }
+    // Done temperature per jack ("null" when unset); the smoker holds these.
+    const TARGETS: [&str; 4] = ["probe_target/1", "probe_target/2", "probe_target/3", "probe_target/4"];
+    for (topic, t) in TARGETS.iter().zip(state.probe_set_temp) {
+        out.push((topic, temp(t)));
+    }
     out
 }
 
@@ -374,6 +401,13 @@ pub fn discovery(id: &str, fahrenheit: bool) -> Vec<(String, String)> {
             "\"stat_t\":\"{ROOT}/{topic}\",\"unit_of_meas\":\"{unit}\",\"dev_cla\":\"temperature\",\"stat_cla\":\"measurement\",\"val_tpl\":\"{{{{ value if value != 'null' else None }}}}\""
         ))
     };
+    // Settable done temperature per probe; 0 clears it (shown as 0 when unset).
+    let probe_target = |n: u8| {
+        entity("number", &format!("probe{n}_target"), &format!("Probe {n} target"), format!(
+            "\"stat_t\":\"{ROOT}/probe_target/{n}\",\"cmd_t\":\"{ROOT}/set/probe_target/{n}\",\"cmd_tpl\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":{{{{ value }}}}}}\",\"val_tpl\":\"{{{{ value if value != 'null' else 0 }}}}\",\"min\":0,\"max\":{},\"step\":1,\"unit_of_meas\":\"{unit}\",\"mode\":\"box\"",
+            if fahrenheit { 250 } else { 121 }
+        ))
+    };
     let mut out = alloc::vec![
         temp("chamber", "Chamber", "temp"),
         temp("probe1", "Probe 1", "probe/1"),
@@ -392,10 +426,19 @@ pub fn discovery(id: &str, fahrenheit: bool) -> Vec<(String, String)> {
         entity("sensor", "rssi", "WiFi signal", format!(
             "\"stat_t\":\"{ROOT}/rssi\",\"unit_of_meas\":\"dBm\",\"dev_cla\":\"signal_strength\",\"ent_cat\":\"diagnostic\",\"val_tpl\":\"{{{{ value if value != 'null' else None }}}}\""
         )),
+        // Off publishes target 0, outside the box's range: show it as unknown
+        // (MQTT number's reset payload is "None") instead of logging an error.
         entity("number", "target", "Setpoint", format!(
-            "\"stat_t\":\"{ROOT}/target\",\"cmd_t\":\"{ROOT}/set/target\",\"cmd_tpl\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":{{{{ value }}}}}}\",\"min\":{},\"max\":{},\"step\":5,\"unit_of_meas\":\"{unit}\",\"mode\":\"box\"",
+            "\"stat_t\":\"{ROOT}/target\",\"val_tpl\":\"{{{{ 'None' if value in ['0', 'null'] else value }}}}\",\"cmd_t\":\"{ROOT}/set/target\",\"cmd_tpl\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":{{{{ value }}}}}}\",\"min\":{},\"max\":{},\"step\":5,\"unit_of_meas\":\"{unit}\",\"mode\":\"box\"",
             if fahrenheit { 100 } else { 38 }, if fahrenheit { 275 } else { 135 }
         )),
+        entity("sensor", "fault", "Fault", format!(
+            "\"stat_t\":\"{ROOT}/errors\",\"val_tpl\":\"{{{{ value_json[0] if value_json | length > 0 else 'none' }}}}\",\"ic\":\"mdi:alert\""
+        )),
+        probe_target(1),
+        probe_target(2),
+        probe_target(3),
+        probe_target(4),
         entity("switch", "power", "Power", format!(
             "\"stat_t\":\"{ROOT}/power\",\"stat_on\":\"true\",\"stat_off\":\"false\",\"cmd_t\":\"{ROOT}/set/power\",\"pl_on\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":true}}\",\"pl_off\":\"{{\\\"id\\\":\\\"ha\\\",\\\"value\\\":false}}\""
         )),
@@ -597,6 +640,9 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
                         Action::SetTemp(c) => {
                             SERVER_DEVICE_STATE_UPDATE.send(ServerDeviceStateUpdate::SetTemp(c)).await;
                         }
+                        Action::SetProbeTarget(jack, c) => {
+                            SERVER_DEVICE_STATE_UPDATE.send(ServerDeviceStateUpdate::SetProbeTemp(jack, c)).await;
+                        }
                         Action::Power(on) => {
                             SERVER_DEVICE_STATE_UPDATE.send(ServerDeviceStateUpdate::Power(on)).await;
                         }
@@ -795,9 +841,22 @@ mod tests {
     }
 
     #[freefall_test::test]
+    fn probe_target_command_sets_the_jack_in_celsius() {
+        let mut c = ctx();
+        let (a, _) = handle_command("probe_target/3", br#"{"id":"x","value":203}"#, &c);
+        let Action::SetProbeTarget(2, Some(t)) = a else { panic!("{a:?}") };
+        assert!((t - 95.0).abs() < 0.01, "{t}");
+        let (a, _) = handle_command("probe_target/1", br#"{"id":"x","value":0}"#, &c);
+        assert_eq!(a, Action::SetProbeTarget(0, None));
+        c.power_on = false;
+        let (a, ack) = handle_command("probe_target/1", br#"{"id":"x","value":160}"#, &c);
+        assert_eq!(a, Action::None, "{ack}");
+    }
+
+    #[freefall_test::test]
     fn discovery_payloads_are_valid_json_with_unique_ids() {
         let entities = discovery("freefall710_405400", true);
-        assert_eq!(entities.len(), 11);
+        assert_eq!(entities.len(), 16);
         let mut ids = alloc::vec::Vec::new();
         for (topic, payload) in &entities {
             assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
@@ -807,7 +866,7 @@ mod tests {
         }
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 11);
+        assert_eq!(ids.len(), 16);
         // The setpoint command renders to the contract's command payload.
         let target = &entities.iter().find(|(t, _)| t.contains("/target/")).unwrap().1;
         let v: serde_json::Value = serde_json::from_str(target).unwrap();
