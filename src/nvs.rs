@@ -438,7 +438,7 @@ impl ThermocoupleCalibration {
             curve_bytes.extend_from_slice(&cal.offset_c.to_bits().to_le_bytes());
         }
         if let Err(e) = nvs.set::<&[u8]>(NAMESPACE, R1_KEY_TC_CAL_CURVE, &curve_bytes) {
-            error!("Failed to write thermocouple calibration curve to NVS: {e:?}");
+            report_write_error(R1_KEY_TC_CAL_CURVE, &e);
         }
     }
 
@@ -660,7 +660,7 @@ fn r1_write_thermistor_cals(nvs: &mut shared_flash::FlashNvs, cals: &[Thermistor
         bytes.extend_from_slice(&cal.beta.to_bits().to_le_bytes());
     }
     if let Err(e) = nvs.set::<&[u8]>(NAMESPACE, R1_KEY_THERMISTOR_CAL, &bytes) {
-        error!("Failed to write thermistor calibration to NVS: {e:?}");
+        report_write_error(R1_KEY_THERMISTOR_CAL, &e);
     }
 }
 
@@ -683,7 +683,7 @@ impl NvsFlags {
 
     fn write(self, nvs: &mut shared_flash::FlashNvs, key: &Key) {
         if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, self.0) {
-            error!("Failed to write {key:?} to NVS: {e:?}");
+            report_write_error(key, &e);
         }
     }
 
@@ -712,14 +712,25 @@ pub fn read_netlog(nvs: &mut shared_flash::FlashNvs) -> Option<String> {
 }
 
 pub fn write_netlog(nvs: &mut shared_flash::FlashNvs, text: &str) {
-    write_str(nvs, KEY_NETLOG, text);
+    // Not through write_str: a failed netlog write must not log to the netlog.
+    if let Err(e) = nvs.set(NAMESPACE, KEY_NETLOG, text) {
+        error!("Failed to write {KEY_NETLOG:?} to NVS: {e:?}");
+    }
+}
+
+/// A settings write failed: log it, and on the 710 put it in the network event log
+/// too (published over MQTT), since the serial console is usually out of reach.
+fn report_write_error(key: &Key, e: &impl core::fmt::Debug) {
+    error!("Failed to write {key:?} to NVS: {e:?}");
+    #[cfg(model = "electric_710")]
+    crate::network::diag::log_event(false, format_args!("nvs {} {:?}", key.as_str(), e));
 }
 
 /// Counts this boot and returns its number.
 pub fn bump_boot_count(nvs: &mut shared_flash::FlashNvs) -> u32 {
     let n = nvs.get::<u32>(NAMESPACE, KEY_BOOTS).unwrap_or(0).wrapping_add(1);
     if let Err(e) = nvs_set_primitive::<u32>(nvs, NAMESPACE, KEY_BOOTS, n) {
-        error!("Failed to write {KEY_BOOTS:?} to NVS: {e:?}");
+        report_write_error(KEY_BOOTS, &e);
     }
     n
 }
@@ -737,7 +748,7 @@ pub fn read_last_set_c(nvs: &mut shared_flash::FlashNvs, default: f32) -> f32 {
 
 pub fn write_last_set_c(nvs: &mut shared_flash::FlashNvs, c: f32) {
     if let Err(e) = nvs_set_primitive::<u32>(nvs, NAMESPACE, KEY_LAST_SET, c.to_bits()) {
-        error!("Failed to write {KEY_LAST_SET:?} to NVS: {e:?}");
+        report_write_error(KEY_LAST_SET, &e);
     }
 }
 
@@ -838,13 +849,13 @@ fn read_str(nvs: &mut shared_flash::FlashNvs, key: &Key) -> Option<String> {
 fn write_f32_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [f32; 2]) {
     let bits = (value[1].to_bits() as u64) << 32 | (value[0].to_bits() as u64);
     if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, bits) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
+        report_write_error(key, &e);
     }
 }
 
 fn write_u8(nvs: &mut shared_flash::FlashNvs, key: &Key, value: u8) {
     if let Err(e) = nvs_set_primitive::<u8>(nvs, NAMESPACE, key, value) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
+        report_write_error(key, &e);
     }
 }
 
@@ -858,13 +869,13 @@ fn write_u8_packed(nvs: &mut shared_flash::FlashNvs, key: &Key, value: [u8; 8]) 
         | (value[1] as u64) << 8
         | (value[0] as u64);
     if let Err(e) = nvs_set_primitive::<u64>(nvs, NAMESPACE, key, bits) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
+        report_write_error(key, &e);
     }
 }
 
 fn write_str(nvs: &mut shared_flash::FlashNvs, key: &Key, value: &str) {
     if let Err(e) = nvs.set(NAMESPACE, key, value) {
-        error!("Failed to write {key:?} to NVS: {e:?}");
+        report_write_error(key, &e);
     }
 }
 
