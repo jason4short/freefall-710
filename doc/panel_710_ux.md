@@ -80,8 +80,9 @@ Keys: Left = Temp, Right = Timer, Up = Probe, Down = Connect, Center = Power.
 
 ## Outside the firmware (done)
 
-* `notify/ntfy_watch.py`: offline alert only while the smoker was last seen powered on, after 15 min.
-  Applied and restarted 2026-11-28.
+* Alerts: first `notify/ntfy_watch.py` on the Mac (offline only while cooking, after 15 min);
+  since 2026-11-29 Home Assistant automations on the Pi (app repo `homeassistant/automations.json`),
+  and the Mac watcher is retired.
 
 ## Still open, not UI
 

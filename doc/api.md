@@ -25,6 +25,8 @@ By default no CORS headers are returned, so API access from browsers is limiited
 | GET    | `/api/raw`     | Unfiltered ADC values, for calibration/debugging  |
 | POST   | `/api/ota`     | Over-The-Air firmware image upload                |
 | POST   | `/api/reboot`  | Reboot the device                                 |
+| POST   | `/api/pid`     | 710: PID gains, same body as MQTT `set/pid`       |
+| POST   | `/api/broker`  | 710: set the MQTT broker (needs a Connect hold)   |
 
 ---
 
@@ -302,3 +304,19 @@ Reboots the device unconditionally. Does not require any payload, an empty POST 
 ### Response
 
 `200 OK`, `"Rebooting"`. The device resets ~500ms after the response is sent.
+
+## POST /api/pid (710)
+
+Same body and units as MQTT `set/pid` (contract.md):
+`{"id":"t1","value":{"mode":"pid","kp":3,"ki":0.35,"kd":5}}` (any subset of gains).
+Answers `200` with the ack JSON `{"id":"t1","ok":true}`, or `400` with
+`{"id":"t1","ok":false,"error":"gain out of range"}`.
+
+## POST /api/broker (710, `--features ble`)
+
+Sets the MQTT broker, saved to flash:
+`{"host":"10.168.168.81","port":1883,"user":"smoker","password":"..."}` (`port`
+defaults to 1883; `user`/`password` optional). Same rule as BLE setup: only within
+5 minutes of a Connect hold on the smoker, else `403 hold Connect on the smoker (PAIR)
+first`. `400` for a bad host (IPv4 only); `200 applied` on success. The password
+travels in plain text on the LAN, as it does to the broker.
