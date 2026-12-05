@@ -376,39 +376,29 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                         // To simplify the signaling to other components, all four channels are accumulated together
                         _ = probe_temp_samples.push(parsed_data.probe_temp);
                         if probe_temp_samples.is_full() {
-                            let res = probe_temp_samples.iter().fold(
-                                [(u16::MAX, 0u16, Some(0u32)); 4],
-                                |mut acc, &v| {
-                                    for probe in 0..4 {
-                                        acc[probe] = match (v[probe], acc[probe]) {
-                                            (Some(val), (min, max, Some(sum))) => {
-                                                (min.min(val), max.max(val), Some(sum + val as u32))
-                                            }
-                                            (_, (min, max, _)) => (min, max, None),
-                                        }
-                                    }
-                                    acc
-                                },
-                            );
-
+                            // Average each probe's good samples, dropping the highest and
+                            // lowest, so one glitched sample doesn't blank the reading. Fewer
+                            // than half good means unplugged (or flapping at the limit).
                             let probe_temps_c = core::array::from_fn(|probe| {
-                                let (min, max, sum) = res[probe];
-                                if let Some(sum) = sum {
-                                    let avg = ((sum - min as u32 - max as u32)
-                                        / (probe_temp_samples.len() as u32 - 2))
-                                        as u16;
-                                    #[cfg(not(model = "electric_710"))]
-                                    let c = Some(thermistor::adc_to_degrees_c(
-                                        avg,
-                                        thermistor::ThermistorType::Probe,
-                                        &config.probe_cal[probe],
-                                    ));
-                                    #[cfg(model = "electric_710")]
-                                    let c = crate::electric_710::raw_to_c(avg);
-                                    c
-                                } else {
-                                    None
+                                let (min, max, sum, n) = probe_temp_samples
+                                    .iter()
+                                    .filter_map(|s| s[probe])
+                                    .fold((u16::MAX, 0u16, 0u32, 0u32), |(min, max, sum, n), v| {
+                                        (min.min(v), max.max(v), sum + v as u32, n + 1)
+                                    });
+                                if n < probe_temp_samples.len() as u32 / 2 {
+                                    return None;
                                 }
+                                let avg = ((sum - min as u32 - max as u32) / (n - 2)) as u16;
+                                #[cfg(not(model = "electric_710"))]
+                                let c = Some(thermistor::adc_to_degrees_c(
+                                    avg,
+                                    thermistor::ThermistorType::Probe,
+                                    &config.probe_cal[probe],
+                                ));
+                                #[cfg(model = "electric_710")]
+                                let c = crate::electric_710::raw_to_c(avg);
+                                c
                             });
                             PROBE_TEMPS.signal(probe_temps_c);
                             probe_temp_samples.clear();

@@ -37,15 +37,30 @@ pub const OPEN_CIRCUIT: u16 = 4050;
 /// Below this the sensor is shorted (stock flags < 10, rearms above 15).
 pub const SHORT_CIRCUIT: u16 = 10;
 
+/// Beta fit of the stock table (doc/electric_710.md): R25 / R_pullup and Beta in K.
+const FIT_R25_RATIO: f32 = 10.6;
+const FIT_BETA: f32 = 4245.0;
+
+/// Degrees C from the Beta fit, for readings colder than the table's 0 C.
+fn beta_fit_c(raw: u16) -> f32 {
+    let r = raw as f32 / (4095.0 - raw as f32); // R / R_pullup
+    1.0 / (1.0 / 298.15 + libm::logf(r / FIT_R25_RATIO) / FIT_BETA) - 273.15
+}
+
 /// Raw reading to degrees C, interpolated between the stock table's whole degrees.
-/// `None` for an open or shorted sensor, or a reading outside 0..=200 C.
+/// Colder than the table's 0 C (fridge-cold meat, a winter morning) down to the
+/// open-circuit limit (about -17 C), it follows the Beta fit, shifted to meet the
+/// table at 0 C. `None` for an open or shorted sensor, or hotter than 200 C.
 pub fn raw_to_c(raw: u16) -> Option<f32> {
     if !(SHORT_CIRCUIT..=OPEN_CIRCUIT).contains(&raw) {
         return None;
     }
     let t = &THERMISTOR_TABLE;
-    if raw > t[0] || raw < t[t.len() - 1] {
-        return None; // colder than 0 C or hotter than 200 C: outside the table
+    if raw > t[0] {
+        return Some(beta_fit_c(raw) - beta_fit_c(t[0]));
+    }
+    if raw < t[t.len() - 1] {
+        return None; // hotter than 200 C: outside the table
     }
     // First entry at or below the reading; the table descends with temperature.
     let i = t.iter().position(|&v| v <= raw)?;
@@ -367,6 +382,23 @@ mod tests {
             assert!(c >= last, "{raw} -> {c} after {last}");
             last = c;
         }
+    }
+
+    #[freefall_test::test]
+    fn below_freezing_reads_continue_past_the_table() {
+        let t0 = THERMISTOR_TABLE[0];
+        assert_eq!(raw_to_c(t0), Some(0.0));
+        // Just past the table edge: a little below 0 C, not a jump.
+        let c = raw_to_c(t0 + 1).unwrap();
+        assert!(c < 0.0 && c > -0.5, "{c}");
+        // Colder keeps falling all the way to the open-circuit limit.
+        let mut last = 0.0;
+        for raw in t0 + 1..=OPEN_CIRCUIT {
+            let c = raw_to_c(raw).unwrap();
+            assert!(c < last, "{raw} -> {c} after {last}");
+            last = c;
+        }
+        assert!(last > -25.0 && last < -10.0, "{last}");
     }
 
     #[freefall_test::test]
