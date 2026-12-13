@@ -258,11 +258,25 @@ impl HeaterLogic {
             0.0
         };
         let unsat = ff + t.kp * err + self.integral;
-        if (unsat < 1.0 || err < 0.0) && (unsat > 0.0 || err > 0.0) {
-            self.integral = (self.integral + t.ki * err * dt).clamp(-1.0, 1.0);
+        let unwinding = (self.integral > 0.0 && err < 0.0) || (self.integral < 0.0 && err > 0.0);
+        if unwinding || ((unsat < 1.0 || err < 0.0) && (unsat > 0.0 || err > 0.0)) {
+            let next = (self.integral + t.ki * err * dt).clamp(-1.0, 1.0);
+            // When unwinding while saturated (e.g. a flare-up above setpoint),
+            // stop at zero instead of winding into the opposite sign.
+            self.integral = if unwinding
+                && !(unsat > 0.0 && unsat < 1.0)
+                && next.signum() != self.integral.signum()
+            {
+                0.0
+            } else {
+                next
+            };
         }
-        self.terms = PidTerms { p: t.kp * err, i: self.integral, d: -t.kd * rate, ff };
-        (ff + t.kp * err + self.integral - t.kd * rate).clamp(0.0, 1.0)
+        // Cooling rapidly while still well above the setpoint (e.g. venting after
+        // a wood-chip flare-up) shouldn't use derivative boost to fire the element.
+        let d = if err < -3.0 && rate < 0.0 { 0.0 } else { -t.kd * rate };
+        self.terms = PidTerms { p: t.kp * err, i: self.integral, d, ff };
+        (ff + t.kp * err + self.integral + d).clamp(0.0, 1.0)
     }
 
     pub fn step(&mut self, i: HeaterInputs) -> HeaterDecision {
@@ -915,5 +929,37 @@ mod tests {
         assert!(!h.step(HeaterInputs { door_closed: false, ..cooking(110.0, 5 * S) }).relay_on);
         let d = h.step(cooking(110.0, 90 * S));
         assert!(d.relay_on, "fresh window should energize immediately: {d:?}");
+    }
+
+    #[freefall_test::test]
+    fn cooldown_after_flare_up_does_not_fire_element_above_setpoint() {
+        // Reproduces a real 2026-12-13 sausage cook: steady hold at 172 F builds a
+        // positive integral, then a wood-chip flare-up pushes chamber to 225 F,
+        // followed by rapid cooling after venting the door. The element must stay
+        // off while still well above the setpoint.
+        let set = crate::thermistor::degrees_f_to_c(172.0);
+        let mut h = HeaterLogic::new();
+        let mut t = 0u64;
+        // Build positive integral by sitting slightly under setpoint for 15 min.
+        for _ in 0..900 {
+            h.step(HeaterInputs { set_temp_c: Some(set), ..cooking(set - 1.5, t) });
+            t += S;
+        }
+        assert!(h.terms().i > 0.1, "expected positive integral before flare-up");
+        // 5 min flare-up well above setpoint (225 F): integral should unwind back to 0.
+        let hot = crate::thermistor::degrees_f_to_c(225.0);
+        for _ in 0..300 {
+            let d = h.step(HeaterInputs { set_temp_c: Some(set), ..cooking(hot, t) });
+            assert!(!d.relay_on);
+            t += S;
+        }
+        assert!(h.terms().i <= 0.01, "integral stayed wound up: {}", h.terms().i);
+        // Fast cooldown from 205 F -> 185 F (still >10 F above 172 F): must not fire.
+        for step in 0..120 {
+            let temp = crate::thermistor::degrees_f_to_c(205.0 - step as f32 * (20.0 / 120.0));
+            let d = h.step(HeaterInputs { set_temp_c: Some(set), ..cooking(temp, t) });
+            assert!(!d.relay_on, "fired relay while cooling at step {step}, duty={}", h.duty());
+            t += S;
+        }
     }
 }
