@@ -138,8 +138,13 @@ pub struct HeaterLogic {
     relay_on: bool,
     last_switch_ms: Option<u64>,
     fault: Option<HeaterFault>,
-    /// When the current continuous heating run started, and the temperature then.
-    heating_since: Option<(u64, f32)>,
+    /// Cumulative relay-on time (ms) and starting chamber temp for the runaway
+    /// check. Pauses rather than resetting when the relay cycles off mid-window,
+    /// so partial-duty heating (e.g. with lower PID gains) still catches a dead
+    /// element or detached sensor.
+    runaway_on_ms: u64,
+    runaway_start_temp: Option<f32>,
+    last_step_ms: Option<u64>,
     tuning: PidTuning,
     /// Integral term, in duty.
     integral: f32,
@@ -184,7 +189,9 @@ impl HeaterLogic {
             relay_on: false,
             last_switch_ms: None,
             fault: None,
-            heating_since: None,
+            runaway_on_ms: 0,
+            runaway_start_temp: None,
+            last_step_ms: None,
             tuning,
             integral: 0.0,
             last_pid: None,
@@ -264,14 +271,23 @@ impl HeaterLogic {
             self.fault = None;
             self.missing_since = None;
             self.window_active = false;
+            self.reset_runaway();
             self.reset_pid();
+            self.last_step_ms = Some(i.now_ms);
             return self.force(false, HeaterReason::Off, i.now_ms);
         }
         if let Some(f) = self.fault {
             self.window_active = false;
+            self.reset_runaway();
             self.reset_pid();
+            self.last_step_ms = Some(i.now_ms);
             return self.force(false, HeaterReason::Faulted(f), i.now_ms);
         }
+
+        let step_dt = self
+            .last_step_ms
+            .map_or(0, |prev| i.now_ms.saturating_sub(prev));
+        self.last_step_ms = Some(i.now_ms);
 
         let temp = i
             .chamber
@@ -300,6 +316,7 @@ impl HeaterLogic {
             // Hold the integral; drop the derivative history so the cold air
             // rushing in doesn't kick the output when the door closes.
             self.window_active = false;
+            self.reset_runaway();
             self.last_pid = None;
             self.rate = 0.0;
             self.duty = 0.0;
@@ -307,21 +324,33 @@ impl HeaterLogic {
         }
         let Some(set) = i.set_temp_c.filter(|s| s.is_finite()) else {
             self.window_active = false;
+            self.reset_runaway();
             self.reset_pid();
             return self.force(false, HeaterReason::NoSetpoint, i.now_ms);
         };
         let set = set.clamp(MIN_SET_TEMP_C, MAX_SET_TEMP_C);
 
-        // Runaway: a full window of continuous heating far below the setpoint
-        // with no real rise. Otherwise start a fresh window.
-        if let Some((since, start_temp)) = self.heating_since
-            && i.now_ms.saturating_sub(since) >= RUNAWAY_WINDOW_MS
-        {
-            if temp - start_temp < RUNAWAY_MIN_RISE_C && set - temp > RUNAWAY_GAP_C {
-                self.window_active = false;
-                return self.trip(HeaterFault::NoTempRise, i.now_ms);
+        // Runaway: accumulate element-on time while far below the setpoint. If a
+        // full window of heating produces no real rise, trip; otherwise start a
+        // fresh window. Partial-duty cycles pause the counter rather than wiping it.
+        if set - temp <= RUNAWAY_GAP_C {
+            self.reset_runaway();
+        } else if self.relay_on {
+            if self.runaway_start_temp.is_none() {
+                self.runaway_start_temp = Some(temp);
+                self.runaway_on_ms = 0;
             }
-            self.heating_since = Some((i.now_ms, temp));
+            self.runaway_on_ms = self.runaway_on_ms.saturating_add(step_dt);
+            if let Some(start_temp) = self.runaway_start_temp
+                && self.runaway_on_ms >= RUNAWAY_WINDOW_MS
+            {
+                if temp - start_temp < RUNAWAY_MIN_RISE_C {
+                    self.window_active = false;
+                    return self.trip(HeaterFault::NoTempRise, i.now_ms);
+                }
+                self.runaway_on_ms = 0;
+                self.runaway_start_temp = Some(temp);
+            }
         }
 
         // Regulation: time-proportioned PID, rate-limited by the relay interval.
@@ -339,32 +368,37 @@ impl HeaterLogic {
         let want = i.now_ms.saturating_sub(self.window_start_ms) < on_ms;
         let reason = if want { HeaterReason::BelowSetpoint } else { HeaterReason::AtSetpoint };
         if want == self.relay_on {
-            self.track_run(i.now_ms, temp);
+            self.seed_runaway(set, temp);
             return HeaterDecision { relay_on: self.relay_on, reason };
         }
         let can_switch = self
             .last_switch_ms
             .is_none_or(|t| i.now_ms.saturating_sub(t) >= MIN_SWITCH_INTERVAL_MS);
         if !can_switch {
-            self.track_run(i.now_ms, temp);
+            self.seed_runaway(set, temp);
             return HeaterDecision { relay_on: self.relay_on, reason: HeaterReason::Holding };
         }
         let d = self.force(want, reason, i.now_ms);
-        self.track_run(i.now_ms, temp);
+        self.seed_runaway(set, temp);
         d
     }
 
-    fn track_run(&mut self, now_ms: u64, temp: f32) {
-        match (self.relay_on, self.heating_since) {
-            (true, None) => self.heating_since = Some((now_ms, temp)),
-            (false, Some(_)) => self.heating_since = None,
-            _ => {}
+    fn reset_runaway(&mut self) {
+        self.runaway_on_ms = 0;
+        self.runaway_start_temp = None;
+    }
+
+    fn seed_runaway(&mut self, set: f32, temp: f32) {
+        if self.relay_on && set - temp > RUNAWAY_GAP_C && self.runaway_start_temp.is_none() {
+            self.runaway_start_temp = Some(temp);
+            self.runaway_on_ms = 0;
         }
     }
 
     fn trip(&mut self, fault: HeaterFault, now_ms: u64) -> HeaterDecision {
         error!("Heater fault: {fault:?}, relay forced off");
         self.fault = Some(fault);
+        self.reset_runaway();
         self.force(false, HeaterReason::Faulted(fault), now_ms)
     }
 
@@ -372,9 +406,6 @@ impl HeaterLogic {
         if on != self.relay_on {
             self.relay_on = on;
             self.last_switch_ms = Some(now_ms);
-        }
-        if !on {
-            self.heating_since = None;
         }
         HeaterDecision { relay_on: on, reason }
     }
@@ -810,6 +841,33 @@ mod tests {
         }
         let d = h.step(cooking(42.0, t));
         assert_eq!(d.reason, HeaterReason::Faulted(HeaterFault::NoTempRise));
+    }
+
+    #[freefall_test::test]
+    fn partial_duty_without_a_temperature_rise_still_trips() {
+        // With low Kp (0.5 %/F) and Ki=0, at 20 C below setpoint duty is ~0.55 so
+        // the relay cycles off every 120 s window. Cumulative element-on time must
+        // still trip NoTempRise rather than resetting on each off phase.
+        let mut h = HeaterLogic::with_tuning(PidTuning {
+            kp: 0.005 * 1.8,
+            ki: 0.0,
+            kd: 0.0,
+            ..DEFAULT_TUNING
+        });
+        let mut saw_off = false;
+        let mut tripped = false;
+        for step in 0..400 {
+            let d = h.step(cooking(90.0, step * 10 * S));
+            if !d.relay_on && d.reason == HeaterReason::AtSetpoint {
+                saw_off = true;
+            }
+            if d.reason == HeaterReason::Faulted(HeaterFault::NoTempRise) {
+                tripped = true;
+                break;
+            }
+        }
+        assert!(saw_off, "expected partial-duty off cycles");
+        assert!(tripped, "expected NoTempRise trip even with partial duty");
     }
 
     #[freefall_test::test]

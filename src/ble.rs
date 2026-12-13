@@ -51,7 +51,7 @@ struct SetupService {
     #[characteristic(uuid = "f00df710-0004-4c6f-9e1e-6d6173746572", read, notify)]
     status: heapless::Vec<u8, 64>,
     #[characteristic(uuid = "f00df710-0005-4c6f-9e1e-6d6173746572", read, write)]
-    mqtt_host: heapless::Vec<u8, 32>,
+    mqtt_host: heapless::Vec<u8, 64>,
     #[characteristic(uuid = "f00df710-0006-4c6f-9e1e-6d6173746572", read, write)]
     mqtt_user: heapless::Vec<u8, 32>,
     #[characteristic(uuid = "f00df710-0007-4c6f-9e1e-6d6173746572", write)]

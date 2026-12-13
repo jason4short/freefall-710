@@ -48,6 +48,7 @@ Root topic: `masterbuilt/710`. Temperatures are in the unit given by `unit`.
 | `net` | JSON | network diagnostics: `upMin`, `reset`, `disc`, `lastDisc`, `connFail`, `restarts`, `wd`, `ipUp`, `ipDown`, `mqtt`, `lastMqttEnd`, `heapFree`, `heapMin`, `ap` (BSSID + channel), `apChg`, `rssi` |
 | `netlog` | JSON array | last 8 network events, kept in flash across reboots (`b<boot> <s>s <event>`) |
 | `heap` | bytes | free heap |
+| `probe_cal` | JSON array | per jack: `[{"r0":2162000,"beta":4245}, ...]` (Beta model, 47 kΩ divider, R at 25 °C) |
 
 ## Commands (client → smoker, not retained)
 
@@ -59,6 +60,7 @@ Publish `{"id": "<client-chosen id>", "value": <value>}` to `set/<name>`:
 | `set/power` | `true` / `false` |
 | `set/pid` | `{"mode":"pid","kp":3,"ki":0.35,"kd":5}` (any subset; window 120 s and 10 s minimum pulse are fixed in firmware; `onOff` mode refused) |
 | `set/probe_target/<n>` | number in the display unit, clamped to 90–250 °F; `0` or `null` clears; refused while off |
+| `set/probe_cal` | `{"probe":2,"r0":2162000,"beta":4245}` (`probe` 1–4, or 0 for all); saved to flash; r0 1 kΩ–100 MΩ, beta 2000–6000 |
 
 `set/pid` has an HTTP twin, `POST /api/pid`, taking the same body (api.md).
 

@@ -127,6 +127,16 @@ async fn handle_pid_post(body: heapless::Vec<u8, 256>) -> impl picoserve::respon
         .with_headers(CORS_ORIGIN)
 }
 
+/// POST /api/probe_cal: probe calibration, as MQTT `set/probe_cal` (710).
+#[cfg(model = "electric_710")]
+async fn handle_probe_cal_post(body: heapless::Vec<u8, 256>) -> impl picoserve::response::IntoResponse {
+    let (ok, ack) = crate::network::mqtt::probe_cal_command(&body).await;
+    let mut text = heapless::String::<128>::new();
+    let _ = text.push_str(&ack);
+    picoserve::response::Response::new(if ok { StatusCode::OK } else { StatusCode::BAD_REQUEST }, text)
+        .with_headers(CORS_ORIGIN)
+}
+
 /// POST /api/broker `{"host":"a.b.c.d","port":1883,"user":"..","password":".."}`: the
 /// network twin of the BLE broker setup, with the same rule (only within the setup
 /// window a Connect hold opens), for when BLE isn't reachable.
@@ -275,6 +285,11 @@ async fn serve_connection(net_stack: Stack<'_>) {
     let app = app.route(
         "/api/pid",
         post::<&RefCell<ConnectionState>, (), _, _>(handle_pid_post).options(handle_options),
+    );
+    #[cfg(model = "electric_710")]
+    let app = app.route(
+        "/api/probe_cal",
+        post::<&RefCell<ConnectionState>, (), _, _>(handle_probe_cal_post).options(handle_options),
     );
     #[cfg(dev_api)]
     let app = app.route(

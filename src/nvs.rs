@@ -196,6 +196,12 @@ impl DeviceConfig {
         let mut probe_cal = defaults.probe_cal;
         for (cal, keys) in probe_cal.iter_mut().zip(R0_KEYS_PROBE.iter()) {
             *cal = ThermistorCalibration::r0_load(nvs, keys, *cal);
+            // 710s first booted on older builds saved the Gravity probe default,
+            // which is wrong for its probes: take the 710's instead.
+            #[cfg(model = "electric_710")]
+            if cal.r0_ohm == 230795.0 && cal.beta == 4331.0 {
+                *cal = crate::electric_710::DEFAULT_PROBE_CAL;
+            }
         }
 
         let pid_config = or_default(

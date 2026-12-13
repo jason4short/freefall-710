@@ -179,6 +179,8 @@ pub enum Action {
     SetProbeTarget(u8, Option<f32>),
     Power(bool),
     Tuning(PidTuning),
+    /// Probe calibration for jack 0...3, or every jack when None.
+    ProbeCal(Option<u8>, crate::device_config::ThermistorCalibration),
     None,
 }
 
@@ -208,6 +210,20 @@ struct PidCmd<'a> {
     id: &'a str,
     #[serde(borrow)]
     value: PidValue<'a>,
+}
+
+#[derive(Deserialize)]
+struct ProbeCalCmd<'a> {
+    id: &'a str,
+    value: ProbeCalValue,
+}
+
+/// `probe` 1...4, or 0 for all four; `r0` in ohms at 25 C against the 47k divider.
+#[derive(Deserialize)]
+struct ProbeCalValue {
+    probe: u8,
+    r0: f32,
+    beta: f32,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +329,24 @@ pub fn handle_command(name: &str, payload: &[u8], ctx: &CommandContext) -> (Acti
             }
             (Action::Tuning(t), ack(cmd.id, Ok(())))
         }
+        "probe_cal" => {
+            let Ok((cmd, _)) = serde_json_core::from_slice::<ProbeCalCmd>(payload) else {
+                return (Action::None, ack(&id_of(payload), Err("bad payload")));
+            };
+            let v = cmd.value;
+            let jack = match v.probe {
+                0 => None,
+                1..=4 => Some(v.probe - 1),
+                _ => return (Action::None, ack(cmd.id, Err("probe must be 0-4"))),
+            };
+            // Generous bounds: wildly off values mean a typo, not a probe.
+            let sane = v.r0.is_finite() && (1_000.0..=100_000_000.0).contains(&v.r0)
+                && v.beta.is_finite() && (2_000.0..=6_000.0).contains(&v.beta);
+            match crate::device_config::ThermistorCalibration::new(25.0, v.r0, v.beta) {
+                Ok(cal) if sane => (Action::ProbeCal(jack, cal), ack(cmd.id, Ok(()))),
+                _ => (Action::None, ack(cmd.id, Err("calibration out of range"))),
+            }
+        }
         _ => (Action::None, ack(&id_of(payload), Err("unknown command"))),
     }
 }
@@ -376,6 +410,16 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
     const TARGETS: [&str; 4] = ["probe_target/1", "probe_target/2", "probe_target/3", "probe_target/4"];
     for (topic, t) in TARGETS.iter().zip(state.probe_set_temp) {
         out.push((topic, temp(t)));
+    }
+    // Probe calibration per jack, `[{"r0":2162000,"beta":4245},...]`, so clients can
+    // recalibrate relative to what's in use.
+    if let Some(config) = crate::device_config::DEVICE_CONFIG.anon_receiver().try_get() {
+        let cals: Vec<String> = config
+            .probe_cal
+            .iter()
+            .map(|c| format!("{{\"r0\":{:.0},\"beta\":{:.0}}}", c.r0_ohm, c.beta))
+            .collect();
+        out.push(("probe_cal", format!("[{}]", cals.join(","))));
     }
     out
 }
@@ -447,30 +491,47 @@ pub fn discovery(id: &str, fahrenheit: bool) -> Vec<(String, String)> {
     out
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Eq)]
+enum BrokerHost {
+    Ip(IpAddress),
+    Local(String),
+}
+
+#[derive(PartialEq, Eq)]
 struct Broker {
-    addr: IpAddress,
+    host: BrokerHost,
     port: u16,
     user: Option<String>,
     pass: Option<String>,
+}
+
+fn parse_broker_host(s: &str) -> Option<BrokerHost> {
+    let s = s.trim().trim_end_matches('.');
+    if let Some(o) = crate::device_config::parse_ipv4(s) {
+        Some(BrokerHost::Ip(IpAddress::v4(o[0], o[1], o[2], o[3])))
+    } else if crate::device_config::is_local_hostname(s) {
+        Some(BrokerHost::Local(String::from(s)))
+    } else {
+        None
+    }
 }
 
 /// The broker to use now: the stored one, else the one compiled in.
 fn current_broker() -> Option<Broker> {
     let some = |s: &str| (!s.is_empty()).then(|| String::from(s));
     if let Some(cfg) = crate::device_config::DEVICE_CONFIG.anon_receiver().try_get()
-        && let Some(o) = crate::device_config::parse_ipv4(cfg.mqtt.host.as_str())
+        && let Some(host) = parse_broker_host(cfg.mqtt.host.as_str())
     {
         return Some(Broker {
-            addr: IpAddress::v4(o[0], o[1], o[2], o[3]),
+            host,
             port: cfg.mqtt.port,
             user: some(cfg.mqtt.user.as_str()),
             pass: some(cfg.mqtt.password.as_str()),
         });
     }
-    let o = crate::device_config::parse_ipv4(option_env!("MQTT_HOST")?)?;
+    let host = parse_broker_host(option_env!("MQTT_HOST")?)?;
     Some(Broker {
-        addr: IpAddress::v4(o[0], o[1], o[2], o[3]),
+        host,
         port: option_env!("MQTT_PORT").and_then(|p| p.parse().ok()).unwrap_or(1883),
         user: option_env!("MQTT_USER").and_then(some),
         pass: option_env!("MQTT_PASS").and_then(some),
@@ -515,6 +576,31 @@ pub fn pid_command(payload: &[u8]) -> (bool, String) {
     }
 }
 
+/// Stores a probe calibration (saved to flash, used from the next reading on).
+async fn apply_probe_cal(jack: Option<u8>, cal: crate::device_config::ThermistorCalibration) {
+    let Some(mut config) = crate::device_config::DEVICE_CONFIG.anon_receiver().try_get() else {
+        return;
+    };
+    match jack {
+        Some(j) => config.probe_cal[j as usize] = cal,
+        None => config.probe_cal = [cal; 4],
+    }
+    info!("[cfg] probe_cal {:?} -> r0 {} beta {}", jack, cal.r0_ohm, cal.beta);
+    crate::network::http::config::DEVICE_CONFIG_UPDATE.send(config).await;
+}
+
+/// HTTP twin of MQTT `set/probe_cal` (POST /api/probe_cal, same body). Returns
+/// whether it was taken, and the ack JSON.
+pub async fn probe_cal_command(payload: &[u8]) -> (bool, String) {
+    let (action, ack) = handle_command("probe_cal", payload, &context());
+    if let Action::ProbeCal(jack, cal) = action {
+        apply_probe_cal(jack, cal).await;
+        (true, ack)
+    } else {
+        (false, ack)
+    }
+}
+
 /// Seconds since boot when the router last answered the gateway probe (0 = never).
 pub static GATEWAY_OK_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 const GATEWAY_PROBE_EVERY: Duration = Duration::from_secs(30);
@@ -522,11 +608,12 @@ const GATEWAY_PROBE_EVERY: Duration = Duration::from_secs(30);
 /// Every 30 s, asks the gateway (the router's DNS forwarder) one ordinary DNS query;
 /// any reply proves the router is reachable. Deliberately not a TCP probe of its web
 /// admin port: opening and dropping connections there every 30 s looks like an attack
-/// to router security (Netgear Armor) and can get the smoker blocked.
+/// to router security (Netgear Armor) and can get the smoker blocked. Also avoids
+/// `routerlogin.net`, which Netgear's kernel DNS-hijack module mangles.
 pub async fn probe_gateway(stack: Stack<'_>) -> ! {
     use embassy_net::udp::{PacketMetadata, UdpSocket};
-    // Query id 0x7100, recursion desired, one question: "routerlogin.net" A IN.
-    const QUERY: &[u8] = b"\x71\x00\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0brouterlogin\x03net\x00\x00\x01\x00\x01";
+    // Query id 0x7100, recursion desired, one question: "homeassistant" A IN.
+    const QUERY: &[u8] = b"\x71\x00\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0dhomeassistant\x00\x00\x01\x00\x01";
     let mut rx_meta = [PacketMetadata::EMPTY; 1];
     let mut tx_meta = [PacketMetadata::EMPTY; 1];
     let mut rx = [0u8; 256];
@@ -581,9 +668,9 @@ static CURRENT_TUNING: embassy_sync::blocking_mutex::Mutex<
     core::cell::RefCell<PidTuning>,
 > = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(heater::DEFAULT_TUNING));
 
-async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Result<(), SessionEnd> {
+async fn session(sock: &mut TcpSocket<'_>, addr: IpAddress, b: &Broker, client_id: &str) -> Result<(), SessionEnd> {
     let topic = |t: &str| format!("{ROOT}/{t}");
-    sock.connect((b.addr, b.port)).await.map_err(|_| SessionEnd::Connect)?;
+    sock.connect((addr, b.port)).await.map_err(|_| SessionEnd::Connect)?;
     send(sock, &codec::connect(client_id, b.user.as_deref(), b.pass.as_deref(), &topic("status"), b"offline", KEEPALIVE_S)).await?;
 
     let mut inbuf: Vec<u8> = Vec::new();
@@ -650,6 +737,7 @@ async fn session(sock: &mut TcpSocket<'_>, b: &Broker, client_id: &str) -> Resul
                             CURRENT_TUNING.lock(|c| c.replace(t));
                             heater::TUNING_UPDATE.signal(t);
                         }
+                        Action::ProbeCal(jack, cal) => apply_probe_cal(jack, cal).await,
                         Action::None => {}
                     }
                     if let Some(ack) = reply {
@@ -726,10 +814,25 @@ pub async fn run(stack: Stack<'_>) -> ! {
             Timer::after(Duration::from_secs(5)).await;
             continue;
         };
+        let addr = match &broker.host {
+            BrokerHost::Ip(ip) => *ip,
+            BrokerHost::Local(name) => match super::mdns::resolve(name, Duration::from_secs(4)).await {
+                Some(ip) => {
+                    info!("[mqtt] resolved {name} -> {ip}");
+                    IpAddress::Ipv4(ip)
+                }
+                None => {
+                    info!("[mqtt] could not resolve {name} via mDNS");
+                    Timer::after(Duration::from_secs(backoff)).await;
+                    backoff = (backoff * 2).min(60);
+                    continue;
+                }
+            },
+        };
         let mut sock = TcpSocket::new(stack, &mut rx, &mut tx);
         sock.set_timeout(Some(Duration::from_secs(KEEPALIVE_S as u64 + 30)));
         let started = Instant::now();
-        let end = session(&mut sock, &broker, &client_id).await;
+        let end = session(&mut sock, addr, &broker, &client_id).await;
         info!("[mqtt] session ended: {:?}", end);
         if let Err(e) = &end {
             super::diag::record_mqtt_end(e);
@@ -825,6 +928,24 @@ mod tests {
         assert_eq!(a, Action::Power(false));
         let (a, _) = handle_command("power", br#"{"id":"p","value":true}"#, &ctx());
         assert_eq!(a, Action::Power(true));
+    }
+
+    #[freefall_test::test]
+    fn probe_cal_sets_one_or_all_jacks() {
+        let (a, ack) = handle_command("probe_cal", br#"{"id":"c","value":{"probe":2,"r0":2000000,"beta":4200}}"#, &ctx());
+        let Action::ProbeCal(Some(1), cal) = a else { panic!("{a:?} {ack}") };
+        assert_eq!((cal.r0_ohm, cal.beta), (2_000_000.0, 4200.0));
+        let (a, _) = handle_command("probe_cal", br#"{"id":"c","value":{"probe":0,"r0":2000000,"beta":4200}}"#, &ctx());
+        assert!(matches!(a, Action::ProbeCal(None, _)), "{a:?}");
+        for bad in [
+            &br#"{"id":"c","value":{"probe":5,"r0":2000000,"beta":4200}}"#[..],
+            br#"{"id":"c","value":{"probe":1,"r0":-5,"beta":4200}}"#,
+            br#"{"id":"c","value":{"probe":1,"r0":2000000,"beta":90000}}"#,
+        ] {
+            let (a, ack) = handle_command("probe_cal", bad, &ctx());
+            assert_eq!(a, Action::None, "{ack}");
+            assert!(ack.contains("\"ok\":false"), "{ack}");
+        }
     }
 
     #[freefall_test::test]

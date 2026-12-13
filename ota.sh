@@ -93,10 +93,14 @@ fi
 
 URL="http://${HOST}/api/ota"
 echo "Uploading to $URL ..."
-curl --fail-with-body --progress-bar --max-time 600 \
+if ! curl --fail-with-body --progress-bar --max-time 600 \
   -X POST \
   -H "Content-Type: application/octet-stream" \
   --data-binary "@${IMAGE}" \
-  "$URL"
+  "$URL"; then
+  echo >&2
+  echo "Note: electric_710 requires the smoker to be off and Connect held for 3s (PAIR)." >&2
+  exit 1
+fi
 echo
 echo "Update accepted; the device is verifying and rebooting."

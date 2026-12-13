@@ -71,6 +71,33 @@ pub fn raw_to_c(raw: u16) -> Option<f32> {
     Some((i - 1) as f32 + (hi - raw as f32) / (hi - lo))
 }
 
+/// Meat probes are a different thermistor from the chamber sensor. Default fitted
+/// 2026-12-05 from one cook (probes ~160 F against a reference thermometer): about
+/// 46x the shared Beta model's 47k divider at 25 C, Beta assumed equal to the
+/// chamber's. Provisional; the app recalibrates it (MQTT `set/probe_cal`).
+pub const DEFAULT_PROBE_CAL: crate::device_config::ThermistorCalibration =
+    crate::device_config::ThermistorCalibration { t0_c: 25.0, r0_ohm: 2_162_000.0, beta: 4245.0 };
+/// A plugged-in probe reads up to ~4070 in fridge-cold meat, so the chamber's 4050
+/// open-circuit limit is too low; an empty jack reads at the rail (4095).
+pub const PROBE_OPEN_CIRCUIT: u16 = 4085;
+/// Hotter than any probe can read sensibly.
+const PROBE_MAX_C: f32 = 150.0;
+
+/// Whether a raw probe sample is in range (not an empty jack or a short).
+pub fn probe_raw_valid(raw: u16) -> bool {
+    (SHORT_CIRCUIT..=PROBE_OPEN_CIRCUIT).contains(&raw)
+}
+
+/// Meat probe raw reading to degrees C with the probe's calibration (Beta model).
+/// `None` for an empty jack, a short, or hotter than 150 C.
+pub fn probe_raw_to_c(raw: u16, cal: &crate::device_config::ThermistorCalibration) -> Option<f32> {
+    if !probe_raw_valid(raw) {
+        return None;
+    }
+    let c = crate::thermistor::adc_to_degrees_c(raw, crate::thermistor::ThermistorType::Probe, cal);
+    (c.is_finite() && c <= PROBE_MAX_C).then_some(c)
+}
+
 /// What the stock firmware's button ladder on channel 0 decodes to (`FUN_400e09f0`).
 /// Codes 0x01..0x10 are single keys; 0x06 and 0x11 are two-key combinations.
 /// Which physical key is which code is not mapped yet.
@@ -399,6 +426,27 @@ mod tests {
             last = c;
         }
         assert!(last > -25.0 && last < -10.0, "{last}");
+    }
+
+    #[freefall_test::test]
+    fn probes_use_their_own_curve() {
+        // The 2026-12-05 cook: raw ~3564 (about 93 F on the chamber curve) was ~161 F meat.
+        let cal = DEFAULT_PROBE_CAL;
+        let c = probe_raw_to_c(3564, &cal).unwrap();
+        assert!((c * 1.8 + 32.0 - 161.0).abs() < 3.0, "{c}");
+        // Fridge-cold meat reads, an empty jack doesn't.
+        let cold = probe_raw_to_c(4068, &cal).unwrap();
+        assert!(cold > 0.0 && cold < 6.0, "{cold}");
+        assert_eq!(probe_raw_to_c(4095, &cal), None);
+        assert_eq!(probe_raw_to_c(0, &cal), None);
+        // Hotter reads lower, all the way.
+        let mut last = f32::MIN;
+        for raw in (1500..=PROBE_OPEN_CIRCUIT).rev() {
+            if let Some(c) = probe_raw_to_c(raw, &cal) {
+                assert!(c > last, "{raw} -> {c} after {last}");
+                last = c;
+            }
+        }
     }
 
     #[freefall_test::test]

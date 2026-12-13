@@ -38,6 +38,34 @@ impl<R: picoserve::response::IntoResponse> picoserve::response::IntoResponse for
 /// reader is available; the outcome is turned into a response by the handler.
 pub(crate) struct OtaUpload(Result<(), (StatusCode, &'static str)>);
 
+/// On the 710, refuse disruptive firmware actions while cooking or outside the
+/// physical Connect-hold pairing window.
+#[cfg(model = "electric_710")]
+fn check_firmware_gate() -> Result<(), (StatusCode, &'static str)> {
+    let powered = crate::device_state::DEVICE_STATE_CHANGE
+        .anon_receiver()
+        .try_get()
+        .is_some_and(|s| s.power_on);
+    if powered {
+        return Err((
+            StatusCode::CONFLICT,
+            "smoker is powered on; turn it off before updating or rebooting",
+        ));
+    }
+    #[cfg(feature = "ble")]
+    {
+        use core::sync::atomic::Ordering;
+        let now = embassy_time::Instant::now().as_secs() as u32;
+        if !crate::ble::setup_allowed(now, crate::ble::CONNECT_PRESSED_S.load(Ordering::Relaxed)) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "hold Connect on the smoker (PAIR) first",
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl<'r, State> picoserve::extract::FromRequest<'r, State> for OtaUpload {
     type Rejection = core::convert::Infallible;
 
@@ -46,6 +74,11 @@ impl<'r, State> picoserve::extract::FromRequest<'r, State> for OtaUpload {
         _request_parts: picoserve::request::RequestParts<'r>,
         request_body: picoserve::request::RequestBody<'r, R>,
     ) -> Result<Self, Self::Rejection> {
+        #[cfg(model = "electric_710")]
+        if let Err(err) = check_firmware_gate() {
+            return Ok(OtaUpload(Err(err)));
+        }
+
         let len = request_body.content_length();
         let reader = request_body.reader();
 
@@ -105,6 +138,13 @@ pub(crate) async fn handle_ota_post(
 }
 
 pub(crate) async fn handle_reboot_post() -> impl picoserve::response::IntoResponse {
+    #[cfg(model = "electric_710")]
+    if let Err((status, msg)) = check_firmware_gate() {
+        return MaybeReboot {
+            response: picoserve::response::Response::new(status, msg).with_headers(CORS_ORIGIN),
+            reboot: false,
+        };
+    }
     MaybeReboot {
         response: picoserve::response::Response::new(StatusCode::OK, "Rebooting")
             .with_headers(CORS_ORIGIN),

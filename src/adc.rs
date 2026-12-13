@@ -213,7 +213,7 @@ fn parse_adc_data(adc_data: &[u8; 16]) -> Option<ADCData> {
         #[cfg(not(model = "electric_710"))]
         probe_temp: probe_samples.map(|v| if v >= 0xff0 { None } else { Some(v) }),
         #[cfg(model = "electric_710")]
-        probe_temp: probe_samples.map(|v| crate::electric_710::raw_to_c(v).map(|_| v)),
+        probe_temp: probe_samples.map(|v| crate::electric_710::probe_raw_valid(v).then_some(v)),
         #[cfg(model = "electric_710")]
         chamber: {
             let v = crate::electric_710::chamber_channel(&channel_values);
@@ -397,7 +397,7 @@ pub async fn adc_task(uart_periph: AnyUart<'static>, rx_pin: AnyPin<'static>) {
                                     &config.probe_cal[probe],
                                 ));
                                 #[cfg(model = "electric_710")]
-                                let c = crate::electric_710::raw_to_c(avg);
+                                let c = crate::electric_710::probe_raw_to_c(avg, &config.probe_cal[probe]);
                                 c
                             });
                             PROBE_TEMPS.signal(probe_temps_c);

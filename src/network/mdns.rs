@@ -1,21 +1,98 @@
+use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::net::Ipv4Addr;
 
+use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
 use embassy_net::udp::{PacketMetadata, UdpMetadata, UdpSocket};
-use embassy_time::{Duration, Timer};
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex as AsyncMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::rng::Rng;
 use simple_dns::rdata::{A, RData};
-use simple_dns::{CLASS, Name, OPCODE, Packet, PacketFlag, QCLASS, QTYPE, ResourceRecord, TYPE};
+use simple_dns::{CLASS, Name, OPCODE, Packet, PacketFlag, QCLASS, QTYPE, Question, ResourceRecord, TYPE};
 
 // Allow unused log::info import we don't need to add every time for debugging
 #[allow(unused_imports)]
 use log::info;
 
-use crate::device_config;
+use crate::device_config::{self, FixedStr};
 
 const SERVER_PORT: u16 = 5353;
 const MDNS_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_TTL_SECS: u32 = 60;
+
+/// Serializes outbound mDNS A-record lookups so only one name is in flight at a time.
+static RESOLVE_LOCK: AsyncMutex<CriticalSectionRawMutex, ()> = AsyncMutex::new(());
+/// The `.local` hostname currently being resolved (None when idle).
+static RESOLVE_TARGET: BlockingMutex<CriticalSectionRawMutex, RefCell<Option<FixedStr<64>>>> =
+    BlockingMutex::new(RefCell::new(None));
+/// Signals `mdns::run` to transmit a query for `RESOLVE_TARGET`.
+static RESOLVE_REQ: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Delivers the resolved IPv4 address back to `resolve`.
+static RESOLVE_RES: Signal<CriticalSectionRawMutex, Ipv4Addr> = Signal::new();
+
+/// Clears `RESOLVE_TARGET` when `resolve` finishes or is cancelled (e.g. network rebuild).
+struct ResolveGuard;
+impl Drop for ResolveGuard {
+    fn drop(&mut self) {
+        RESOLVE_TARGET.lock(|t| *t.borrow_mut() = None);
+    }
+}
+
+/// Resolves a `.local` hostname (like `homeassistant.local`) to an IPv4 address
+/// over the shared mDNS socket, retrying once halfway through `timeout`.
+pub async fn resolve(host: &str, timeout: Duration) -> Option<Ipv4Addr> {
+    let trimmed = host.trim().trim_end_matches('.');
+    if !device_config::is_local_hostname(trimmed) {
+        return None;
+    }
+    let target = FixedStr::<64>::try_from(trimmed).ok()?;
+    let _lock = RESOLVE_LOCK.lock().await;
+    RESOLVE_RES.reset();
+    RESOLVE_TARGET.lock(|t| *t.borrow_mut() = Some(target));
+    let _guard = ResolveGuard;
+
+    let half = Duration::from_millis((timeout.as_millis() / 2).max(250));
+    for _ in 0..2 {
+        RESOLVE_REQ.signal(());
+        if let Ok(ip) = with_timeout(half, RESOLVE_RES.wait()).await {
+            return Some(ip);
+        }
+    }
+    None
+}
+
+/// Builds an mDNS A-record query with the unicast-response (QU) bit set.
+fn build_a_query(host: &str) -> Option<Vec<u8>> {
+    let name = Name::new(host).ok()?;
+    let mut query = Packet::new_query(0);
+    query.questions.push(Question::new(
+        name,
+        QTYPE::TYPE(TYPE::A),
+        QCLASS::CLASS(CLASS::IN),
+        true,
+    ));
+    query.build_bytes_vec().ok()
+}
+
+/// Extracts an IPv4 A record matching `target` from a parsed mDNS response packet.
+fn extract_a_answer(packet: &Packet<'_>, target: &str) -> Option<Ipv4Addr> {
+    if !packet.has_flags(PacketFlag::RESPONSE) {
+        return None;
+    }
+    let want = Name::new(target).ok()?;
+    packet
+        .answers
+        .iter()
+        .chain(packet.additional_records.iter())
+        .find_map(|rr| match &rr.rdata {
+            RData::A(a) if same_name(&rr.name, &want) => Some(Ipv4Addr::from(a.address)),
+            _ => None,
+        })
+}
 
 /// Whether two names are the same. DNS names are compared without regard to
 /// ASCII case (RFC 1035 section 2.3.3, carried into mDNS by RFC 6762 section
@@ -35,14 +112,8 @@ fn same_name(a: &Name, b: &Name) -> bool {
 ///
 /// Answers mDNS queries for the device's configured hostname
 /// (`DEVICE_CONFIG`'s `mdns_hostname`, as `<hostname>.local`), resolving to
-/// `net_stack`'s current IPv4 address. Waits for the stack to have an address
-/// (station DHCP lease, or the AP's static IP) before starting to respond.
-///
-/// Only ever answers with our A record (we have no IPv6 support) - no service
-/// discovery (SRV/TXT/PTR). AAAA questions for our hostname are still
-/// acknowledged (with a reply that has no AAAA answer in it) rather than
-/// silently dropped, so a dual-stack resolver doesn't just hang waiting on a
-/// query we never responded to.
+/// `net_stack`'s current IPv4 address, and also serves outbound `.local` A-record
+/// lookups (for MQTT broker discovery) on the same UDP socket.
 ///
 /// Replies directly to the sender (rather than multicasting) whenever the
 /// query's QU bit requests it, or whenever the query didn't come from port
@@ -51,7 +122,7 @@ fn same_name(a: &Name, b: &Name) -> bool {
 /// This legacy unicast behavior is used by Android, so we can't just ignore it.
 pub async fn run(net_stack: Stack<'_>) {
     net_stack.wait_config_up().await;
-    let our_ip = net_stack
+    let initial_ip = net_stack
         .config_v4()
         .map(|cfg| cfg.address.address())
         .unwrap_or(Ipv4Addr::UNSPECIFIED);
@@ -76,17 +147,51 @@ pub async fn run(net_stack: Stack<'_>) {
     let mut config_rx = device_config::DEVICE_CONFIG.anon_receiver();
     let mut hostname = config_rx.try_get().unwrap().mdns_hostname;
     let mut full_name = alloc::format!("{}.local", hostname.as_str());
-    info!("[mdns] answering as '{full_name}' -> {our_ip}");
+    info!("[mdns] answering as '{full_name}' -> {initial_ip}");
 
     let rng = Rng::new();
     let mut buf = [0u8; 512];
     loop {
-        let (len, remote) = match socket.recv_from(&mut buf).await {
-            Ok(r) => r,
-            Err(e) => {
+        let (len, remote) = match select(socket.recv_from(&mut buf), RESOLVE_REQ.wait()).await {
+            Either::First(Ok(r)) => r,
+            Either::First(Err(e)) => {
                 info!("[mdns] recv error: {e:?}");
                 continue;
             }
+            Either::Second(()) => {
+                if let Some(target) = RESOLVE_TARGET.lock(|t| *t.borrow())
+                    && let Some(bytes) = build_a_query(target.as_str())
+                    && let Err(e) = socket.send_to(&bytes, (MDNS_GROUP, SERVER_PORT)).await
+                {
+                    info!("[mdns] query send error: {e:?}");
+                }
+                continue;
+            }
+        };
+
+        let Ok(packet) = Packet::parse(&buf[..len]) else {
+            continue;
+        };
+
+        // Check if this response answers an active outbound lookup (e.g. MQTT broker).
+        if packet.has_flags(PacketFlag::RESPONSE) {
+            if let Some(target) = RESOLVE_TARGET.lock(|t| *t.borrow())
+                && let Some(ip) = extract_a_answer(&packet, target.as_str())
+            {
+                RESOLVE_TARGET.lock(|t| *t.borrow_mut() = None);
+                RESOLVE_RES.signal(ip);
+            }
+            continue;
+        }
+
+        if packet.opcode() != OPCODE::StandardQuery {
+            continue;
+        }
+
+        // Read the stack's current IPv4 address each time so a DHCP renewal or
+        // subnet change never leaves us advertising a stale address.
+        let Some(our_ip) = net_stack.config_v4().map(|cfg| cfg.address.address()) else {
+            continue;
         };
 
         // Pick up a hostname change, if one happened, before handling this packet.
@@ -99,20 +204,10 @@ pub async fn run(net_stack: Stack<'_>) {
         }
         let our_name = Name::new_unchecked(&full_name);
 
-        let Ok(query) = Packet::parse(&buf[..len]) else {
-            continue;
-        };
-
-        // Ignore anything that isn't an ordinary, standalone query - i.e. other
-        // responders' own announcements/replies, or opcodes we don't implement.
-        if query.has_flags(PacketFlag::RESPONSE) || query.opcode() != OPCODE::StandardQuery {
-            continue;
-        }
-
         // Recognize AAAA questions for us too, even though we only ever have an
         // A record to offer: replying with an empty-of-AAAA answer set tells a
         // dual-stack resolver "no IPv6 here, use the A record"
-        let Some(question) = query.questions.iter().find(|q| {
+        let Some(question) = packet.questions.iter().find(|q| {
             matches!(q.qclass, QCLASS::CLASS(CLASS::IN) | QCLASS::ANY)
                 && matches!(q.qtype, QTYPE::TYPE(TYPE::A | TYPE::AAAA) | QTYPE::ANY)
                 && same_name(&q.qname, &our_name)
@@ -126,9 +221,9 @@ pub async fn run(net_stack: Stack<'_>) {
         // collisions when several devices answer at once.
         Timer::after(Duration::from_millis(20 + (rng.random() % 100) as u64)).await;
 
-        let mut reply = Packet::new_reply(query.id());
+        let mut reply = Packet::new_reply(packet.id());
         if is_legacy_unicast {
-            reply.questions = query.questions;
+            reply.questions = packet.questions;
         }
         reply.answers.push(ResourceRecord::new(
             our_name.clone(),
@@ -162,5 +257,34 @@ pub async fn run(net_stack: Stack<'_>) {
         if let Err(e) = socket.send_to(&bytes, dest).await {
             info!("[mdns] send error: {e:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[freefall_test::test]
+    fn builds_a_query_and_extracts_matching_response() {
+        let q_bytes = build_a_query("homeassistant.local").expect("query builds");
+        let q = Packet::parse(&q_bytes).expect("query parses");
+        assert!(!q.has_flags(PacketFlag::RESPONSE));
+        assert_eq!(q.questions.len(), 1);
+        assert!(q.questions[0].unicast_response);
+
+        let mut resp = Packet::new_reply(0);
+        resp.answers.push(ResourceRecord::new(
+            Name::new_unchecked("HomeAssistant.local"),
+            CLASS::IN,
+            120,
+            RData::A(A::from(Ipv4Addr::new(172, 19, 168, 81))),
+        ));
+        let r_bytes = resp.build_bytes_vec().unwrap();
+        let parsed = Packet::parse(&r_bytes).unwrap();
+        assert_eq!(
+            extract_a_answer(&parsed, "homeassistant.local"),
+            Some(Ipv4Addr::new(172, 19, 168, 81))
+        );
+        assert_eq!(extract_a_answer(&parsed, "other.local"), None);
     }
 }

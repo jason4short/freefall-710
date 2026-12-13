@@ -259,6 +259,19 @@ impl ApiDeviceConfig {
 pub(crate) async fn handle_config_post(
     picoserve::extract::Json(config): picoserve::extract::Json<ApiDeviceConfig>,
 ) -> impl picoserve::response::IntoResponse {
+    #[cfg(all(model = "electric_710", feature = "ble"))]
+    {
+        use core::sync::atomic::Ordering;
+        let now = embassy_time::Instant::now().as_secs() as u32;
+        if !crate::ble::setup_allowed(now, crate::ble::CONNECT_PRESSED_S.load(Ordering::Relaxed)) {
+            return picoserve::response::Response::new(
+                StatusCode::FORBIDDEN,
+                "hold Connect on the smoker (PAIR) first",
+            )
+            .with_headers(CORS_ORIGIN);
+        }
+    }
+
     let current = device_config::DEVICE_CONFIG
         .anon_receiver()
         .try_get()

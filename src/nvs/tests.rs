@@ -531,8 +531,15 @@ fn broker_settings_round_trip_and_bad_ones_fall_back() {
     let (loaded, _) = DeviceConfig::load_config(&mut nvs);
     assert!(loaded.mqtt == config.mqtt);
 
-    // A host that isn't an IPv4 address is unusable: back to the default.
-    write_str(&mut nvs, R1_KEY_MQTT_HOST, "broker.local");
+    // A .local mDNS hostname round-trips cleanly too.
+    config.mqtt = MqttBroker::new("homeassistant.local", 1883, "u", "p").unwrap();
+    config.save_config(&mut nvs);
+    let mut nvs = reopen_nvs(nvs);
+    let (loaded, _) = DeviceConfig::load_config(&mut nvs);
+    assert!(loaded.mqtt == config.mqtt);
+
+    // A host that is neither IPv4 nor a .local name is unusable: back to the default.
+    write_str(&mut nvs, R1_KEY_MQTT_HOST, "not a host");
     let mut nvs = reopen_nvs(nvs);
     let (loaded, _) = DeviceConfig::load_config(&mut nvs);
     assert!(loaded.mqtt == MqttBroker::default());

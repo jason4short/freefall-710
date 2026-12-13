@@ -12,7 +12,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Instant, Timer};
 use log::info;
 
-use crate::electric_710::{PanelKeys, chamber_channel, decode_keys, probe_channels, raw_to_c};
+use crate::electric_710::{PanelKeys, chamber_channel, decode_keys, probe_channels, probe_raw_to_c, raw_to_c};
+use crate::device_config::DEVICE_CONFIG;
 
 /// When a key or the knob was last used (seconds since boot). The fire screen
 /// shows whenever the panel has been left alone for [`WAKE_TIME_S`].
@@ -108,7 +109,15 @@ fn page_value(page: usize, ch: Option<[u16; 7]>, detents: i32) -> [char; 4] {
         1 => temp_f(chamber_channel(&ch)),
         2..=5 => {
             let raw = probe_channels(&ch)[page - 2];
-            if raw > crate::electric_710::OPEN_CIRCUIT { word("----") } else { temp_f(raw) }
+            let cal = DEVICE_CONFIG
+                .anon_receiver()
+                .try_get()
+                .map_or(crate::electric_710::DEFAULT_PROBE_CAL, |c| c.probe_cal[page - 2]);
+            match probe_raw_to_c(raw, &cal) {
+                Some(c) => number((c * 1.8 + 32.0 + 0.5) as i32),
+                None if raw > crate::electric_710::PROBE_OPEN_CIRCUIT => word("----"),
+                None => word("SHRT"),
+            }
         }
         _ => page_local(page, detents),
     }

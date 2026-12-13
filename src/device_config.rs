@@ -198,7 +198,7 @@ pub struct PIDConfig {
     pub ff_offset: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThermistorCalibration {
     pub t0_c: f32,
     pub r0_ohm: f32,
@@ -405,10 +405,12 @@ impl Default for MqttBroker {
 }
 
 impl MqttBroker {
-    /// Checked constructor: host must be a dotted IPv4 address or empty.
+    /// Checked constructor: host must be empty, a dotted IPv4 address, or a `.local`
+    /// mDNS hostname (like `homeassistant.local`).
     pub fn new(host: &str, port: u16, user: &str, password: &str) -> Result<Self, ConfigError> {
-        if !host.is_empty() && parse_ipv4(host).is_none() {
-            return Err("MQTT host must be an IPv4 address like 192.168.1.10");
+        let host = host.trim().trim_end_matches('.');
+        if !host.is_empty() && parse_ipv4(host).is_none() && !is_local_hostname(host) {
+            return Err("MQTT host must be an IPv4 address or a .local name (e.g. homeassistant.local)");
         }
         if port == 0 {
             return Err("MQTT port must not be 0");
@@ -430,6 +432,26 @@ pub fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
         *o = parts.next()?.parse().ok()?;
     }
     parts.next().is_none().then_some(out)
+}
+
+/// Whether `s` is a valid `.local` mDNS hostname (e.g. `homeassistant.local`).
+pub fn is_local_hostname(s: &str) -> bool {
+    let s = s.trim_end_matches('.');
+    if s.len() > 64 || s.len() <= ".local".len() {
+        return false;
+    }
+    let Some(prefix) = s.get(..s.len() - ".local".len()) else {
+        return false;
+    };
+    if !s[s.len() - ".local".len()..].eq_ignore_ascii_case(".local") {
+        return false;
+    }
+    prefix.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 #[derive(Clone)]
@@ -465,7 +487,10 @@ impl Default for DeviceConfig {
 
             // Default probe calibration values come from calculating thermistor parameters based on the content of
             // lookup table in factory firmware
+            #[cfg(not(model = "electric_710"))]
             probe_cal: [ThermistorCalibration { t0_c: 25.0, r0_ohm: 230795.0, beta: 4331.0 }; 4],
+            #[cfg(model = "electric_710")]
+            probe_cal: [crate::electric_710::DEFAULT_PROBE_CAL; 4],
 
             // Default scale calibration value of 0.00390543072717 (deg F/LSB) scaling comes from reverse engineered firmware.
             // Since we are keeping all our temperatures in C, we need to convert this sensitivity to LSB/degree C

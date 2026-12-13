@@ -401,7 +401,7 @@ pub async fn run(
                     }
                 }
                 #[cfg(all(model = "electric_710", feature = "ble"))]
-                if wifi_config.mode == device_config::WifiMode::Station && crate::network::mqtt::broker_configured() {
+                if wifi_config.mode == device_config::WifiMode::Station {
                     use core::sync::atomic::Ordering::Relaxed;
                     let now = embassy_time::Instant::now().as_secs() as u32;
                     // Contact = the broker or the router answered, so a broker that's

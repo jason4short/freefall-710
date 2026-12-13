@@ -27,6 +27,7 @@ By default no CORS headers are returned, so API access from browsers is limiited
 | POST   | `/api/reboot`  | Reboot the device                                 |
 | POST   | `/api/pid`     | 710: PID gains, same body as MQTT `set/pid`       |
 | POST   | `/api/broker`  | 710: set the MQTT broker (needs a Connect hold)   |
+| POST   | `/api/probe_cal` | 710: probe calibration, same body as MQTT `set/probe_cal` |
 
 ---
 
@@ -315,8 +316,12 @@ Answers `200` with the ack JSON `{"id":"t1","ok":true}`, or `400` with
 ## POST /api/broker (710, `--features ble`)
 
 Sets the MQTT broker, saved to flash:
-`{"host":"10.168.168.81","port":1883,"user":"smoker","password":"..."}` (`port`
+`{"host":"homeassistant.local","port":1883,"user":"smoker","password":"..."}` (`port`
 defaults to 1883; `user`/`password` optional). Same rule as BLE setup: only within
 5 minutes of a Connect hold on the smoker, else `403 hold Connect on the smoker (PAIR)
-first`. `400` for a bad host (IPv4 only); `200 applied` on success. The password
-travels in plain text on the LAN, as it does to the broker.
+first`. `400` for a bad host (IPv4 address or `.local` mDNS name); `200 applied` on
+success. The password travels in plain text on the LAN, as it does to the broker.
+
+On `electric_710` (`--features ble`), `POST /api/config`, `POST /api/ota`, and
+`POST /api/reboot` also require the 5-minute Connect-hold pairing window (`403`),
+and `/api/ota` and `/api/reboot` refuse while the smoker is powered on (`409`).

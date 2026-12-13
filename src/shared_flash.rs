@@ -1,8 +1,10 @@
+use embedded_storage::nor_flash::NorFlash;
 use esp_bootloader_esp_idf::partitions::{
     self, AppPartitionSubType, DataPartitionSubType, PartitionEntry, PartitionType,
 };
 use esp_nvs::Nvs;
 use esp_storage::FlashStorage;
+use log::error;
 
 pub type FlashNvs<'a> = Nvs<FlashStorage<'a>>;
 
@@ -67,17 +69,31 @@ impl<'a> SharedFlash<'a> {
 
     pub fn nvs(&mut self) -> &mut FlashNvs<'a> {
         if matches!(self.inner, SharedFlashInner::Flash(_)) {
-            let SharedFlashInner::Flash(flash) =
+            let SharedFlashInner::Flash(mut flash) =
                 core::mem::replace(&mut self.inner, SharedFlashInner::Empty)
             else {
                 unreachable!()
             };
-            let nvs = Nvs::new(
-                self.nvs_part.offset() as usize,
-                self.nvs_part.len() as usize,
-                flash,
-            )
-            .expect("Failed to open NVS partition");
+            let offset = self.nvs_part.offset() as usize;
+            let len = self.nvs_part.len() as usize;
+            // Probe with a mutable borrow first so we keep ownership of `flash` if
+            // a power-loss mid-write left NVS unreadable: wipe the NVS partition and
+            // boot with defaults instead of panicking into an unrecoverable boot loop.
+            if let Err(e) = Nvs::new(offset, len, &mut flash) {
+                error!("NVS partition unreadable ({e:?}); erasing and reinitializing");
+                let mut region = self.nvs_part.as_embedded_storage(&mut flash);
+                let mut pos = 0u32;
+                let total = self.nvs_part.len();
+                while pos < total {
+                    let end = (pos + 4096).min(total);
+                    if let Err(erase_err) = region.erase(pos, end) {
+                        error!("Failed to erase NVS sector {pos}..{end}: {erase_err:?}");
+                        break;
+                    }
+                    pos = end;
+                }
+            }
+            let nvs = Nvs::new(offset, len, flash).expect("Failed to open NVS partition");
             self.inner = SharedFlashInner::Nvs(nvs);
         }
 
