@@ -242,9 +242,16 @@ pub async fn init(
                 }
                 return Err(());
             }
+            let mut dhcp_cfg = embassy_net::DhcpConfig::default();
+            if let Some(cfg) = device_config::DEVICE_CONFIG.anon_receiver().try_get() {
+                let name = cfg.mdns_hostname.as_str();
+                if let Ok(h) = heapless::String::try_from(&name[..name.len().min(32)]) {
+                    dhcp_cfg.hostname = Some(h);
+                }
+            }
             Ok((
                 interfaces.station,
-                embassy_net::Config::dhcpv4(Default::default()),
+                embassy_net::Config::dhcpv4(dhcp_cfg),
             ))
         }
         device_config::WifiMode::AccessPoint => {

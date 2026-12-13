@@ -15,7 +15,7 @@ fn main() {
         ("gravity_800", "FreeFall 800"),
         ("gravity_1150", "FreeFall 1150"),
         ("gravity_xt", "FreeFall XT"),
-        ("electric_710", "FreeFall 710"),
+        ("electric_710", "Masterbuilt 710 Smoker"),
     ];
     println!("cargo:rerun-if-env-changed=FREEFALL_MODEL");
     let model = env::var("FREEFALL_MODEL")

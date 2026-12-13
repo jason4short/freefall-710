@@ -92,7 +92,7 @@ version = "0.2.0"
 critical-section   = "1.2.0"
 embassy-executor   = { version = "0.10.0", features = ["log"] }
 embassy-futures    = "0.1.1"
-embassy-net        = { version = "0.9.1", features = ["dhcpv4", "log", "multicast", "tcp", "udp"] }
+embassy-net        = { version = "0.9.1", features = ["dhcpv4", "dhcpv4-hostname", "log", "multicast", "tcp", "udp"] }
 embassy-net-driver = "0.2.0"
 embassy-sync       = { version = "0.8.0", features = ["log"] }
 embassy-time       = { version = "0.5.0", features = ["log"] }

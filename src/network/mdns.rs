@@ -1,3 +1,4 @@
+use alloc::format;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::net::Ipv4Addr;
@@ -11,7 +12,7 @@ use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::rng::Rng;
-use simple_dns::rdata::{A, RData};
+use simple_dns::rdata::{A, PTR, RData, SRV, TXT};
 use simple_dns::{CLASS, Name, OPCODE, Packet, PacketFlag, QCLASS, QTYPE, Question, ResourceRecord, TYPE};
 
 // Allow unused log::info import we don't need to add every time for debugging
@@ -23,6 +24,11 @@ use crate::device_config::{self, FixedStr};
 const SERVER_PORT: u16 = 5353;
 const MDNS_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_TTL_SECS: u32 = 60;
+const SERVICES_META: &str = "_services._dns-sd._udp.local";
+const HTTP_SERVICE: &str = "_http._tcp.local";
+const DEVICE_INFO_SERVICE: &str = "_device-info._tcp.local";
+/// Friendly DNS-SD instance name (e.g. "Masterbuilt 710 Smoker" on electric_710).
+const FRIENDLY_NAME: &str = env!("HW_MODEL_NAME");
 
 /// Serializes outbound mDNS A-record lookups so only one name is in flight at a time.
 static RESOLVE_LOCK: AsyncMutex<CriticalSectionRawMutex, ()> = AsyncMutex::new(());
@@ -106,14 +112,254 @@ fn same_name(a: &Name, b: &Name) -> bool {
             .all(|(a, b)| a.as_ref().eq_ignore_ascii_case(b.as_ref()))
 }
 
+fn http_txt() -> TXT<'static> {
+    let mut txt = TXT::new();
+    let _ = txt.add_string(concat!("model=", env!("HW_MODEL_NAME")));
+    let _ = txt.add_string("vendor=Masterbuilt");
+    #[cfg(model = "electric_710")]
+    let _ = txt.add_string("sku=MB20070924");
+    let _ = txt.add_string("path=/");
+    txt
+}
+
+fn device_info_txt() -> TXT<'static> {
+    let mut txt = TXT::new();
+    let _ = txt.add_string(concat!("model=", env!("HW_MODEL_NAME")));
+    txt
+}
+
+fn reverse_arpa(ip: Ipv4Addr) -> alloc::string::String {
+    let [a, b, c, d] = ip.octets();
+    format!("{d}.{c}.{b}.{a}.in-addr.arpa")
+}
+
+/// Builds an unsolicited mDNS/DNS-SD announcement so passive LAN scanners
+/// (RustyFing, Fing, Bonjour, routers) pick up the friendly name immediately.
+fn build_announcement(full_name: &str, our_ip: Ipv4Addr) -> Option<Vec<u8>> {
+    let our_name = Name::new_unchecked(full_name);
+    let http_svc = Name::new_unchecked(HTTP_SERVICE);
+    let info_svc = Name::new_unchecked(DEVICE_INFO_SERVICE);
+    let http_inst_str = format!("{FRIENDLY_NAME}.{HTTP_SERVICE}");
+    let info_inst_str = format!("{FRIENDLY_NAME}.{DEVICE_INFO_SERVICE}");
+    let http_inst = Name::new_unchecked(&http_inst_str);
+    let info_inst = Name::new_unchecked(&info_inst_str);
+
+    let mut pkt = Packet::new_reply(0);
+    pkt.answers.push(ResourceRecord::new(
+        http_svc,
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::PTR(PTR(http_inst.clone())),
+    ));
+    pkt.answers.push(ResourceRecord::new(
+        http_inst.clone(),
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::SRV(SRV { priority: 0, weight: 0, port: 80, target: our_name.clone() }),
+    ));
+    pkt.answers.push(ResourceRecord::new(
+        http_inst,
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::TXT(http_txt()),
+    ));
+    pkt.answers.push(ResourceRecord::new(
+        info_svc,
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::PTR(PTR(info_inst.clone())),
+    ));
+    pkt.answers.push(ResourceRecord::new(
+        info_inst,
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::TXT(device_info_txt()),
+    ));
+    pkt.answers.push(ResourceRecord::new(
+        our_name,
+        CLASS::IN,
+        MDNS_TTL_SECS,
+        RData::A(A::from(our_ip)),
+    ));
+    pkt.build_bytes_vec().ok()
+}
+
+/// Builds an mDNS reply if `packet` asks a question we own (host A/AAAA, DNS-SD
+/// `_services._dns-sd._udp.local`, `_http._tcp.local`, `_device-info._tcp.local`,
+/// our service instance SRV/TXT, or our reverse IPv4 `in-addr.arpa` PTR).
+/// Returns `(reply_bytes, wants_unicast_reply)`.
+fn build_reply(
+    packet: &Packet<'_>,
+    full_name: &str,
+    our_ip: Ipv4Addr,
+    is_legacy_unicast: bool,
+) -> Option<(Vec<u8>, bool)> {
+    let ttl = if is_legacy_unicast { MDNS_TTL_SECS.min(10) } else { MDNS_TTL_SECS };
+    let our_name = Name::new_unchecked(full_name);
+    let services_meta = Name::new_unchecked(SERVICES_META);
+    let http_svc = Name::new_unchecked(HTTP_SERVICE);
+    let info_svc = Name::new_unchecked(DEVICE_INFO_SERVICE);
+    let http_inst_str = format!("{FRIENDLY_NAME}.{HTTP_SERVICE}");
+    let info_inst_str = format!("{FRIENDLY_NAME}.{DEVICE_INFO_SERVICE}");
+    let http_inst = Name::new_unchecked(&http_inst_str);
+    let info_inst = Name::new_unchecked(&info_inst_str);
+    let arpa_str = reverse_arpa(our_ip);
+    let arpa_name = Name::new_unchecked(&arpa_str);
+
+    let mut reply = Packet::new_reply(packet.id());
+    let mut matched = false;
+    let mut wants_unicast = false;
+    let mut include_a_additional = false;
+
+    for q in &packet.questions {
+        if !matches!(q.qclass, QCLASS::CLASS(CLASS::IN) | QCLASS::ANY) {
+            continue;
+        }
+        // Host A / AAAA / ANY
+        if matches!(q.qtype, QTYPE::TYPE(TYPE::A | TYPE::AAAA) | QTYPE::ANY)
+            && same_name(&q.qname, &our_name)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            reply.answers.push(ResourceRecord::new(
+                our_name.clone(),
+                CLASS::IN,
+                ttl,
+                RData::A(A::from(our_ip)),
+            ));
+        } else if matches!(q.qtype, QTYPE::TYPE(TYPE::PTR) | QTYPE::ANY)
+            && same_name(&q.qname, &services_meta)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            reply.answers.push(ResourceRecord::new(
+                services_meta.clone(),
+                CLASS::IN,
+                ttl,
+                RData::PTR(PTR(http_svc.clone())),
+            ));
+            reply.answers.push(ResourceRecord::new(
+                services_meta.clone(),
+                CLASS::IN,
+                ttl,
+                RData::PTR(PTR(info_svc.clone())),
+            ));
+        } else if matches!(q.qtype, QTYPE::TYPE(TYPE::PTR) | QTYPE::ANY)
+            && same_name(&q.qname, &http_svc)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            include_a_additional = true;
+            reply.answers.push(ResourceRecord::new(
+                http_svc.clone(),
+                CLASS::IN,
+                ttl,
+                RData::PTR(PTR(http_inst.clone())),
+            ));
+            reply.additional_records.push(ResourceRecord::new(
+                http_inst.clone(),
+                CLASS::IN,
+                ttl,
+                RData::SRV(SRV { priority: 0, weight: 0, port: 80, target: our_name.clone() }),
+            ));
+            reply.additional_records.push(ResourceRecord::new(
+                http_inst.clone(),
+                CLASS::IN,
+                ttl,
+                RData::TXT(http_txt()),
+            ));
+        } else if matches!(q.qtype, QTYPE::TYPE(TYPE::PTR) | QTYPE::ANY)
+            && same_name(&q.qname, &info_svc)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            reply.answers.push(ResourceRecord::new(
+                info_svc.clone(),
+                CLASS::IN,
+                ttl,
+                RData::PTR(PTR(info_inst.clone())),
+            ));
+            reply.additional_records.push(ResourceRecord::new(
+                info_inst.clone(),
+                CLASS::IN,
+                ttl,
+                RData::TXT(device_info_txt()),
+            ));
+        } else if same_name(&q.qname, &http_inst)
+            && matches!(q.qtype, QTYPE::TYPE(TYPE::SRV | TYPE::TXT) | QTYPE::ANY)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            include_a_additional = true;
+            if matches!(q.qtype, QTYPE::TYPE(TYPE::SRV) | QTYPE::ANY) {
+                reply.answers.push(ResourceRecord::new(
+                    http_inst.clone(),
+                    CLASS::IN,
+                    ttl,
+                    RData::SRV(SRV { priority: 0, weight: 0, port: 80, target: our_name.clone() }),
+                ));
+            }
+            if matches!(q.qtype, QTYPE::TYPE(TYPE::TXT) | QTYPE::ANY) {
+                reply.answers.push(ResourceRecord::new(
+                    http_inst.clone(),
+                    CLASS::IN,
+                    ttl,
+                    RData::TXT(http_txt()),
+                ));
+            }
+        } else if same_name(&q.qname, &info_inst)
+            && matches!(q.qtype, QTYPE::TYPE(TYPE::TXT) | QTYPE::ANY)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            reply.answers.push(ResourceRecord::new(
+                info_inst.clone(),
+                CLASS::IN,
+                ttl,
+                RData::TXT(device_info_txt()),
+            ));
+        } else if matches!(q.qtype, QTYPE::TYPE(TYPE::PTR) | QTYPE::ANY)
+            && same_name(&q.qname, &arpa_name)
+        {
+            matched = true;
+            wants_unicast |= q.unicast_response;
+            reply.answers.push(ResourceRecord::new(
+                arpa_name.clone(),
+                CLASS::IN,
+                ttl,
+                RData::PTR(PTR(our_name.clone())),
+            ));
+        }
+    }
+
+    if !matched {
+        return None;
+    }
+    if include_a_additional {
+        reply.additional_records.push(ResourceRecord::new(
+            our_name,
+            CLASS::IN,
+            ttl,
+            RData::A(A::from(our_ip)),
+        ));
+    }
+    if is_legacy_unicast {
+        reply.questions = packet.questions.clone();
+    }
+    let bytes = reply.build_bytes_vec().ok()?;
+    Some((bytes, wants_unicast))
+}
+
 /// This is hand-rolled on top of `simple-dns` (a small, flat parser) rather
 /// than the `edge-mdns` + `domain`. The latter did not work well in a constrained
 /// stack environment.
 ///
-/// Answers mDNS queries for the device's configured hostname
-/// (`DEVICE_CONFIG`'s `mdns_hostname`, as `<hostname>.local`), resolving to
-/// `net_stack`'s current IPv4 address, and also serves outbound `.local` A-record
-/// lookups (for MQTT broker discovery) on the same UDP socket.
+/// Answers mDNS/DNS-SD queries for the device's configured hostname
+/// (`DEVICE_CONFIG`'s `mdns_hostname`, as `<hostname>.local`), advertises
+/// `_http._tcp.local` and `_device-info._tcp.local` under `HW_MODEL_NAME`
+/// (e.g. "Masterbuilt 710 Smoker"), answers reverse IPv4 PTR lookups, and
+/// serves outbound `.local` A-record lookups (for MQTT broker discovery) on
+/// the same UDP socket.
 ///
 /// Replies directly to the sender (rather than multicasting) whenever the
 /// query's QU bit requests it, or whenever the query didn't come from port
@@ -134,7 +380,7 @@ pub async fn run(net_stack: Stack<'_>) {
     let mut rx_meta = [PacketMetadata::EMPTY; 4];
     let mut rx_buf = [0u8; 512];
     let mut tx_meta = [PacketMetadata::EMPTY; 4];
-    let mut tx_buf = [0u8; 512];
+    let mut tx_buf = [0u8; 768];
     let mut socket = UdpSocket::new(
         net_stack,
         &mut rx_meta,
@@ -147,7 +393,14 @@ pub async fn run(net_stack: Stack<'_>) {
     let mut config_rx = device_config::DEVICE_CONFIG.anon_receiver();
     let mut hostname = config_rx.try_get().unwrap().mdns_hostname;
     let mut full_name = alloc::format!("{}.local", hostname.as_str());
-    info!("[mdns] answering as '{full_name}' -> {initial_ip}");
+    info!("[mdns] answering as '{full_name}' ('{FRIENDLY_NAME}') -> {initial_ip}");
+
+    // Announce our DNS-SD service once IP is up so passive scanners pick up the friendly name.
+    if !initial_ip.is_unspecified()
+        && let Some(bytes) = build_announcement(&full_name, initial_ip)
+    {
+        let _ = socket.send_to(&bytes, (MDNS_GROUP, SERVER_PORT)).await;
+    }
 
     let rng = Rng::new();
     let mut buf = [0u8; 512];
@@ -202,43 +455,17 @@ pub async fn run(net_stack: Stack<'_>) {
             full_name = alloc::format!("{}.local", hostname.as_str());
             info!("[mdns] now answering as '{full_name}'");
         }
-        let our_name = Name::new_unchecked(&full_name);
 
-        // Recognize AAAA questions for us too, even though we only ever have an
-        // A record to offer: replying with an empty-of-AAAA answer set tells a
-        // dual-stack resolver "no IPv6 here, use the A record"
-        let Some(question) = packet.questions.iter().find(|q| {
-            matches!(q.qclass, QCLASS::CLASS(CLASS::IN) | QCLASS::ANY)
-                && matches!(q.qtype, QTYPE::TYPE(TYPE::A | TYPE::AAAA) | QTYPE::ANY)
-                && same_name(&q.qname, &our_name)
-        }) else {
+        let is_legacy_unicast = remote.endpoint.port != SERVER_PORT;
+        let Some((bytes, wants_unicast_reply)) =
+            build_reply(&packet, &full_name, our_ip, is_legacy_unicast)
+        else {
             continue;
         };
-        let wants_unicast_reply = question.unicast_response;
-        let is_legacy_unicast = remote.endpoint.port != SERVER_PORT;
 
         // RFC 6762 SS6: wait a random 20-120ms before replying, to reduce
         // collisions when several devices answer at once.
         Timer::after(Duration::from_millis(20 + (rng.random() % 100) as u64)).await;
-
-        let mut reply = Packet::new_reply(packet.id());
-        if is_legacy_unicast {
-            reply.questions = packet.questions;
-        }
-        reply.answers.push(ResourceRecord::new(
-            our_name.clone(),
-            CLASS::IN,
-            if is_legacy_unicast {
-                MDNS_TTL_SECS.min(10)
-            } else {
-                MDNS_TTL_SECS
-            },
-            RData::A(A::from(our_ip)),
-        ));
-
-        let Ok(bytes) = reply.build_bytes_vec() else {
-            continue;
-        };
 
         // NOTE: build a fresh UdpMetadata from just the endpoint rather than
         // reusing `remote` wholesale - `remote.local_address` carries the
@@ -286,5 +513,45 @@ mod tests {
             Some(Ipv4Addr::new(172, 19, 168, 81))
         );
         assert_eq!(extract_a_answer(&parsed, "other.local"), None);
+    }
+
+    #[freefall_test::test]
+    fn dns_sd_answers_http_browse_reverse_ptr_and_announcement() {
+        let ip = Ipv4Addr::new(172, 19, 168, 2);
+
+        // 1. _http._tcp.local PTR returns friendly instance + SRV/TXT/A additionals
+        let mut q = Packet::new_query(0);
+        q.questions.push(Question::new(
+            Name::new_unchecked(HTTP_SERVICE),
+            QTYPE::TYPE(TYPE::PTR),
+            QCLASS::CLASS(CLASS::IN),
+            false,
+        ));
+        let (bytes, unicast) = build_reply(&q, "freefall710.local", ip, false).expect("http PTR reply");
+        assert!(!unicast);
+        let parsed = Packet::parse(&bytes).unwrap();
+        assert!(parsed.answers.iter().any(|rr| matches!(&rr.rdata, RData::PTR(_))));
+        assert!(parsed.additional_records.iter().any(|rr| matches!(&rr.rdata, RData::SRV(s) if s.port == 80)));
+        assert!(parsed.additional_records.iter().any(|rr| matches!(&rr.rdata, RData::TXT(_))));
+        assert!(parsed.additional_records.iter().any(|rr| matches!(&rr.rdata, RData::A(a) if Ipv4Addr::from(a.address) == ip)));
+
+        // 2. Reverse IPv4 PTR resolves 2.168.19.172.in-addr.arpa -> freefall710.local
+        let mut rq = Packet::new_query(0);
+        rq.questions.push(Question::new(
+            Name::new_unchecked("2.168.19.172.in-addr.arpa"),
+            QTYPE::TYPE(TYPE::PTR),
+            QCLASS::CLASS(CLASS::IN),
+            true,
+        ));
+        let (rbytes, unicast) = build_reply(&rq, "freefall710.local", ip, false).expect("reverse PTR reply");
+        assert!(unicast);
+        let rparsed = Packet::parse(&rbytes).unwrap();
+        assert!(rparsed.answers.iter().any(|rr| matches!(&rr.rdata, RData::PTR(p) if same_name(&p.0, &Name::new_unchecked("freefall710.local")))));
+
+        // 3. Startup announcement parses cleanly and fits well within tx_buf
+        let ann = build_announcement("freefall710.local", ip).expect("announcement");
+        assert!(ann.len() <= 768, "announcement {} bytes", ann.len());
+        let aparsed = Packet::parse(&ann).unwrap();
+        assert!(aparsed.answers.len() >= 6);
     }
 }
