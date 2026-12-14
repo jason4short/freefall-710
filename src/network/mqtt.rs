@@ -203,6 +203,7 @@ struct PidValue<'a> {
     kp: Option<f32>,
     ki: Option<f32>,
     kd: Option<f32>,
+    window_s: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +324,12 @@ pub fn handle_command(name: &str, payload: &[u8], ctx: &CommandContext) -> (Acti
             if let Some(kd) = cmd.value.kd {
                 t.kd = kd / 100.0 * 1.8 * 60.0;
             }
+            if let Some(w) = cmd.value.window_s {
+                if !(heater::MIN_WINDOW_S..=heater::MAX_WINDOW_S).contains(&w) {
+                    return (Action::None, ack(cmd.id, Err("window_s out of range (60-480)")));
+                }
+                t.window_ms = w as u64 * 1000;
+            }
             let sane = |x: f32| x.is_finite() && x >= 0.0;
             if !(sane(t.kp) && sane(t.ki) && sane(t.kd)) || t.kp > 1.0 {
                 return (Action::None, ack(cmd.id, Err("gain out of range")));
@@ -382,8 +389,8 @@ pub fn telemetry(state: &DeviceState, status: &heater::HeaterStatus, fahrenheit:
         ("power", format!("{}", state.power_on)),
         ("door", String::from(if state.lid_state == crate::DoorState::Closed { "closed" } else { "open" })),
         ("pid", format!(
-            "{{\"out\":{:.3},\"p\":{:.3},\"i\":{:.3},\"d\":{:.3},\"ff\":{:.3}}}",
-            status.duty, status.terms.p, status.terms.i, status.terms.d, status.terms.ff
+            "{{\"out\":{:.3},\"p\":{:.3},\"i\":{:.3},\"d\":{:.3},\"ff\":{:.3},\"window_s\":{}}}",
+            status.duty, status.terms.p, status.terms.i, status.terms.d, status.terms.ff, status.window_s
         )),
         ("timer/current", timer_cur),
         ("timer/target", timer_tgt),
@@ -950,15 +957,19 @@ mod tests {
 
     #[freefall_test::test]
     fn pid_gains_convert_from_contract_units() {
-        let (a, ack) = handle_command("pid", br#"{"id":"g","value":{"mode":"pid","kp":3,"ki":0.35,"kd":5}}"#, &ctx());
+        let (a, ack) = handle_command("pid", br#"{"id":"g","value":{"mode":"pid","kp":3,"ki":0.35,"kd":5,"window_s":300}}"#, &ctx());
         let Action::Tuning(t) = a else { panic!("{a:?} {ack}") };
         assert!((t.kp - heater::DEFAULT_TUNING.kp).abs() < 1e-6);
         assert!((t.ki - heater::DEFAULT_TUNING.ki).abs() < 1e-9);
         assert!((t.kd - heater::DEFAULT_TUNING.kd).abs() < 1e-4);
+        assert_eq!(t.window_ms, 300_000);
         let (a, _) = handle_command("pid", br#"{"id":"g","value":{"mode":"onOff"}}"#, &ctx());
         assert_eq!(a, Action::None);
         let (a, _) = handle_command("pid", br#"{"id":"g","value":{"kp":-1}}"#, &ctx());
         assert_eq!(a, Action::None);
+        let (a, ack) = handle_command("pid", br#"{"id":"g","value":{"window_s":999}}"#, &ctx());
+        assert_eq!(a, Action::None);
+        assert!(ack.contains("\"ok\":false"), "{ack}");
     }
 
     #[freefall_test::test]

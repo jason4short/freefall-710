@@ -48,6 +48,8 @@ pub struct HeaterInfo {
     pub faults: heapless::Vec<&'static str, 1>,
     /// Station RSSI in dBm, if known.
     pub rssi: Option<i32>,
+    /// Active time-proportioning window in seconds (e.g. 120 tight, 300 smoke mode).
+    pub window_s: u16,
 }
 
 impl From<(DeviceState, bool)> for ApiStatusResponse {
@@ -91,7 +93,13 @@ impl From<(DeviceState, bool)> for ApiStatusResponse {
                     });
                 }
                 let rssi = crate::network::l1::WIFI_RSSI.load(core::sync::atomic::Ordering::Relaxed);
-                HeaterInfo { relay: h.relay_on, duty: h.duty, faults, rssi: (rssi != 0).then_some(rssi) }
+                HeaterInfo {
+                    relay: h.relay_on,
+                    duty: h.duty,
+                    faults,
+                    rssi: (rssi != 0).then_some(rssi),
+                    window_s: h.window_s,
+                }
             },
         }
     }

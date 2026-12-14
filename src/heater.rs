@@ -28,8 +28,13 @@ pub const OVERTEMP_TRIP_C: f32 = 149.0;
 /// Minimum time between relay switches in normal regulation (also the shortest
 /// on or off pulse inside a window).
 pub const MIN_SWITCH_INTERVAL_MS: u64 = 10_000;
-/// Time-proportioning window.
+/// Default time-proportioning window (tight hold). Wider windows (e.g. 300 s
+/// "smoke mode") give longer continuous element-on pulses so wood chips smolder
+/// reliably at low temperatures (150-185 F).
 pub const WINDOW_MS: u64 = 120_000;
+/// Shortest and longest live-configurable time-proportioning windows.
+pub const MIN_WINDOW_S: u32 = 60;
+pub const MAX_WINDOW_S: u32 = 480;
 
 /// PID gains and the feed-forward model. Duty is 0.0..=1.0.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +48,8 @@ pub struct PidTuning {
     /// Smoothing of the rise rate used by `kd`, in seconds (a raw 1 s difference
     /// of a noisy reading makes the relay chatter).
     pub rate_filter_s: f32,
+    /// Time-proportioning window, in ms (clamped to MIN_WINDOW_S..=MAX_WINDOW_S).
+    pub window_ms: u64,
     /// Feed-forward: element power, heat loss of the empty oven and the outside
     /// air it is assumed to sit in. Duty to hold a setpoint is
     /// `loss * (set - ambient) / power`, scaled by `ff_scale`.
@@ -71,6 +78,7 @@ pub const DEFAULT_TUNING: PidTuning = PidTuning {
     ki: 0.0035 * 1.8 / 60.0,
     kd: 0.05 * 1.8 * 60.0,
     rate_filter_s: 30.0,
+    window_ms: WINDOW_MS,
     ff_power_w: 800.0,
     ff_loss_w_per_c: 4.3,
     ff_ambient_c: 21.0,
@@ -369,15 +377,19 @@ impl HeaterLogic {
 
         // Regulation: time-proportioned PID, rate-limited by the relay interval.
         self.duty = self.pid(temp, set, i.now_ms);
-        if !self.window_active || i.now_ms.saturating_sub(self.window_start_ms) >= WINDOW_MS {
+        let window_ms = self
+            .tuning
+            .window_ms
+            .clamp(MIN_WINDOW_S as u64 * 1000, MAX_WINDOW_S as u64 * 1000);
+        if !self.window_active || i.now_ms.saturating_sub(self.window_start_ms) >= window_ms {
             self.window_start_ms = i.now_ms;
             self.window_active = true;
         }
-        let mut on_ms = (self.duty * WINDOW_MS as f32) as u64;
+        let mut on_ms = (self.duty * window_ms as f32) as u64;
         if on_ms < MIN_SWITCH_INTERVAL_MS {
             on_ms = 0;
-        } else if WINDOW_MS - on_ms < MIN_SWITCH_INTERVAL_MS {
-            on_ms = WINDOW_MS;
+        } else if window_ms - on_ms < MIN_SWITCH_INTERVAL_MS {
+            on_ms = window_ms;
         }
         let want = i.now_ms.saturating_sub(self.window_start_ms) < on_ms;
         let reason = if want { HeaterReason::BelowSetpoint } else { HeaterReason::AtSetpoint };
@@ -461,6 +473,8 @@ pub struct HeaterStatus {
     pub duty: f32,
     pub terms: PidTerms,
     pub fault: Option<HeaterFault>,
+    /// Active time-proportioning window, in seconds.
+    pub window_s: u16,
 }
 
 pub static HEATER_STATUS: embassy_sync::blocking_mutex::Mutex<
@@ -471,6 +485,7 @@ pub static HEATER_STATUS: embassy_sync::blocking_mutex::Mutex<
     duty: 0.0,
     terms: PidTerms { p: 0.0, i: 0.0, d: 0.0, ff: 0.0 },
     fault: None,
+    window_s: (WINDOW_MS / 1000) as u16,
 }));
 
 /// New PID gains from a client (MQTT `set/pid`); applied on the next step.
@@ -583,6 +598,7 @@ pub async fn heater_task(relay: &'static mut HeaterRelay<'static>, mut wdt: esp_
                 duty: logic.duty(),
                 terms: logic.terms(),
                 fault: logic.fault(),
+                window_s: (logic.tuning().window_ms / 1000) as u16,
             }
         });
         crate::fan::FAN_DUT_STATE_UPDATE.signal(if decision.relay_on { 100 } else { 0 });
@@ -929,6 +945,25 @@ mod tests {
         assert!(!h.step(HeaterInputs { door_closed: false, ..cooking(110.0, 5 * S) }).relay_on);
         let d = h.step(cooking(110.0, 90 * S));
         assert!(d.relay_on, "fresh window should energize immediately: {d:?}");
+    }
+
+    #[freefall_test::test]
+    fn wider_smoke_window_lengthens_element_pulses() {
+        let mut h = HeaterLogic::with_tuning(PidTuning { window_ms: 300_000, ..DEFAULT_TUNING });
+        let set = crate::thermistor::degrees_f_to_c(170.0);
+        let mut longest_on = 0u64;
+        let mut cur_on = 0u64;
+        for t in 0..300 {
+            if h.step(HeaterInputs { set_temp_c: Some(set), ..cooking(set, t * S) }).relay_on {
+                cur_on += 1;
+                longest_on = longest_on.max(cur_on);
+            } else {
+                cur_on = 0;
+            }
+        }
+        // Feed-forward at 170 F is ~27%, so a 300 s window should hold the element on
+        // for ~80 s straight (well past the ~32 s pulse of a 120 s window).
+        assert!(longest_on >= 70, "expected >=70 s pulse in 300 s window, got {longest_on} s");
     }
 
     #[freefall_test::test]
